@@ -28,6 +28,7 @@ const { fetchBuffer, isHtmlResponse } = require('./http');
 const { createLimiter } = require('./limiter');
 const { QBClient } = require('./qb');
 const { ExtrasService } = require('./extras');
+const { getLibrary, resolveLibraryPath } = require('./library-paths');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
 const { setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = require('./proxy');
 const {
@@ -530,6 +531,12 @@ class Engine {
     compileFilters(include, exclude, ignoreCase);
 
     const savePath = String(src.savePath !== undefined ? src.savePath : old.savePath || '').trim().slice(0, 800);
+    const libraryId = String(src.libraryId ?? old.libraryId ?? '');
+    const librarySeason = Number(src.librarySeason ?? old.librarySeason ?? 0) || 0;
+    if (libraryId) {
+      const library = getLibrary(this.data.paths, libraryId);
+      if (!savePath) resolveLibraryPath(library, 'download', { name, season: librarySeason });
+    }
     const category = String(src.category !== undefined ? src.category : old.category || '').trim().slice(0, 120);
     const tags = String(src.tags !== undefined ? src.tags : old.tags || '').trim().slice(0, 200);
     const intervalMin = clampNumber(
@@ -551,6 +558,8 @@ class Engine {
       exclude,
       ignoreCase,
       savePath,
+      libraryId,
+      librarySeason,
       category,
       tags,
       intervalMin,
@@ -573,6 +582,8 @@ class Engine {
       exclude: sub.exclude || '',
       ignoreCase: sub.ignoreCase !== false,
       savePath: sub.savePath || '',
+      libraryId: sub.libraryId || '',
+      librarySeason: sub.librarySeason || 0,
       category: sub.category || '',
       tags: sub.tags || '',
       intervalMin: Number(sub.intervalMin) || 10,
@@ -1174,9 +1185,13 @@ class Engine {
     this.store.scheduleSave();
 
     try {
+      if (sub.libraryId && !sub.savePath) {
+        const library = getLibrary(this.data.paths, sub.libraryId);
+        record.savePath = resolveLibraryPath(library, 'download', { name: sub.name, season: sub.librarySeason }).path;
+      }
       const mode = await this.submitTorrent({
         torrentUrl: item.torrentUrl,
-        savePath: sub.savePath,
+        savePath: record.savePath,
         category: sub.category,
         tags: sub.tags,
       });

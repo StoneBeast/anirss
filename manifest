@@ -1,7 +1,7 @@
 appname               = anirss
 version               = 1.13.6
 display_name          = AniRSS 追番台
-desc                  = 连接 qBittorrent，按「站点基础地址 + 路径」管理 RSS 追番与补番：站点搜索选发布组、集数识别、存储路径模板与变量、包含/排除正则、自动检查与下载记录。
+desc                  = 连接 qBittorrent，管理 RSS 追番与补番，支持站点搜索、集数识别、媒体库预设、正片和字幕入库、包含与排除正则、自动检查及下载记录。
 platform              = all
 source                = thirdparty
 maintainer            = StoneBeast

@@ -11,7 +11,7 @@
  *   5. 填过内容按 Esc → 关（显式退出仍然有效）
  *   6. 填过内容点「取消」→ 关
  *
- * 用「新增存储路径」弹窗做验证：站点已内置、站点弹窗已移除，
+ * 用「新增媒体库预设」弹窗做验证：站点已内置、站点弹窗已移除，
  * 路径弹窗是同样走 openModal 的常驻表单。
  *
  * 前提：Chrome 9222 + anirss 实例 8777（同 dev/ui-actions.js）。
@@ -102,7 +102,7 @@ function check(name, ok, detail) {
 
 const modalOpen = () => evaluate('!!document.querySelector(\'#modal-root form#path-form\')');
 
-/** 打开「新增存储路径」弹窗，并返回遮罩/卡片/输入框的关键坐标 */
+/** 打开「新增媒体库预设」弹窗，并返回遮罩/卡片/输入框的关键坐标 */
 async function openModal() {
   await evaluate('document.querySelector(\'#view [data-action="open-path"]\').click()');
   await sleep(320); // 越过 250ms 的开窗保护窗口
@@ -139,7 +139,7 @@ async function main() {
   await send('Page.reload', { ignoreCache: true });
   await sleep(1200);
 
-  // 等首屏数据到位（站点页有「新增存储路径」按钮）
+  // 等首屏数据到位（站点页有新增媒体库预设按钮）
   for (let i = 0; i < 40; i++) {
     if (await evaluate('!!document.querySelector(\'#view [data-action="open-path"]\')')) break;
     await sleep(250);

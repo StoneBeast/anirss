@@ -1,4 +1,5 @@
 import { esc, fmtBytes, fmtSpeed, icon, relTime } from './ui.mjs';
+import { libraryOptions } from './library-fields.mjs';
 
 function pathTemplatePanelHTML(t) {
   const name = t ? esc(t.name) : '';
@@ -174,13 +175,15 @@ export function viewExtras(d, form) {
 }
 
 function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
+  const libraries = libraryOptions(paths);
+  const legacy = paths.filter((entry) => !entry.root);
   const presetOptions = [
     '<option value="">自定义 / qBittorrent 默认路径</option>',
-    ...paths.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(p.path)}</option>`),
+    ...legacy.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(p.path)}</option>`),
   ].join('');
   const hardlinkPresetOptions = [
     '<option value="">自定义 / 不选预设</option>',
-    ...paths.map((p) => `<option value="${esc(p.id)}" data-path="${esc(p.path)}">${esc(p.name)} — ${esc(p.path)}</option>`),
+    ...legacy.map((p) => `<option value="${esc(p.id)}" data-path="${esc(p.path)}">${esc(p.name)} — ${esc(p.path)}</option>`),
   ].join('');
   return `
     <div class="card extra-compose">
@@ -203,16 +206,21 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
               <input class="input" id="f-name" placeholder="留空自动用磁力或种子文件名" maxlength="120">
               <div class="field-hint" id="f-name-hint"></div>
             </div>
+            ${libraries ? `<div class="field">
+              <label class="field-label" for="x-library">媒体库</label>
+              <select class="select" id="x-library"><option value="">自定义目录</option>${libraries}</select>
+            </div>` : ''}
           </div>
+          ${libraries ? '<div class="library-path-preview" id="x-library-preview" hidden></div>' : ''}
           <details class="extra-disclosure" id="extra-download-options">
             <summary><span class="extra-summary-label">${icon('nav-downloads', 17)}下载选项</span>${icon('chevron-down', 16)}</summary>
             <div class="extra-disclosure-body form-grid">
-              <div class="field">
-                <label class="field-label" for="f-path-preset">存储路径预设</label>
+              <div class="field" data-legacy-library-preset>
+                <label class="field-label" for="f-path-preset">媒体库预设</label>
                 <select class="select" id="f-path-preset">${presetOptions}</select>
               </div>
               <div class="field">
-                <label class="field-label" for="f-savepath">保存路径</label>
+                <label class="field-label" for="f-savepath">下载目录</label>
                 <input class="input mono" id="f-savepath" placeholder="留空 = qBittorrent 默认路径" spellcheck="false">
                 <div class="field-hint">支持 <code>${'${name}'}</code> 自动填入补番名称</div>
               </div>
@@ -234,8 +242,8 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
               <div class="field full">
                 <label class="check"><input type="checkbox" id="h-enabled" checked><span>下载完成后自动入库</span></label>
               </div>
-              <div class="field">
-                <label class="field-label" for="h-path-preset">入库路径预设</label>
+              <div class="field" data-legacy-library-preset>
+                <label class="field-label" for="h-path-preset">媒体库预设</label>
                 <select class="select" id="h-path-preset">${hardlinkPresetOptions}</select>
               </div>
               <div class="field">
