@@ -120,7 +120,7 @@ class ExtrasService {
 
   /**
    * 校验并渲染硬链接目标目录。
-   * 支持 ${name}（补番名称）、${season}（季），以及路径预设里的数字变量：
+   * 支持 ${name}（补番名称）、${season}（季），以及媒体库预设里的数字变量：
    * 第 1 个变量 = 名称，第 2 个及以后 = 季。
    */
   resolveHardlinkDest(input, name, season) {
@@ -131,7 +131,7 @@ class ExtrasService {
     let filled = raw
       .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, show)
       .replace(/\$?\{\{\s*season\s*\}\}|\$\{\s*season\s*\}/gi, seasonText);
-    // 路径预设里的数字变量：${1} / ${{1}} / ${{}}
+    // 媒体库预设里的数字变量：${1} / ${{1}} / ${{}}
     let index = 0;
     filled = filled.replace(/\$?\{\{\s*(\d*)\s*\}\}|\$\{\s*(\d+)\s*\}/g, (all, anon, num) => {
       index += 1;

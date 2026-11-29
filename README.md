@@ -16,10 +16,10 @@ AniRSS 是一个自托管的 RSS 追番工具：选内置站点、填追番路�
 
 - 自动追番：定时抓取 RSS / Atom，按包含、排除正则筛选，只提交新条目
 - 站点搜索：在内置的蜜柑计划站点里搜番剧，选好番剧和字幕组后自动填上追番地址
-- 补番：磁力链接或 `.torrent` 单次下载，和追番共用路径预设
+- 补番：磁力链接或 `.torrent` 单次下载，和追番共用媒体库预设
 - 硬链接整理：下载完成后挑出正片和字幕，按季平铺到媒体库，源文件继续做种
 - 外挂字幕：批量上传字幕或压缩包，也可以贴直链让应用自己抓
-- 存储路径模板、集数识别、HTTP / SOCKS5 代理、列表与封面两种视图
+- 媒体库目录模板、集数识别、HTTP / SOCKS5 代理、列表与封面两种视图
 
 ## 安装
 
@@ -124,7 +124,7 @@ docker compose pull && docker compose up -d
 
 | 容器内路径 | 宿主机路径（示例） | 权限 | 用途 |
 | --- | --- | --- | --- |
-| `/data` | `/vol1/1000/docker/anirss/data` | 读写 | `config.json`（连接、追番、路径预设、记录、日志）和 `subtitles/<补番 id>/` 外挂字幕库；配置损坏时同目录生成 `config.json.corrupt-*` |
+| `/data` | `/vol1/1000/docker/anirss/data` | 读写 | `config.json`（连接、追番、媒体库预设、记录、日志）和 `subtitles/<补番 id>/` 外挂字幕库；配置损坏时同目录生成 `config.json.corrupt-*` |
 | qB 返回的 `savepath`（如 `/downloads`） | `/vol1/1000/downloads` | 只读即可 | 硬链接的源文件 |
 | 你在 AniRSS 里填的硬链接目标（如 `/media`） | `/vol1/1000/media` | 读写 | 应用在这里建 `Season n`，创建硬链接 |
 
@@ -151,7 +151,7 @@ docker compose pull && docker compose up -d
 
 - qB 跑在宿主机：填 NAS 内网地址（如 `http://192.168.1.10:8080`），或加 `--add-host=host.docker.internal:host-gateway` 后填 `http://host.docker.internal:8080`。qB 的 WebUI 要监听 `0.0.0.0`，只听 `127.0.0.1` 时容器访问不到。
 - qB 也是容器：两个容器放进同一个 Docker 网络，填容器名（如 `http://qbittorrent:8080`）。没有现成网络就先 `docker network create media`，然后给两个容器都加 `--network media`（compose 里用 `networks:`）。
-- qB 里的保存路径、AniRSS 里的路径预设都填 **AniRSS 容器内能看到的路径**（即 qB 返回的 savepath 字符串），不是 NAS 宿主机视角的路径。
+- qB 的下载目录和 AniRSS 的媒体库预设都使用 **AniRSS 容器内可访问的目录**。下载目录还要和 qB 返回的 `savepath` 一致。
 
 #### 7. 权限、备份与升级
 
@@ -175,13 +175,13 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 ## 使用
 
 1. 「连接设置」里填 qBittorrent 的 WebUI 地址，保存并测试。
-2. 「站点与路径」里只读展示两个内置站点：蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`。站点不可增删改，新增追番时选一个即可。
-3. 「追番 → 新增追番」：选内置站点后填路径，或者切到「完整 URL」直接粘整条地址；按需写包含 / 排除正则、选存储路径、设检查间隔。
+2. 在「站点与媒体库」查看内置站点并维护媒体库预设。内置站点为蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`。
+3. 在「追番 → 新增追番」选择内置站点并填写追番路径，或切到「完整 URL」粘贴整条地址。也可设置包含 / 排除正则、下载目录和检查间隔。
 4. 之后应用按间隔自动检查并提交。卡片上可以暂停、立即检查、编辑，点开能看每条 RSS 为什么匹配、是否已提交。
 
 默认只记录现有条目不补下历史；想补下时勾选「立即下载当前匹配的现有条目」，或在卡片上点「补下现有」。补番页粘贴磁力、上传种子即可单次下载。
 
-路径模板、正则写法、硬链接与字幕整理、旧版升级和常见问题见 [docs/USAGE.md](docs/USAGE.md)。
+可从「管理媒体库」直接整理已有的正片和外挂字幕。媒体库模板、正则写法、硬链接与字幕整理、旧版升级和常见问题见 [docs/USAGE.md](docs/USAGE.md)。
 
 ## 数据与安全
 

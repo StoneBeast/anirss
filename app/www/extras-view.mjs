@@ -208,11 +208,11 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
             <summary><span class="extra-summary-label">${icon('nav-downloads', 17)}下载选项</span>${icon('chevron-down', 16)}</summary>
             <div class="extra-disclosure-body form-grid">
               <div class="field">
-                <label class="field-label" for="f-path-preset">存储路径预设</label>
+                <label class="field-label" for="f-path-preset">媒体库预设</label>
                 <select class="select" id="f-path-preset">${presetOptions}</select>
               </div>
               <div class="field">
-                <label class="field-label" for="f-savepath">保存路径</label>
+                <label class="field-label" for="f-savepath">下载目录</label>
                 <input class="input mono" id="f-savepath" placeholder="留空 = qBittorrent 默认路径" spellcheck="false">
                 <div class="field-hint">支持 <code>${'${name}'}</code> 自动填入补番名称</div>
               </div>
@@ -235,7 +235,7 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
                 <label class="check"><input type="checkbox" id="h-enabled" checked><span>下载完成后自动入库</span></label>
               </div>
               <div class="field">
-                <label class="field-label" for="h-path-preset">入库路径预设</label>
+                <label class="field-label" for="h-path-preset">媒体库预设</label>
                 <select class="select" id="h-path-preset">${hardlinkPresetOptions}</select>
               </div>
               <div class="field">

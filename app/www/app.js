@@ -1,5 +1,6 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
 import { viewExtras } from './extras-view.mjs';
+import { createMediaLibrary } from './media-library.mjs';
 
 (function () {
   /* ============================================================
@@ -9,6 +10,7 @@ import { viewExtras } from './extras-view.mjs';
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const mediaLibrary = createMediaLibrary(api, { openModal, closeModal });
 
   const API = (() => {
     const p = location.pathname.endsWith('/') ? location.pathname : `${location.pathname}/`;
@@ -89,7 +91,7 @@ import { viewExtras } from './extras-view.mjs';
   }
 
   /**
-   * 存储路径模板。支持：
+   * 媒体库目录模板。支持：
    *   ${1} ${2}          （推荐）
    *   ${{1}} ${{2}}      （兼容）
    *   ${{}} {{}}         （匿名变量，按出现顺序编号）
@@ -326,8 +328,9 @@ import { viewExtras } from './extras-view.mjs';
     overview: '总览',
     subs: '追番',
     extras: '补番',
+    'media-library': '管理媒体库',
     downloads: '下载记录',
-    library: '站点与路径',
+    library: '站点与媒体库',
     connection: '连接设置',
   };
 
@@ -537,7 +540,7 @@ import { viewExtras } from './extras-view.mjs';
     return { fields, focused, disclosures, template: S.view === 'extras' && !!S.subTemplate, templateState: S.view === 'extras' && S.subTemplate ? { id: S.subTemplate.id, values: { ...S.subTemplate.values } } : null };
   }
 
-  /** 用路径预设 id + 变量值恢复 S.subTemplate（跨页草稿用） */
+  /** 用媒体库预设 id + 变量值恢复 S.subTemplate（跨页草稿用） */
   function restoreSubTemplate(state) {
     if (!state || !state.id) return;
     const preset = (S.data.paths || []).find((p) => p.id === state.id);
@@ -727,6 +730,10 @@ import { viewExtras } from './extras-view.mjs';
 
   function softRenderView() {
     if (!S.data) return;
+    if (S.view === 'media-library') {
+      renderView();
+      return;
+    }
     const view = $('#view');
     if (!view) return;
     if (S.view === 'connection' && S.formDirty) {
@@ -744,6 +751,14 @@ import { viewExtras } from './extras-view.mjs';
     if (S.view === 'connection' && S.formDirty) return;
     const el = $('#view');
     if (!el) return;
+    if (S.view === 'media-library') {
+      if (S.renderedView !== S.view || !el.querySelector('#media-library')) {
+        el.dataset.view = S.view;
+        mediaLibrary.mount(el, S.data.paths || []);
+        S.renderedView = S.view;
+      }
+      return;
+    }
     // 同页重绘时暂存；跨页返回时用离开前保存的草稿
     const changedPage = S.renderedView !== S.view;
     const draft = changedPage ? S.drafts[S.view] : (S.viewDirty ? captureViewDraft(el) : null);
@@ -799,8 +814,8 @@ import { viewExtras } from './extras-view.mjs';
       ? `${st.enabled || st.subs} 个追番正在自动守候`
       : '把 RSS 追番变成 qBittorrent 下载任务';
     const heroSub = st.subs > 0
-      ? '新条目出现后按正则筛选，自动提交到 qBittorrent；保存路径、分类、标签均可按追番单独配置。'
-      : '选内置站点（蜜柑计划 / 境外），填入追番路径；用正则筛选标题，自动下载并归档到预设存储路径。';
+      ? '新条目出现后按正则筛选，自动提交到 qBittorrent。下载目录、分类和标签可按追番单独配置。'
+      : '选内置站点（蜜柑计划 / 境外），填入追番路径，用正则筛选标题，并按媒体库预设下载。';
     const recent = (d.downloads || []).slice(0, 6);
     const upcoming = d.subs
       .filter((s) => s.enabled)
@@ -815,7 +830,7 @@ import { viewExtras } from './extras-view.mjs';
           <p class="hero-sub">${esc(heroSub)}</p>
           <div class="hero-actions">
             <button class="btn btn-primary btn-lg" data-action="open-sub">${icon('plus')}新增追番</button>
-            <a class="btn btn-lg" href="#/library">${icon('folder')}站点与路径</a>
+            <a class="btn btn-lg" href="#/library">${icon('folder')}站点与媒体库</a>
           </div>
         </div>
         <div class="hero-side">
@@ -1243,7 +1258,7 @@ import { viewExtras } from './extras-view.mjs';
     }
     if (!dest) {
       return {
-        text: '填写目录或选择预设。支持 ${name} 和 ${season}。',
+        text: '填写入库目录或选择媒体库预设。支持 ${name} 和 ${season}。',
         bad: false,
       };
     }
@@ -1362,13 +1377,13 @@ import { viewExtras } from './extras-view.mjs';
     let savePath = $('#f-savepath', form)?.value.trim() || '';
     if (S.subTemplate) {
       const missing = S.subTemplate.parsed.indices.find((idx) => !String(S.subTemplate.values[idx] || '').trim());
-      if (missing) throw new Error(`请填写存储路径模板「${S.subTemplate.name}」的第 ${missing} 个空`);
+      if (missing) throw new Error(`请填写媒体库模板「${S.subTemplate.name}」的第 ${missing} 个空`);
       if (S.subTemplate.parsed.hasName && !sanitizePathName(name)) {
-        throw new Error('存储路径模板使用了 ${name}，请先填写名称');
+        throw new Error('媒体库模板使用了 ${name}，请先填写名称');
       }
       savePath = composePathTemplate(S.subTemplate.parsed, S.subTemplate.values, name).trim();
       if (hasNamePlaceholder(savePath)) {
-        throw new Error('存储路径里还有 ${name}，请先填写名称');
+        throw new Error('下载目录里还有 ${name}，请先填写名称');
       }
     } else {
       savePath = substituteNameInPath(savePath, name).trim();
@@ -2026,7 +2041,7 @@ import { viewExtras } from './extras-view.mjs';
         name: title,
       },
     });
-    toast('已填好站点、路径和名称，确认正则与存储路径后创建即可', 'info', '下一步');
+    toast('已填好站点、追番路径和名称，确认正则与下载目录后创建即可', 'info', '下一步');
   }
 
   /* ============================================================
@@ -2080,7 +2095,7 @@ import { viewExtras } from './extras-view.mjs';
           <div class="card-body" style="padding:4px 0 0">
             <div class="table-wrap download-table">
               <table class="table">
-                <thead><tr><th>条目</th><th>追番</th><th>存储路径</th><th>时间</th><th>状态</th><th class="t-actions">操作</th></tr></thead>
+                <thead><tr><th>条目</th><th>追番</th><th>下载目录</th><th>时间</th><th>状态</th><th class="t-actions">操作</th></tr></thead>
                 <tbody>${list.map((x) => `
                   <tr data-key="${esc(x.id)}">
                     <td>
@@ -2126,7 +2141,7 @@ import { viewExtras } from './extras-view.mjs';
   }
 
   /* ============================================================
-   * 站点与路径
+   * 站点与媒体库
    * ============================================================ */
 
   function viewLibrary() {
@@ -2134,7 +2149,7 @@ import { viewExtras } from './extras-view.mjs';
     return `
       <div class="page-head">
         <div>
-          <h1 class="page-title">站点与路径</h1>
+          <h1 class="page-title">站点与媒体库</h1>
         </div>
       </div>
 
@@ -2173,7 +2188,7 @@ import { viewExtras } from './extras-view.mjs';
         <div class="card">
           <div class="card-head">
             <div>
-              <div class="card-title">存储路径预设</div>
+              <div class="card-title">媒体库预设</div>
             </div>
             <button class="btn btn-sm" data-action="open-path">${icon('plus')}新增</button>
           </div>
@@ -2195,8 +2210,8 @@ import { viewExtras } from './extras-view.mjs';
                   </div>
                 </div>`;
   }).join('')}</div>` : `
-              <div class="qb-empty">还没有存储路径预设<br><button class="btn btn-sm" style="margin-top:10px" data-action="open-path">${icon('plus')}添加第一个</button></div>`}
-            <div class="field-hint" style="margin-top:12px">路径是传给 qBittorrent 的 <code>savepath</code>。支持模板变量：<code>${'$'}{{1}}</code>、<code>${'$'}{{}}</code>，套用时逐项填空。</div>
+              <div class="qb-empty">还没有媒体库预设<br><button class="btn btn-sm" style="margin-top:10px" data-action="open-path">${icon('plus')}添加第一个</button></div>`}
+            <div class="field-hint" style="margin-top:12px">媒体库预设可用于下载和入库。目录模板支持 <code>${'$'}{{1}}</code>、<code>${'$'}{{}}</code>，套用时逐项填空。</div>
           </div>
         </div>
       </div>`;
@@ -2329,7 +2344,7 @@ import { viewExtras } from './extras-view.mjs';
                 <div class="help-step"><span class="help-num">1</span><div><strong>打开 qBittorrent 设置</strong><p>工具 → 选项 → Web UI（macOS：qBittorrent → 偏好设置）。</p></div></div>
                 <div class="help-step"><span class="help-num">2</span><div><strong>启用 Web 用户界面</strong><p>勾选「Web 用户界面」，记下端口，例如 <code>8080</code>。需要账号密码时一并填写。</p></div></div>
                 <div class="help-step"><span class="help-num">3</span><div><strong>填上面的地址</strong><p>本机：<code>http://127.0.0.1:8080</code>；NAS 或另一台电脑：<code>http://192.168.x.x:8080</code>。</p></div></div>
-                <div class="help-step"><span class="help-num">4</span><div><strong>保存并测试</strong><p>验证成功后会显示 qBittorrent 版本与默认保存路径。</p></div></div>
+                <div class="help-step"><span class="help-num">4</span><div><strong>保存并测试</strong><p>验证成功后会显示 qBittorrent 版本与默认下载目录。</p></div></div>
               </div>
               <div class="notice amber" style="margin-top:14px">${icon('alert')}<div>如果提示 IP 被封禁，请在 qBittorrent 的 Web UI 设置里关闭「失败登录封禁」或等待解封。多次输错密码会触发临时封禁。</div></div>
             </div>
@@ -2380,10 +2395,10 @@ import { viewExtras } from './extras-view.mjs';
           <div class="kv">
             <div class="kv-row"><span>qBittorrent</span><span>${esc(result.version || '—')}</span></div>
             <div class="kv-row"><span>WebAPI</span><span>${esc(result.webapi || '—')}</span></div>
-            ${defaultPath ? `<div class="kv-row"><span>默认保存路径</span><span>${esc(defaultPath)}</span></div>` : ''}
+            ${defaultPath ? `<div class="kv-row"><span>默认下载目录</span><span>${esc(defaultPath)}</span></div>` : ''}
             <div class="kv-row"><span>测试时间</span><span>${result.at ? fmtDate(result.at) : '刚刚'}</span></div>
           </div>
-          ${defaultPath && !exists ? `<button class="btn btn-sm" style="margin-top:10px" data-action="add-default-path" data-path="${esc(defaultPath)}">${icon('plus')}把默认路径加为预设</button>` : ''}
+          ${defaultPath && !exists ? `<button class="btn btn-sm" style="margin-top:10px" data-action="add-default-path" data-path="${esc(defaultPath)}">${icon('plus')}添加为媒体库预设</button>` : ''}
         </div>`;
     }
     return `
@@ -2478,7 +2493,7 @@ import { viewExtras } from './extras-view.mjs';
     }
     const ok = await askConfirm({
       title: '导入配置',
-      message: `会用「${file.name}」里的内容覆盖当前的存储路径、追番和补番记录（${S.data.subs.length} 个追番 → 导入文件的条数）。\n站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响；导出文件不含 qBittorrent 与代理的密码，导入时会保留本机已保存的密码。建议先导出当前的配置作为备份。`,
+      message: `会用「${file.name}」里的内容覆盖当前的媒体库预设、追番和补番记录（${S.data.subs.length} 个追番 → 导入文件的条数）。\n站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响；导出文件不含 qBittorrent 与代理的密码，导入时会保留本机已保存的密码。建议先导出当前的配置作为备份。`,
       confirmText: '覆盖导入',
       danger: true,
     });
@@ -2826,7 +2841,7 @@ import { viewExtras } from './extras-view.mjs';
         const p = S.data.paths.find((x) => x.id === id);
         if (!p) break;
         const ok = await askConfirm({
-          title: '删除存储路径',
+          title: '删除媒体库预设',
           message: `确定删除预设「${p.name}」吗？已有追番保存的路径不会被修改。`,
           confirmText: '删除预设',
           danger: true,
@@ -2834,7 +2849,7 @@ import { viewExtras } from './extras-view.mjs';
         if (!ok) break;
         await withBusy(el, async () => {
           await api(`paths/${encodeURIComponent(id)}`, { method: 'DELETE' });
-          toast('已删除路径预设', 'success');
+          toast('已删除媒体库预设', 'success');
           await refresh();
         });
         break;
@@ -2844,7 +2859,7 @@ import { viewExtras } from './extras-view.mjs';
         if (!p) break;
         await withBusy(el, async () => {
           await api(`paths/${encodeURIComponent(id)}`, { method: 'PUT', body: { name: p.name, path: p.path, isDefault: true } });
-          toast('已设为默认存储路径', 'success');
+          toast('已设为默认媒体库预设', 'success');
           await refresh();
         });
         break;
@@ -2892,7 +2907,7 @@ import { viewExtras } from './extras-view.mjs';
         break;
       case 'path-template-custom':
         clearPathTemplate(true);
-        toast('已改为自定义路径，可直接编辑存储路径', 'info');
+        toast('已改为自定义目录，可直接填写', 'info');
         $('#f-savepath')?.focus();
         break;
       case 'insert-regex': {
@@ -3092,7 +3107,7 @@ import { viewExtras } from './extras-view.mjs';
     } else if (!root.children.length) {
       pushLayerGuard();
     }
-    S.modal = { type: type || 'modal' };
+    S.modal = { type: type || 'modal', returnFocus: opts?.returnFocus };
     S.modalEdited = false;
     S.modalOpenedAt = Date.now();
     root.innerHTML = html;
@@ -3104,6 +3119,7 @@ import { viewExtras } from './extras-view.mjs';
       const focus = root.querySelector('input:not([type=checkbox]), textarea');
       if (focus) focus.focus();
     }, 40);
+    return layer;
   }
 
   function removeLayer(root, animate) {
@@ -3140,6 +3156,7 @@ import { viewExtras } from './extras-view.mjs';
   }
 
   function closeModal(opts) {
+    const returnFocus = S.modal?.returnFocus;
     const wasOpen = removeLayer($('#modal-root'), opts?.animate !== false);
     S.modal = null;
     S.modalEdited = false;
@@ -3151,6 +3168,7 @@ import { viewExtras } from './extras-view.mjs';
     S.searchPending = false;
     syncLock();
     if (wasOpen && !(opts && opts.skipGuard)) dropLayerGuard();
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   }
 
   function closeDrawer(opts) {
@@ -3289,7 +3307,7 @@ import { viewExtras } from './extras-view.mjs';
         <form class="modal sm" id="path-form" data-id="${path ? esc(path.id) : ''}">
           <div class="modal-head">
             <div>
-              <div class="modal-title">${path ? '编辑存储路径' : '新增存储路径'}</div>
+              <div class="modal-title">${path ? '编辑媒体库预设' : '新增媒体库预设'}</div>
             </div>
             <button class="icon-btn modal-close" type="button" data-action="close-modal">${icon('x')}</button>
           </div>
@@ -3300,17 +3318,17 @@ import { viewExtras } from './extras-view.mjs';
                 <input class="input" id="path-name" value="${esc(value.name || '')}" placeholder="例如：番剧" maxlength="60">
               </div>
               <div class="field">
-                <label class="field-label" for="path-value">路径 / 模板 <span class="req">*</span></label>
+                <label class="field-label" for="path-value">媒体库目录 / 模板 <span class="req">*</span></label>
                 <input class="input mono" id="path-value" value="${esc(value.path || '')}" placeholder="/vol2/1000/media/动画/${'$'}{{1}}/Season ${'$'}{{}}" spellcheck="false">
-                <div class="field-hint">传给 qBittorrent 的 <code>savepath</code>。Docker 版请填容器内路径。可把变化的部分写成变量，例如 <code>/vol2/1000/media/动画/${'$'}{{1}}/Season ${'$'}{{}}</code>，使用时只需填两个空。</div>
+                <div class="field-hint">Docker 版请填容器内目录。可用变量组成模板，例如 <code>/vol2/1000/media/动画/${'$'}{{1}}/Season ${'$'}{{}}</code>。</div>
                 <div class="field-hint" id="path-template-hint"></div>
               </div>
-              <label class="check"><input type="checkbox" id="path-default" ${value.isDefault ? 'checked' : ''}><span><strong>设为默认路径</strong><span class="check-hint">新增追番时自动套用（含变量的模板会要求填写变量）</span></span></label>
+              <label class="check"><input type="checkbox" id="path-default" ${value.isDefault ? 'checked' : ''}><span><strong>设为默认媒体库预设</strong><span class="check-hint">新增追番时自动套用（含变量的模板会要求填写变量）</span></span></label>
             </div>
           </div>
           <div class="modal-foot">
             <button class="btn" type="button" data-action="close-modal">取消</button>
-            <button class="btn btn-primary" type="submit">${path ? '保存修改' : '添加路径'}</button>
+            <button class="btn btn-primary" type="submit">${path ? '保存修改' : '添加预设'}</button>
           </div>
         </form>
       </div>`, 'path');
@@ -3337,7 +3355,7 @@ import { viewExtras } from './extras-view.mjs';
     const paths = d.paths;
     const base = bases.find((b) => b.id === v.baseId) || bases[0] || null;
     const pathPresetOptions = [
-      '<option value="">套用预设…</option>',
+      '<option value="">套用媒体库预设…</option>',
       '<option value="__empty">qBittorrent 默认（留空）</option>',
       ...paths.map((p) => {
         const tpl = parsePathTemplate(p.path);
@@ -3366,7 +3384,7 @@ import { viewExtras } from './extras-view.mjs';
                 <div class="field full">
                   <div class="field-label">追番地址</div>
                   <div class="seg">
-                    <button class="seg-btn ${mode === 'base' ? 'active' : ''}" type="button" data-action="sub-mode" data-mode="base">站点预设 + 路径</button>
+                    <button class="seg-btn ${mode === 'base' ? 'active' : ''}" type="button" data-action="sub-mode" data-mode="base">站点 + 追番路径</button>
                     <button class="seg-btn ${mode === 'full' ? 'active' : ''}" type="button" data-action="sub-mode" data-mode="full">完整 URL</button>
                   </div>
                 </div>
@@ -3440,12 +3458,12 @@ import { viewExtras } from './extras-view.mjs';
                 <div class="field full"><div class="divider" style="margin:0"></div></div>
 
                 <div class="field full">
-                  <label class="field-label" for="f-savepath">存储路径</label>
+                  <label class="field-label" for="f-savepath">下载目录</label>
                   <div class="input-group">
-                    <select class="select path-preset-select" id="f-path-preset">${pathPresetOptions}</select>
+                    <select class="select path-preset-select" id="f-path-preset" aria-label="媒体库预设">${pathPresetOptions}</select>
                     <input class="input mono" id="f-savepath" value="${esc(v.savePath || '')}" placeholder="留空 = qBittorrent 默认路径" spellcheck="false">
                   </div>
-                  <div class="field-hint">会作为 <code>savepath</code> 传给 qBittorrent；Docker 版请填容器内路径。路径模板支持 <code>${'${1}'}</code> / <code>${'${{1}}'}</code> 变量，以及 <code>${'${name}'}</code> 追番名称。</div>
+                  <div class="field-hint">目录会作为 <code>savepath</code> 传给 qBittorrent。Docker 版请填容器内路径。媒体库模板支持 <code>${'${1}'}</code> / <code>${'${{1}}'}</code> 变量以及 <code>${'${name}'}</code> 追番名称。</div>
                   <div class="path-template hidden" id="path-template">
                     <div class="path-template-head">
                       <span class="chip purple">模板</span>
@@ -3804,13 +3822,13 @@ import { viewExtras } from './extras-view.mjs';
     let savePath = $('#f-savepath', form).value.trim();
     if (S.subTemplate) {
       const missing = S.subTemplate.parsed.indices.find((idx) => !String(S.subTemplate.values[idx] || '').trim());
-      if (missing) throw new Error(`请填写存储路径模板「${S.subTemplate.name}」的第 ${missing} 个空`);
+      if (missing) throw new Error(`请填写媒体库模板「${S.subTemplate.name}」的第 ${missing} 个空`);
       if (S.subTemplate.parsed.hasName && !sanitizePathName(name)) {
-        throw new Error('存储路径模板使用了 ${name}，请先填写追番名称');
+        throw new Error('媒体库模板使用了 ${name}，请先填写追番名称');
       }
       savePath = composePathTemplate(S.subTemplate.parsed, S.subTemplate.values, name).trim();
       if (hasNamePlaceholder(savePath)) {
-        throw new Error('存储路径里还有 ${name}，请先填写追番名称');
+        throw new Error('下载目录里还有 ${name}，请先填写追番名称');
       }
     } else {
       savePath = substituteNameInPath(savePath, name).trim();
@@ -4177,13 +4195,13 @@ import { viewExtras } from './extras-view.mjs';
       const path = $('#path-value', form).value.trim();
       const isDefault = !!$('#path-default', form).checked;
       if (!name) throw new Error('请填写名称');
-      if (!path) throw new Error('请填写路径');
+      if (!path) throw new Error('请填写媒体库目录');
       if (id) {
         await api(`paths/${encodeURIComponent(id)}`, { method: 'PUT', body: { name, path, isDefault } });
-        toast('存储路径已保存', 'success');
+        toast('媒体库预设已保存', 'success');
       } else {
         await api('paths', { method: 'POST', body: { name, path, isDefault } });
-        toast('存储路径已添加', 'success');
+        toast('媒体库预设已添加', 'success');
       }
       closeModal();
       await refresh();
@@ -4231,7 +4249,7 @@ import { viewExtras } from './extras-view.mjs';
     document.addEventListener(type, (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
-      if (t.closest('#view')) S.viewDirty = true;
+      if (S.view !== 'media-library' && t.closest('#view')) S.viewDirty = true;
       if (t.closest('#sub-form')) S.modalDirty = true;
       // 弹窗里只要动过输入：点遮罩不再直接关掉，避免误触丢内容
       if (t.closest('#modal-root')) S.modalEdited = true;

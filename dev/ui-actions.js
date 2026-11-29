@@ -275,7 +275,7 @@ async function main() {
 
   // 8a. 硬链接：设置保存 + 下载完成后自动生成 + 手动重跑
   ok('补番页有硬链接设置', await ev("!!document.querySelector('#hardlink-form')") === true);
-  ok('硬链接目标可复用站点路径预设', await ev(`(() => {
+  ok('入库目录可复用媒体库预设', await ev(`(() => {
     const sel = document.querySelector('#h-path-preset');
     return !!sel && Array.from(sel.options).some((o) => o.textContent.includes('番剧季度模板'));
   })()`) === true);
@@ -287,7 +287,7 @@ async function main() {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     return document.querySelector('#h-dest-preview')?.textContent || '';
   })()`);
-  ok('路径预设变量按名称/季预览', /动画/.test(presetPreview) && /Season 1/.test(presetPreview), presetPreview);
+  ok('媒体库预设按名称和季号预览', /动画/.test(presetPreview) && /Season 1/.test(presetPreview), presetPreview);
   const frierenId = ((await state()).extras || []).find((x) => x.hash === 'e2'.padEnd(40, '1')).id;
   await click('#extra-global-settings > summary');
   await setValue('#hl-video-exts', 'mkv,mp4');
@@ -351,7 +351,7 @@ async function main() {
   st = await state();
   const extraRec = (st.extras || []).find((x) => x.name === 'UI 补番测试');
   ok('补番记录已创建', !!extraRec && extraRec.ok === true, JSON.stringify(extraRec));
-  ok('补番使用追番存储路径预设', !!extraRec && extraRec.savePath.includes('/volume1/media'), extraRec && extraRec.savePath);
+  ok('补番下载使用媒体库预设', !!extraRec && extraRec.savePath.includes('/volume1/media'), extraRec && extraRec.savePath);
   ok('补番记录保存了硬链接目标', !!extraRec && !!extraRec.hardlink && extraRec.hardlink.dest === uiHlDest, JSON.stringify(extraRec && extraRec.hardlink));
   ok('补番记录保存了重命名/偏移', !!extraRec && extraRec.hardlink.rename === true
     && extraRec.hardlink.offset === 12 && extraRec.hardlink.subOffset === 0,
@@ -625,16 +625,28 @@ async function main() {
   const cards = await ev("document.querySelectorAll('.sub-list .sub-card').length");
   ok('列表视图仍然可用', cards === subCount, `${cards}/${subCount}`);
 
-  // 12. 移动端导航全部可见
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await ev("location.hash = '#/subs'");
-  await sleep(900);
-  const navs = await ev(`Array.from(document.querySelectorAll('#nav a')).map((a) => {
-    const r = a.getBoundingClientRect();
-    return { text: a.innerText.trim(), left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
-  })`);
-  ok('移动端 6 个导航全部在视口内', navs.length === 6 && navs.every((n) => n.right <= 390 && n.left >= 0), JSON.stringify(navs));
-  ok('移动端导航文字完整', navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,站点与路径,连接设置', navs.map((n) => n.text).join(','));
+  // 12. 媒体库独立导航与手机端布局
+  await click('#nav a[data-nav="extras"]', 350);
+  ok('补番页已移除管理媒体库入口', await ev('!document.querySelector(\'#view a[href="#/media-library"]\')'));
+  await click('#nav a[data-nav="media-library"]', 350);
+  ok('管理媒体库为独立页面', await ev(`document.querySelector('#view h1')?.textContent === '管理媒体库' &&
+    document.querySelector('#nav a[aria-current="page"]')?.dataset.nav === 'media-library' &&
+    !document.querySelector('#view a[href="#/extras"]')`));
+  await click('#nav a[data-nav="library"]', 350);
+  ok('站点与媒体库显示媒体库预设', await ev(`document.querySelector('#view h1')?.textContent === '站点与媒体库' &&
+    [...document.querySelectorAll('#view .card-title')].some((title) => title.textContent === '媒体库预设')`));
+
+  for (const width of [320, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+    const navs = await ev(`Array.from(document.querySelectorAll('#nav a')).map((a) => {
+      const r = a.getBoundingClientRect();
+      const label = a.children[1].getBoundingClientRect();
+      return { text: a.innerText.trim(), left: r.left, right: r.right, top: Math.round(r.top), labelVisible: label.left >= r.left && label.right <= r.right };
+    })`);
+    ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
+      navs.every((n) => n.right <= width && n.left >= 0 && n.labelVisible), JSON.stringify(navs));
+    ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
+  }
 
   console.log(`\n交互测试全部通过：${pass.length} 项`);
   console.log('console errors:', errors.length ? errors : 'none');

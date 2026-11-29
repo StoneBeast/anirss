@@ -10,6 +10,7 @@ const zlib = require('zlib');
 const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { destroyAll: destroyAgents } = require('./agents');
+const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('./media-library');
 const {
   APP_NAME, APP_VERSION, uid, nowMs, httpError, badRequest,
   normalizeBaseUrl, composeUrl, ALLOW_CUSTOM_BASES,
@@ -286,9 +287,9 @@ function normalizePathBody(body, existing) {
   const src = body || {};
   const name = String(src.name !== undefined ? src.name : existing ? existing.name : '').trim();
   const p = String(src.path !== undefined ? src.path : existing ? existing.path : '').trim().slice(0, 800);
-  if (!name) throw badRequest('请填写路径名称', 'EMPTY_PATH_NAME');
-  if (name.length > 60) throw badRequest('路径名称不能超过 60 个字符', 'PATH_NAME_TOO_LONG');
-  if (!p) throw badRequest('请填写存储路径', 'EMPTY_SAVE_PATH');
+  if (!name) throw badRequest('请填写媒体库预设名称', 'EMPTY_PATH_NAME');
+  if (name.length > 60) throw badRequest('媒体库预设名称不能超过 60 个字符', 'PATH_NAME_TOO_LONG');
+  if (!p) throw badRequest('请填写媒体库目录', 'EMPTY_SAVE_PATH');
   return { name, path: p, isDefault: src.isDefault !== undefined ? !!src.isDefault : !!(existing && existing.isDefault) };
 }
 
@@ -390,6 +391,19 @@ async function handleApi(req, res, pathname, query) {
   }
   if (pathname === '/api/hardlink/probe' && method === 'GET') {
     return sendJson(res, 200, { ok: true, probe: engine.extras.probeHardlinkPath(query.path) });
+  }
+
+  if (method === 'POST' && (pathname === '/api/media-library/preview' || pathname === '/api/media-library/apply')) {
+    const body = await readJson(req);
+    const config = engine.extras.publicHardlinkConfig();
+    const manage = pathname.endsWith('/preview') ? previewMediaLibrary : applyMediaLibrary;
+    return sendJson(res, 200, await manage(body, config));
+  }
+
+  if (method === 'POST' && pathname === '/api/media-library/directories') {
+    const body = await readJson(req);
+    const authorizedPaths = IS_FNOS ? (process.env.TRIM_DATA_ACCESSIBLE_PATHS || '').split(path.delimiter).filter(Boolean) : null;
+    return sendJson(res, 200, await browseMediaDirectories(body?.path ?? '', authorizedPaths));
   }
 
   const extraHardlinkMatch = pathname.match(/^\/api\/extras\/([^/]+)\/hardlink$/);
@@ -500,7 +514,7 @@ async function handleApi(req, res, pathname, query) {
     const item = { id: uid('p_'), ...norm, createdAt: nowMs() };
     engine.data.paths.push(item);
     store.save();
-    engine.log('info', `新增存储路径「${item.name}」：${item.path}`);
+    engine.log('info', `新增媒体库预设「${item.name}」：${item.path}`);
     return sendJson(res, 201, { ok: true, path: item });
   }
 
@@ -508,7 +522,7 @@ async function handleApi(req, res, pathname, query) {
   if (pathMatch) {
     const id = pathMatch[1];
     const item = engine.data.paths.find((p) => p.id === id);
-    if (!item) throw httpError(404, '存储路径不存在', 'PATH_NOT_FOUND');
+    if (!item) throw httpError(404, '媒体库预设不存在', 'PATH_NOT_FOUND');
     if (method === 'PUT') {
       const body = await readJson(req);
       const norm = normalizePathBody(body, item);

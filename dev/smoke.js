@@ -443,6 +443,79 @@ async function expectError(fn, status, substr) {
   throw new Error('期望请求失败，但它成功了');
 }
 
+async function mediaLibraryChecks() {
+  const source = path.join(DATA_DIR, 'local-source');
+  const library = path.join(DATA_DIR, 'local-library');
+  const episode = path.join(source, 'Raw - 01.mkv');
+  fs.mkdirSync(path.join(source, 'chs'), { recursive: true });
+  fs.mkdirSync(library);
+  fs.writeFileSync(episode, 'first episode');
+  fs.writeFileSync(path.join(source, 'Raw - 02.mkv'), 'second episode');
+  const subtitle = path.join(source, 'chs', '字幕 - 01.zh-Hans.ass');
+  fs.writeFileSync(subtitle, 'subtitle');
+  fs.writeFileSync(path.join(source, 'chs', '字幕 - 99.ass'), 'unmatched subtitle');
+  const browse = (dir) => api('/api/media-library/directories', { method: 'POST', body: { path: dir } });
+  const device = await browse('');
+  assert.strictEqual(device.parent, null);
+  if (process.platform === 'win32') assert.ok(device.directories.some((dir) => dir.path.toLowerCase() === path.parse(source).root.toLowerCase()));
+  else assert.strictEqual(device.current, '/');
+  const folders = await browse(source);
+  const realSource = fs.realpathSync(source);
+  assert.strictEqual(folders.current, realSource);
+  assert.strictEqual(folders.parent, path.dirname(realSource));
+  assert.deepStrictEqual(folders.directories, [{ name: 'chs', path: path.join(realSource, 'chs') }]);
+  const child = await browse(folders.directories[0].path);
+  assert.strictEqual(child.parent, realSource);
+  assert.deepStrictEqual(child.directories, []);
+  await expectError(() => browse('relative/path'), 400, '绝对路径');
+  await expectError(() => browse(episode), 400, '文件夹');
+  const body = { source, library, name: '测试:番剧', season: 2, offset: 12, rename: true };
+  const preview = (fields = body) => api('/api/media-library/preview', { method: 'POST', body: fields });
+  const apply = (token) => api('/api/media-library/apply', { method: 'POST', body: { ...body, token } });
+  const initial = await preview();
+  const dest = path.join(library, '测试_番剧', 'Season 2');
+  assert.strictEqual(initial.destRoot, dest);
+  assert.strictEqual(initial.unmatchedSubtitles, 1);
+  assert.deepStrictEqual(initial.rows.map((row) => row.status), ['ready', 'ready', 'ready']);
+  assert.ok(!fs.existsSync(dest), '预览不能创建目录');
+  await expectError(() => apply(), 400, '预览');
+  fs.writeFileSync(episode, 'first episode updated');
+  await expectError(() => apply(initial.token), 409, '重新生成预览');
+  assert.ok(!fs.existsSync(dest), '过期预览不能创建目录');
+
+  fs.mkdirSync(dest, { recursive: true });
+  const conflict = path.join(dest, '测试_番剧 - 14.mkv');
+  fs.writeFileSync(conflict, 'existing media');
+  const planned = await preview();
+  assert.deepStrictEqual(planned.rows.map((row) => [row.target, row.status]), [
+    ['测试_番剧 - 13.mkv', 'ready'], ['测试_番剧 - 14.mkv', 'conflict'], ['测试_番剧 - 13.zh.ass', 'ready'],
+  ]);
+  const applied = await apply(planned.token);
+  assert.deepStrictEqual(applied.rows.map((row) => row.status), ['linked', 'conflict', 'linked']);
+  assert.strictEqual(fs.statSync(episode, { bigint: true }).ino, fs.statSync(path.join(dest, '测试_番剧 - 13.mkv'), { bigint: true }).ino);
+  assert.strictEqual(fs.statSync(subtitle, { bigint: true }).ino, fs.statSync(path.join(dest, '测试_番剧 - 13.zh.ass'), { bigint: true }).ino);
+  assert.strictEqual(fs.readFileSync(conflict, 'utf8'), 'existing media');
+  assert.strictEqual(fs.readFileSync(episode, 'utf8'), 'first episode updated');
+  assert.deepStrictEqual((await preview()).rows.map((row) => row.status), ['existing', 'conflict', 'existing']);
+
+  const lateSubtitle = path.join(source, 'Raw - 01.en.srt');
+  fs.writeFileSync(lateSubtitle, 'English subtitle');
+  const supplement = await apply((await preview()).token);
+  assert.deepStrictEqual(supplement.rows.filter((row) => row.status === 'linked').map((row) => row.target), ['测试_番剧 - 13.en.srt']);
+
+  const redirect = path.join(library, 'Directory link');
+  fs.symlinkSync(source, redirect, process.platform === 'win32' ? 'junction' : 'dir');
+  const blocked = await preview({ ...body, name: 'Directory link' });
+  assert.ok(blocked.rows.every((row) => row.status === 'blocked'));
+  for (const season of [1, 2]) {
+    const folder = path.join(source, `Season ${season}`);
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'Raw - 01.mkv'), 'episode');
+  }
+  await expectError(() => preview(), 400, '多季');
+  console.log('✓ 管理媒体库：目录浏览 / 无下载器入库 / 预览失效 / 同名冲突 / 安全目录边界');
+}
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -468,6 +541,10 @@ async function waitHealth() {
 async function productionChecks() {
   fs.rmSync(PROD_DATA_DIR, { recursive: true, force: true });
   fs.mkdirSync(PROD_DATA_DIR, { recursive: true });
+  const sourceRoot = path.join(PROD_DATA_DIR, 'Private parent', 'Downloads');
+  const libraryRoot = path.join(PROD_DATA_DIR, 'Another parent', 'Library');
+  fs.mkdirSync(path.join(sourceRoot, 'Season 1'), { recursive: true });
+  fs.mkdirSync(libraryRoot, { recursive: true });
   // 预置一份「升级前」的配置：自定义站点 + 引用它的追番
   fs.writeFileSync(path.join(PROD_DATA_DIR, 'config.json'), JSON.stringify({
     version: 1,
@@ -482,7 +559,11 @@ async function productionChecks() {
 
   const logPath = path.join(PROD_DATA_DIR, 'stdout.log');
   const logFd = fs.openSync(logPath, 'a');
-  const env = { ...process.env, ANIRSS_DATA: PROD_DATA_DIR, ANIRSS_PORT: String(PROD_PORT), ANIRSS_HOST: '127.0.0.1' };
+  const env = {
+    ...process.env, ANIRSS_DATA: PROD_DATA_DIR, ANIRSS_PORT: String(PROD_PORT), ANIRSS_HOST: '127.0.0.1',
+    TRIM_SERVICE_PORT: String(PROD_PORT),
+    TRIM_DATA_ACCESSIBLE_PATHS: [sourceRoot, libraryRoot, sourceRoot, path.join(PROD_DATA_DIR, 'missing')].join(path.delimiter),
+  };
   delete env.ANIRSS_DEV_ALLOW_CUSTOM_BASES;
   const child = spawn(NODE, [SERVER], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], windowsHide: true });
   const stop = () => {
@@ -504,6 +585,19 @@ async function productionChecks() {
     assert.strictEqual(state.subs[0].baseId, 'b_mikan', '旧追番应迁移到内置站点');
     assert.ok(state.subs[0].url.startsWith('https://mikanime.tv/'), '旧追番地址应重拼到内置站点');
     console.log('✓ 生产模式：启动替换旧站点 / 追番迁移');
+
+    const browse = (dir) => api('/api/media-library/directories', { method: 'POST', body: { path: dir } }, PROD_APP);
+    const realSourceRoot = fs.realpathSync(sourceRoot);
+    const realLibraryRoot = fs.realpathSync(libraryRoot);
+    assert.deepStrictEqual(await browse(''), {
+      current: '', parent: null, authorized: true,
+      directories: [{ name: 'Downloads', path: realSourceRoot }, { name: 'Library', path: realLibraryRoot }],
+    });
+    const authorized = await browse(realSourceRoot);
+    assert.strictEqual(authorized.parent, '', '授权根的上一级应返回授权目录列表');
+    assert.strictEqual((await browse(authorized.directories[0].path)).parent, realSourceRoot);
+    await expectError(() => browse(path.dirname(realSourceRoot)), 400, '已授权目录');
+    console.log('✓ fnOS 授权目录：跳过上级目录 / 边界内浏览 / 授权范围外不可列出');
 
     for (const [method, pathname] of [
       ['POST', '/api/bases'],
@@ -579,6 +673,8 @@ async function main() {
     assert.ok(state.bases[1].url.includes('mikanani.me'));
     console.log('✓ 初始状态 / 内置站点');
 
+    await mediaLibraryChecks();
+
     const test = await api('/api/qb/test', {
       method: 'POST',
       body: { baseUrl: QB, username: 'admin', password: 'secret', skipTlsVerify: false },
@@ -602,7 +698,7 @@ async function main() {
       body: { name: '番剧', path: '/downloads/anime', isDefault: true },
     });
     assert.strictEqual(pathRes.path.isDefault, true);
-    console.log('✓ 存储路径预设');
+    console.log('✓ 媒体库预设');
 
     const baseRes = await api('/api/bases', {
       method: 'POST',

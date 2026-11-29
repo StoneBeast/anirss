@@ -7,7 +7,7 @@ const { defaultProxy, normalizeProxy } = require('./proxy');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 
 // 内置站点：当前所有功能都围绕蜜柑计划展开，暂不支持自定义站点基础地址，
-// 软件直接内置这两个站点（「站点与路径」里只读展示，接口层禁止增删改）。
+// 软件直接内置这两个站点（「站点与媒体库」里只读展示，接口层禁止增删改）。
 function builtinBases(ts) {
   return [
     { id: 'b_mikan', name: '蜜柑计划', url: 'https://mikanime.tv', note: '内置站点 · 默认', createdAt: ts },

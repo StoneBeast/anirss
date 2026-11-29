@@ -169,6 +169,18 @@ function subtitleTag(base) {
   return '';
 }
 
+function subtitleName(rel) {
+  const stem = stemOf(rel);
+  const suffix = /(?:[.\s_-]+|[.\s_-]*[[(])(zh(?:[-_](?:cn|sg|tw|hk|hans|hant))?|chs|cht|sc|tc|en(?:[-_](?:us|gb))?|eng|ja|jpn)[\])]?$/i.exec(stem);
+  if (!suffix?.index) return { stem, tag: '' };
+  const language = suffix[1].toLowerCase();
+  let tag = 'zh';
+  if (/^(?:cht|tc|zh[-_](?:tw|hk|hant))$/.test(language)) tag = 'zh-Hant';
+  else if (language.startsWith('en')) tag = 'en';
+  else if (language === 'ja' || language === 'jpn') tag = 'ja';
+  return { stem: stem.slice(0, suffix.index), tag };
+}
+
 /**
  * 季目录模式：挑正片和字幕，平铺到目标目录。
  * 返回 { files: [{src,dest,size,kind}], mains, subs, fonts, stats, ... }
@@ -288,9 +300,12 @@ function planSeason(input) {
   }
 
   const videoByStem = new Map();
+  const videoByUniqueStem = new Map();
   const videoByTarget = new Map();
   for (const v of mains) {
-    videoByStem.set(`${dirOf(v.rel)}|${stemOf(v.rel)}`.toLowerCase(), v);
+    const stem = stemOf(v.rel).toLowerCase();
+    videoByStem.set(`${dirOf(v.rel).toLowerCase()}|${stem}`, v);
+    videoByUniqueStem.set(stem, videoByUniqueStem.has(stem) ? null : v);
     if (v.target != null) videoByTarget.set(v.target, v);
   }
 
@@ -304,9 +319,16 @@ function planSeason(input) {
       if (hasExcludedTag(rel, excludeTags)) continue;
       const dir = dirOf(rel);
       const base = baseOf(rel);
-      let target = videoByStem.get(`${dir}|${stemOf(rel)}`.toLowerCase()) || null;
+      const originalStem = stemOf(rel).toLowerCase();
+      const name = subtitleName(rel);
+      const normalizedStem = name.stem.toLowerCase();
+      const dirKey = dir.toLowerCase();
+      let target = videoByStem.get(`${dirKey}|${originalStem}`)
+        || videoByStem.get(`${dirKey}|${normalizedStem}`)
+        || videoByUniqueStem.get(originalStem)
+        || videoByUniqueStem.get(normalizedStem);
       if (!target) {
-        const guess = guessEpisode(base);
+        const guess = guessEpisode(base) || guessEpisode(name.stem);
         if (guess && guess.kind === 'single') {
           // 先按目标集数配对：视频 01 + 偏移 12 = 字幕 13 + 偏移 0
           const wanted = Math.max(0, guess.episode + subOffset);
@@ -319,7 +341,7 @@ function planSeason(input) {
         continue;
       }
       subs.push({
-        rel, base, size: Number(item.size) || 0, episode: target.target, video: target,
+        rel, base, size: Number(item.size) || 0, video: target, language: name.tag,
         abs: typeof item.abs === 'string' ? item.abs : '',
         allowCopy: !!item.allowCopy,
       });
@@ -347,7 +369,7 @@ function planSeason(input) {
     ? renderEpisodeName(renamePattern, showName, v.target, seasonNo)
     : null);
   const subCount = new Map();
-  for (const s of subs) subCount.set(s.episode, (subCount.get(s.episode) || 0) + 1);
+  for (const s of subs) subCount.set(s.video, (subCount.get(s.video) || 0) + 1);
   const subSeen = new Map();
   const tagSeen = new Map();
 
@@ -381,18 +403,18 @@ function planSeason(input) {
     // 即使字幕文件名与剧集完全不同，按偏移后的集数配对后也会重命名成对应关系
     const videoFinalStem = renameStem(v) || (v ? stemOf(v.rel) : subStem);
     const ext = extensionOf(s.rel);
-    const total = subCount.get(s.episode) || 1;
-    const n = (subSeen.get(s.episode) || 0) + 1;
-    subSeen.set(s.episode, n);
+    const total = subCount.get(v) || 1;
+    const n = (subSeen.get(v) || 0) + 1;
+    subSeen.set(v, n);
     let dest;
     if (subStem === videoFinalStem) {
       dest = s.base; // 名字本来就与剧集一致，原样保留
     } else {
       // 语言标签：先看文件名（CHS/简体…），认不出再看所在目录（chs/cht 常见语言目录）
-      let tag = subtitleTag(s.base) || subtitleTag(dirOf(s.rel).split('/').pop() || '');
+      let tag = s.language || subtitleTag(s.base) || subtitleTag(dirOf(s.rel).split('/').pop() || '');
       if (total > 1) {
         if (!tag) tag = `sub${n}`;
-        const tagKey = `${s.episode}|${tag}`;
+        const tagKey = `${v.rel}|${tag}`;
         const dup = (tagSeen.get(tagKey) || 0) + 1;
         tagSeen.set(tagKey, dup);
         if (dup > 1) tag = `${tag}${dup}`;

@@ -490,6 +490,32 @@ test('硬链接：正片/字幕识别与规划', () => {
     '[G] Show [02][1080p].zh-Hant.ass',
   ]);
 
+  const languageSuffixes = planSeason({
+    files: ['Show - 01.mkv', 'Show - 01.zh.srt', 'Subs/Another - 01.cht.ass', 'Subs/99.zh-Hans.ass']
+      .map((name) => ({ name, size: 1 })),
+    name: '整理后',
+    rename: true,
+    offset: 12,
+  });
+  assert.deepStrictEqual(languageSuffixes.files.filter((f) => f.kind === 'sub').map((f) => f.dest), [
+    '整理后 - 13.zh.srt', '整理后 - 13.zh-Hant.ass',
+  ]);
+  assert.strictEqual(languageSuffixes.stats.subtitleUnmatched, 1);
+
+  const movieSubs = planSeason({
+    files: ['Movie Alpha.mkv', 'Movie Beta.mkv', 'Subs/Movie Alpha.zh-Hans.srt', 'Subs/Movie Beta.zh-Hans.srt', 'Subs/Movie Beta.ass']
+      .map((name) => ({ name, size: 1 })),
+  });
+  assert.deepStrictEqual(movieSubs.files.filter((f) => f.kind === 'sub').map((f) => f.dest), [
+    'Movie Alpha.zh.srt', 'Movie Beta.zh.srt', 'Movie Beta.ass',
+  ]);
+
+  const ambiguousSubs = planSeason({
+    files: ['A/Movie.mkv', 'B/Movie.mp4', 'Subs/Movie.en.srt'].map((name) => ({ name, size: 1 })),
+  });
+  assert.strictEqual(ambiguousSubs.subs, 0);
+  assert.strictEqual(ambiguousSubs.stats.subtitleUnmatched, 1);
+
   // 目录权限诊断：不存在的深层路径要报到最近的真实目录
   const probeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-probe-'));
   const probe = probePath(path.join(probeRoot, 'a', 'b'));
