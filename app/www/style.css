@@ -2310,6 +2310,15 @@ html[data-theme="light"] .field-hint.bad { color: #b52d43; }
 .media-directory-controls .btn { flex: none; height: 38px; }
 .media-fields small { color: var(--muted); font-size: 11.5px; font-weight: 400; }
 .media-name-season { display: grid; grid-template-columns: minmax(0, 1fr) minmax(72px, 102px); gap: 12px; }
+.media-tool-tabs { justify-self: start; }
+.media-tool-tabs .seg-btn { min-height: 34px; font-size: 12px; }
+.media-tool-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.media-tool-pair[hidden], #media-tool-episode[hidden] { display: none; }
+#media-tool-regex-error { margin-top: 0; }
+
+@media (min-width: 1050px) {
+  .media-tool-live { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); align-items: start; }
+}
 .media-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 .media-rename, .media-offset { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .media-rename input { margin: 0; accent-color: var(--accent); }

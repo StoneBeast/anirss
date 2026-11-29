@@ -527,6 +527,82 @@ async function mediaLibraryChecks() {
   console.log('✓ 管理媒体库：目录浏览 / 无下载器入库 / 预览失效 / 同名冲突 / 安全目录边界');
 }
 
+async function mediaToolsChecks() {
+  const target = path.join(DATA_DIR, 'media-tools-target');
+  const source = path.join(DATA_DIR, 'media-tools-subtitles');
+  fs.mkdirSync(target);
+  fs.mkdirSync(path.join(source, 'chs'), { recursive: true });
+  const first = path.join(target, 'Original - 01.mkv');
+  const second = path.join(target, 'Original - 02.mkv');
+  fs.writeFileSync(first, 'video 1');
+  fs.writeFileSync(second, 'video 2');
+  const { path: library } = await api('/api/paths', {
+    method: 'POST', body: { name: '工具库', root: target, layout: '' },
+  });
+  const call = (tool, action, body) => api(`/api/media-library/${tool}/${action}`, { method: 'POST', body: { libraryId: library.id, ...body } });
+
+  const zip = buildZip([{ name: 'chs/Original - 01.zh.ass', data: 'first subtitle', utf8Name: true }]);
+  const upload = { files: [{ name: '字幕包.zip', data: zip.toString('base64') }] };
+  const importPreview = await call('subtitles', 'preview', upload);
+  assert.deepStrictEqual(importPreview.rows.map((row) => [row.target, row.status]), [['Original - 01.zh.ass', 'ready']]);
+  assert.ok(!fs.existsSync(path.join(target, 'Original - 01.zh.ass')));
+  const imported = await call('subtitles', 'apply', { ...upload, token: importPreview.token });
+  assert.strictEqual(imported.rows[0].status, 'done');
+  assert.strictEqual(fs.readFileSync(path.join(target, 'Original - 01.zh.ass'), 'utf8'), 'first subtitle');
+  assert.strictEqual((await call('subtitles', 'preview', upload)).rows[0].status, 'conflict');
+
+  const subtitle = path.join(source, 'chs', 'Other - 01.srt');
+  fs.writeFileSync(subtitle, 'second subtitle');
+  const subtitleFields = { source, subtitleOffset: 1 };
+  const folderPreview = await call('subtitles', 'preview', subtitleFields);
+  assert.strictEqual(folderPreview.rows[0].target, 'Original - 02.zh.srt');
+  assert.strictEqual((await call('subtitles', 'apply', { ...subtitleFields, token: folderPreview.token })).rows[0].status, 'done');
+  assert.strictEqual(fs.readFileSync(subtitle, 'utf8'), 'second subtitle');
+
+  const rename = { rule: 'episode', name: '新番剧', season: 2, offset: 12 };
+  const old = await call('rename', 'preview', rename);
+  fs.appendFileSync(first, ' updated');
+  await expectError(() => call('rename', 'apply', { ...rename, token: old.token }), 409, '重新生成预览');
+  const renamePreview = await call('rename', 'preview', rename);
+  const inode = fs.statSync(first, { bigint: true }).ino;
+  const renamed = await call('rename', 'apply', { ...rename, token: renamePreview.token });
+  assert.strictEqual(renamed.rows.filter((row) => row.status === 'done').length, 4);
+  assert.ok(!fs.existsSync(first) && !fs.existsSync(second));
+  assert.strictEqual(fs.statSync(path.join(target, '新番剧 - 13.mkv'), { bigint: true }).ino, inode);
+  assert.ok(fs.existsSync(path.join(target, '新番剧 - 13.zh.ass')));
+
+  fs.writeFileSync(path.join(target, '已有 - 13.mkv'), 'existing file');
+  const replace = { rule: 'replace', find: '新番剧', replacement: '已有' };
+  const replacement = await call('rename', 'preview', replace);
+  assert.strictEqual(replacement.rows.find((row) => row.source === '新番剧 - 13.mkv').status, 'conflict');
+  assert.strictEqual(replacement.rows.find((row) => row.source === '新番剧 - 13.zh.ass').status, 'skipped');
+  await call('rename', 'apply', { ...replace, token: replacement.token });
+  assert.strictEqual(fs.readFileSync(path.join(target, '已有 - 13.mkv'), 'utf8'), 'existing file');
+  assert.ok(fs.existsSync(path.join(target, '新番剧 - 13.mkv')));
+
+  const regexDir = path.join(DATA_DIR, 'media-tools-regex');
+  fs.mkdirSync(regexDir);
+  fs.writeFileSync(path.join(regexDir, 'Team - 01 power POWER.mkv'), 'video');
+  fs.writeFileSync(path.join(regexDir, 'Team - 01 power POWER.zh.ass'), 'subtitle');
+  const regex = { libraryId: '', target: regexDir, rule: 'regex', find: 'power', replacement: 'X' };
+  const regexPreview = (options) => call('rename', 'preview', { ...regex, ...options });
+  const videoTarget = (report) => report.rows.find((row) => row.source.endsWith('.mkv')).target;
+  assert.strictEqual(videoTarget(await regexPreview()), 'Team - 01 X POWER.mkv');
+  assert.strictEqual(videoTarget(await regexPreview({ matchAll: true })), 'Team - 01 X X.mkv');
+  assert.strictEqual(videoTarget(await regexPreview({ matchAll: true, caseSensitive: true })), 'Team - 01 X POWER.mkv');
+  assert.strictEqual(videoTarget(await regexPreview({ part: 'extension', find: '^mkv$', replacement: 'mp4' })), 'Team - 01 power POWER.mp4');
+  assert.strictEqual(videoTarget(await regexPreview({ part: 'full', find: '\\.mkv$', replacement: '.mp4' })), 'Team - 01 power POWER.mp4');
+  await expectError(() => regexPreview({ find: '(' }), 400, '正则表达式无效');
+  const captures = { ...regex, find: '^(Team) - (\\d+)', replacement: '$2 - $1' };
+  const capturePreview = await regexPreview(captures);
+  assert.strictEqual(videoTarget(capturePreview), '01 - Team power POWER.mkv');
+  const regexResult = await call('rename', 'apply', { ...captures, token: capturePreview.token });
+  assert.ok(regexResult.rows.every((row) => row.status === 'done'));
+  assert.ok(fs.existsSync(path.join(regexDir, '01 - Team power POWER.zh.ass')));
+  await api(`/api/paths/${library.id}`, { method: 'DELETE' });
+  console.log('✓ 媒体库工具：字幕上传与目录复制 / 正片字幕同步改名 / 正则范围与捕获组 / 冲突和过期预览');
+}
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -685,6 +761,7 @@ async function main() {
     console.log('✓ 初始状态 / 内置站点');
 
     await mediaLibraryChecks();
+    await mediaToolsChecks();
 
     const test = await api('/api/qb/test', {
       method: 'POST',

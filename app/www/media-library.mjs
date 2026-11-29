@@ -1,6 +1,13 @@
 import { esc, icon } from './ui.mjs';
 import { openMediaDirectoryPicker } from './media-directory-picker.mjs';
 import { libraryOptions, previewLibraryFields } from './library-fields.mjs';
+import { createMediaTools } from './media-tools.mjs';
+
+const tools = {
+  intake: ['本地入库', '把已有的番剧和字幕按季整理到媒体库，保留源目录和文件名。'],
+  subtitles: ['导入字幕', '把外挂字幕配对到媒体库中已有的正片。'],
+  rename: ['批量重命名', '在原目录中批量修改视频和字幕的文件名。'],
+};
 
 const PAGE_SIZE = 24;
 const directoryLabels = { source: '源目录', library: '媒体库根目录' };
@@ -31,12 +38,7 @@ function viewHTML(fields, paths) {
   const presets = paths.filter((item) => !item.root && item.path && !/[{}]/.test(item.path));
   const libraries = libraryOptions(paths, fields.libraryId);
   return `
-    <div id="media-library" class="media-library">
-      <header class="media-heading">
-        <h1 class="page-title">管理媒体库</h1>
-        <p class="page-sub">把已有的番剧和字幕按季整理到媒体库，保留源目录和文件名。</p>
-      </header>
-
+    <div id="media-intake" class="media-library">
       <div class="media-layout">
         <form id="media-library-form" class="media-panel" aria-labelledby="media-form-title">
           <h2 id="media-form-title">入库设置</h2>
@@ -133,6 +135,8 @@ function reviewHTML(report, page, busy) {
 }
 
 export function createMediaLibrary(api, modal) {
+  const mountTools = createMediaTools(api, modal);
+  let active = 'intake';
   let fields = { source: '', library: '', libraryId: null, name: '', season: '1', offset: '0', rename: true };
   let report = null;
   let layout = null;
@@ -191,7 +195,7 @@ export function createMediaLibrary(api, modal) {
     }
   }
 
-  function mount(root, paths) {
+  function mountIntake(root, paths) {
     libraries = paths.filter((entry) => entry.root);
     if (fields.libraryId === null) fields.libraryId = libraries.find((entry) => entry.isDefault)?.id || '';
     if (fields.libraryId && !libraries.some((entry) => entry.id === fields.libraryId)) {
@@ -199,7 +203,7 @@ export function createMediaLibrary(api, modal) {
       report = null;
     }
     root.innerHTML = viewHTML(fields, paths);
-    panel = root.querySelector('#media-library');
+    panel = root.querySelector('#media-intake');
     const form = panel.querySelector('form');
     function readFields() {
       const data = new FormData(form);
@@ -250,6 +254,26 @@ export function createMediaLibrary(api, modal) {
     });
     update();
     updateLayout(form);
+  }
+
+  function mount(root, paths) {
+    root.innerHTML = `<div id="media-library" class="media-library">
+      <header class="media-heading"><h1 class="page-title">管理媒体库</h1><p class="page-sub">${tools[active][1]}</p></header>
+      <div class="seg media-tool-tabs" role="group" aria-label="媒体库工具">
+        ${Object.entries(tools).map(([key, [label]]) => `<button class="seg-btn${key === active ? ' active' : ''}" type="button" data-library-tool="${key}" aria-pressed="${key === active}">${label}</button>`).join('')}
+      </div>
+      <div class="media-library" id="media-tool-content"></div>
+    </div>`;
+    const host = root.querySelector('#media-tool-content');
+    if (active === 'intake') mountIntake(host, paths);
+    else mountTools(host, active, paths);
+    root.querySelector('.media-tool-tabs').addEventListener('click', (event) => {
+      const next = event.target.closest('[data-library-tool]')?.dataset.libraryTool;
+      if (!next || next === active) return;
+      active = next;
+      mount(root, paths);
+      root.querySelector(`[data-library-tool="${active}"]`).focus({ preventScroll: true });
+    });
   }
 
   return { mount };

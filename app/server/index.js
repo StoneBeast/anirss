@@ -11,6 +11,7 @@ const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { destroyAll: destroyAgents } = require('./agents');
 const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('./media-library');
+const { runMediaTool } = require('./media-tools');
 const { getLibrary, normalizeLibraryPath, previewLibraryPaths, resolveLibraryPath } = require('./library-paths');
 const {
   APP_NAME, APP_VERSION, uid, nowMs, httpError, badRequest,
@@ -408,6 +409,14 @@ async function handleApi(req, res, pathname, query) {
     const body = await readJson(req);
     const library = getLibrary(engine.data.paths, body?.libraryId);
     return sendJson(res, 200, previewLibraryPaths(library, body));
+  }
+
+  const mediaTool = pathname.match(/^\/api\/media-library\/(subtitles|rename)\/(preview|apply)$/);
+  if (method === 'POST' && mediaTool) {
+    const [action, operation] = mediaTool.slice(1);
+    const body = await readJson(req, action === 'subtitles' ? 12 * 1024 * 1024 : BODY_LIMIT);
+    const library = body.libraryId ? getLibrary(engine.data.paths, body.libraryId) : null;
+    return sendJson(res, 200, await runMediaTool(action, operation === 'apply', body, engine.extras.publicHardlinkConfig(), library));
   }
 
   if (method === 'POST' && pathname === '/api/media-library/directories') {

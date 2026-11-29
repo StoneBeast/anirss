@@ -122,7 +122,7 @@ async function browseMediaDirectories(value, authorizedPaths = null) {
   return { current: location, parent, authorized: roots !== null, directories };
 }
 
-async function scanSource(root, excludeDirs) {
+async function scanSource(root, excludeDirs, recursive = true) {
   const files = [];
   let visited = 0;
   async function walk(location, segments) {
@@ -133,7 +133,7 @@ async function scanSource(root, excludeDirs) {
       if (entry.name.includes('\\')) continue;
       const next = path.join(location, entry.name);
       const parts = [...segments, entry.name];
-      if (entry.isDirectory() && !excludeDirs.has(entry.name.toLowerCase())) {
+      if (entry.isDirectory() && recursive && !excludeDirs.has(entry.name.toLowerCase())) {
         await walk(next, parts);
       } else if (entry.isFile()) {
         const stat = await lstat(next);
@@ -305,4 +305,7 @@ async function applyMediaLibrary(input, config, selectedLibrary) {
   return { ...preview, token: undefined, rows };
 }
 
-module.exports = { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary };
+module.exports = {
+  browseMediaDirectories, previewMediaLibrary, applyMediaLibrary,
+  openRoot, scanSource, directoryState, inside, lstat, fingerprint, sameFile, sameSource, diskError,
+};

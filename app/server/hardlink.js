@@ -388,6 +388,7 @@ function planSeason(input) {
       src: item.rel, dest, size: item.size, kind,
       abs: typeof item.abs === 'string' ? item.abs : '',
       allowCopy: !!item.allowCopy,
+      ...(kind === 'sub' ? { pairedVideo: item.video.rel } : {}),
     });
   };
   for (const v of mains) {
