@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createHmac, randomBytes } = require('node:crypto');
 const { badRequest, httpError } = require('./util');
 const { planSeason, parseExtensions, parseNameSet, extensionOf } = require('./hardlink');
+const { resolveLibraryPath } = require('./library-paths');
 
 const MAX_SCAN = 10000;
 const MAX_DEPTH = 16;
@@ -210,7 +211,7 @@ function fingerprint(stat) {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs].map(String);
 }
 
-async function planMediaLibrary(input, config) {
+async function planMediaLibrary(input, config, selectedLibrary) {
   const body = input || {};
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const season = Number(body.season);
@@ -222,9 +223,10 @@ async function planMediaLibrary(input, config) {
   if (!Number.isInteger(season) || season < 1 || season > 999) throw badRequest('季号必须是 1–999 的整数');
   if (!Number.isInteger(offset) || Math.abs(offset) > 999) throw badRequest('集数偏移必须是 -999 到 999 的整数');
 
-  const [source, library] = await Promise.all([openRoot(body.source, '源目录'), openRoot(body.library, '媒体库根目录')]);
+  const [source, library] = await Promise.all([openRoot(body.source, '源目录'), openRoot(selectedLibrary?.root || body.library, '媒体库根目录')]);
   const seasonFolder = `Season ${season}`;
-  const destRoot = path.join(library.location, seriesFolder, seasonFolder);
+  const folders = selectedLibrary ? resolveLibraryPath(selectedLibrary, 'import', { name, season }).folders : [seriesFolder, seasonFolder];
+  const destRoot = path.join(library.location, ...folders);
   if (inside(source.location, destRoot) || inside(destRoot, source.location)) {
     throw badRequest('源目录与目标季目录不能重叠，请选择其他目录');
   }
@@ -239,7 +241,7 @@ async function planMediaLibrary(input, config) {
   const entries = [];
   for (const file of planned.files) {
     const srcStat = byName.get(file.src);
-    const parentParts = [seriesFolder, seasonFolder, ...file.dest.split('/').slice(0, -1)];
+    const parentParts = [...folders, ...file.dest.split('/').slice(0, -1)];
     const filename = path.posix.basename(file.dest);
     const parentKey = parentParts.join('/');
     let state;
@@ -259,16 +261,16 @@ async function planMediaLibrary(input, config) {
     source.location, destRoot, fingerprint(source.stat).slice(0, 2), fingerprint(library.stat).slice(0, 2),
     skipped, unmatchedSubtitles, entries.map(({ row, srcStat }) => [row, fingerprint(srcStat)]),
   ])).digest('hex');
-  return { source, library, entries, preview: { source: source.location, library: library.location, seriesFolder, seasonFolder, destRoot, scanned, skipped, unmatchedSubtitles, rows, token } };
+  return { source, library, entries, preview: { source: source.location, library: library.location, seriesFolder, seasonFolder, folders, destRoot, scanned, skipped, unmatchedSubtitles, rows, token } };
 }
 
-async function previewMediaLibrary(input, config) {
-  return (await planMediaLibrary(input, config)).preview;
+async function previewMediaLibrary(input, config, library) {
+  return (await planMediaLibrary(input, config, library)).preview;
 }
 
-async function applyMediaLibrary(input, config) {
+async function applyMediaLibrary(input, config, selectedLibrary) {
   if (typeof input?.token !== 'string' || !/^[\da-f]{64}$/.test(input.token)) throw badRequest('请先生成入库预览');
-  const { source, library, entries, preview } = await planMediaLibrary(input, config);
+  const { source, library, entries, preview } = await planMediaLibrary(input, config, selectedLibrary);
   if (input.token !== preview.token) throw httpError(409, '目录、文件或入库规则已变化，请重新生成预览', 'MEDIA_PREVIEW_CHANGED');
   if (!entries.some(({ row }) => row.kind === 'video')) throw badRequest('源目录中没有可入库的正片');
 

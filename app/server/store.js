@@ -180,6 +180,8 @@ class Store {
       s.exclude = String(s.exclude || '');
       s.ignoreCase = s.ignoreCase !== false;
       s.savePath = String(s.savePath || '');
+      s.libraryId = String(s.libraryId || '');
+      s.librarySeason = Number(s.librarySeason) || 0;
       s.category = String(s.category || '');
       s.tags = String(s.tags || '');
       s.meta = s.meta && typeof s.meta === 'object' && !Array.isArray(s.meta) ? s.meta : {};
@@ -205,6 +207,7 @@ class Store {
       x.hash = String(x.hash || '').toLowerCase();
       x.fileName = String(x.fileName || '');
       x.savePath = String(x.savePath || '');
+      x.libraryId = String(x.libraryId || '');
       x.category = String(x.category || '');
       x.tags = String(x.tags || '');
       x.paused = !!x.paused;

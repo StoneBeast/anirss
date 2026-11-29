@@ -7,6 +7,7 @@ const { fetchBuffer } = require('./http');
 const { extractArchive, archiveKind, MAX_TOTAL_BYTES } = require('./archive');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
 const hardlink = require('./hardlink');
+const { getLibrary, resolveLibraryPath } = require('./library-paths');
 
 /** 把名称变成可用于路径的一段（与前端同名逻辑保持一致） */
 function sanitizeShareName(name) {
@@ -26,6 +27,7 @@ function clampOffset(v) {
 function downloadOptions(src) {
   return {
     savePath: String(src.savePath || '').trim(),
+    libraryId: String(src.libraryId || ''),
     category: String(src.category || '').trim(),
     tags: String(src.tags || '').trim(),
     paused: !!src.paused,
@@ -406,6 +408,7 @@ class ExtrasService {
       hash: e.hash,
       fileName: e.fileName,
       savePath: e.savePath,
+      libraryId: e.libraryId || '',
       category: e.category,
       tags: e.tags,
       paused: !!e.paused,
@@ -521,7 +524,9 @@ class ExtrasService {
   async submitExtra(payload) {
     const name = truncate(String(payload.name || '未命名补番'), 160);
     const season = Math.max(0, Math.min(999, Math.trunc(Number(payload.season) || 0)));
-    const destTemplate = String(payload.hardlinkDest || '').trim();
+    const library = payload.libraryId ? getLibrary(this.data.paths, payload.libraryId) : null;
+    const context = { name, season };
+    const destTemplate = payload.hardlinkDest || (library && payload.hardlinkEnabled !== false ? resolveLibraryPath(library, 'import', context).path : '');
     if (destTemplate) this.resolveHardlinkDest(destTemplate, name, season);
     const rec = {
       id: uid('x_'),
@@ -533,7 +538,8 @@ class ExtrasService {
       magnet: payload.magnet || '',
       hash: String(payload.hash || '').toLowerCase(),
       fileName: payload.fileName || '',
-      savePath: payload.savePath || '',
+      savePath: payload.savePath || (library ? resolveLibraryPath(library, 'download', context).path : ''),
+      libraryId: library?.id || '',
       category: payload.category || '',
       tags: payload.tags || '',
       paused: !!payload.paused,

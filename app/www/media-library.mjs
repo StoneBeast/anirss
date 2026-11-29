@@ -1,5 +1,6 @@
 import { esc, icon } from './ui.mjs';
 import { openMediaDirectoryPicker } from './media-directory-picker.mjs';
+import { libraryOptions, previewLibraryFields } from './library-fields.mjs';
 
 const PAGE_SIZE = 24;
 const directoryLabels = { source: '源目录', library: '媒体库根目录' };
@@ -13,20 +14,22 @@ const statuses = {
   failed: ['失败', 'red'],
 };
 
-function treeHTML(fields, report) {
+function treeHTML(fields, report, layout, selected) {
+  const children = report?.folders || layout?.import?.folders || (selected ? [] : [fields.name.trim(), `Season ${fields.season || '1'}`]);
   const folders = [
-    ['媒体库根目录', report?.library || fields.library.trim()],
-    ['番剧目录', report?.seriesFolder || fields.name.trim()],
-    ['季目录', report?.seasonFolder || `Season ${fields.season || '1'}`],
+    ['媒体库根目录', report?.library || selected?.root || fields.library.trim()],
+    ...children.map((folder, i) => [selected ? '入库目录' : ['番剧目录', '季目录'][i], folder]),
   ];
-  return `<ol class="media-tree">${folders.map(([label, value]) => `
-    <li><span class="media-tree-icon">${icon('folder', 17)}</span>
+  const error = layout?.error || layout?.import?.error;
+  return `<ol class="media-tree">${folders.map(([label, value], index) => `
+    <li style="--media-depth:${index}"><span class="media-tree-icon">${icon('folder', 17)}</span>
       <div><span>${label}</span><strong class="mono">${esc(value || '待填写')}</strong></div>
-    </li>`).join('')}</ol>`;
+    </li>`).join('')}</ol>${error ? `<p class="media-review-empty">${esc(error)}</p>` : ''}`;
 }
 
 function viewHTML(fields, paths) {
-  const presets = paths.filter((item) => item.path && !/[{}]/.test(item.path));
+  const presets = paths.filter((item) => !item.root && item.path && !/[{}]/.test(item.path));
+  const libraries = libraryOptions(paths, fields.libraryId);
   return `
     <div id="media-library" class="media-library">
       <header class="media-heading">
@@ -45,8 +48,10 @@ function viewHTML(fields, paths) {
                 <button class="btn" type="button" data-media-browse="source" aria-haspopup="dialog" aria-label="浏览源目录">${icon('folder', 16)}浏览目录</button>
               </div>
               <small id="media-source-help">选择或粘贴单部番剧的一季路径，自动扫描子目录。</small>
+              ${libraries ? `<select class="select" id="media-source-library" aria-label="从媒体库浏览源目录"><option value="">从媒体库浏览…</option>${libraryOptions(paths)}</select>` : ''}
             </div>
-            <div class="media-field">
+            ${libraries ? `<label class="media-field"><span>入库媒体库</span><select class="select" name="libraryId" id="media-library-selected"><option value="">自定义目录</option>${libraries}</select></label>` : ''}
+            <div class="media-field" id="media-library-custom">
               <label for="media-library-root">${directoryLabels.library}</label>
               <div class="media-directory-controls">
                 <input class="input mono" id="media-library-root" name="library" value="${esc(fields.library)}" placeholder="/vol1/media/动画" required maxlength="4096" spellcheck="false"${presets.length ? ' list="media-library-presets"' : ''} aria-describedby="media-dest-help">
@@ -71,7 +76,7 @@ function viewHTML(fields, paths) {
 
         <aside class="media-panel media-plan" aria-labelledby="media-tree-title">
           <h2 id="media-tree-title">目录结构</h2>
-          <div id="media-tree">${treeHTML(fields)}</div>
+          <div id="media-tree"></div>
           <p class="media-plan-note">${icon('link', 16)}<span>源文件和目标目录需位于同一文件系统。fnOS 上请先为应用授权这两个目录。</span></p>
         </aside>
       </div>
@@ -128,16 +133,34 @@ function reviewHTML(report, page, busy) {
 }
 
 export function createMediaLibrary(api, modal) {
-  let fields = { source: '', library: '', name: '', season: '1', offset: '0', rename: true };
+  let fields = { source: '', library: '', libraryId: null, name: '', season: '1', offset: '0', rename: true };
   let report = null;
+  let layout = null;
   let busy = false;
   let error = '';
   let page = 1;
   let panel;
+  let libraries = [];
+
+  function drawTree() {
+    panel.querySelector('#media-tree').innerHTML = treeHTML(fields, report, layout, libraries.find((entry) => entry.id === fields.libraryId));
+  }
+
+  function updateLayout(form) {
+    layout = null;
+    drawTree();
+    const { libraryId, name, season } = fields;
+    previewLibraryFields(form, api, { libraryId, name, season }, (result) => {
+      layout = result;
+      drawTree();
+    });
+  }
 
   function update() {
     if (!panel?.isConnected) return;
-    panel.querySelector('#media-tree').innerHTML = treeHTML(fields, report);
+    drawTree();
+    panel.querySelector('#media-library-custom').hidden = !!fields.libraryId;
+    panel.querySelector('#media-library-root').required = !fields.libraryId;
     panel.querySelector('fieldset').disabled = busy;
     panel.querySelector('#media-review').innerHTML = reviewHTML(report, page, busy);
     const message = panel.querySelector('.media-error');
@@ -169,18 +192,25 @@ export function createMediaLibrary(api, modal) {
   }
 
   function mount(root, paths) {
+    libraries = paths.filter((entry) => entry.root);
+    if (fields.libraryId === null) fields.libraryId = libraries.find((entry) => entry.isDefault)?.id || '';
+    if (fields.libraryId && !libraries.some((entry) => entry.id === fields.libraryId)) {
+      fields.libraryId = '';
+      report = null;
+    }
     root.innerHTML = viewHTML(fields, paths);
     panel = root.querySelector('#media-library');
     const form = panel.querySelector('form');
     function readFields() {
       const data = new FormData(form);
-      fields = { ...Object.fromEntries(data), rename: data.has('rename') };
+      fields = { libraryId: '', ...Object.fromEntries(data), rename: data.has('rename') };
     }
     form.addEventListener('input', () => {
       readFields();
       report = null;
       error = '';
       update();
+      updateLayout(form);
     });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -188,22 +218,27 @@ export function createMediaLibrary(api, modal) {
       readFields();
       run('preview');
     });
+    function browse(key, opener, start) {
+      const input = form.elements.namedItem(key);
+      openMediaDirectoryPicker(api, modal, {
+        label: directoryLabels[key],
+        start: start || input.value,
+        opener,
+        onSelect: (path) => {
+          if (input.value === path) return;
+          input.value = path;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+      });
+    }
+    form.querySelector('#media-source-library')?.addEventListener('change', (event) => {
+      const library = libraries.find((entry) => entry.id === event.target.value);
+      event.target.value = '';
+      if (!busy && library) browse('source', event.target, library.root);
+    });
     panel.addEventListener('click', (event) => {
       const opener = event.target.closest('[data-media-browse]');
-      if (opener && !busy) {
-        const key = opener.dataset.mediaBrowse;
-        const input = form.elements.namedItem(key);
-        openMediaDirectoryPicker(api, modal, {
-          label: directoryLabels[key],
-          start: input.value,
-          opener,
-          onSelect: (path) => {
-            if (input.value === path) return;
-            input.value = path;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-          },
-        });
-      }
+      if (opener && !busy) browse(opener.dataset.mediaBrowse, opener);
       if (event.target.closest('[data-media-apply]')) run('apply');
       const button = event.target.closest('[data-media-page]');
       if (button) {
@@ -214,6 +249,7 @@ export function createMediaLibrary(api, modal) {
       }
     });
     update();
+    updateLayout(form);
   }
 
   return { mount };

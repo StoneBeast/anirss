@@ -503,6 +503,17 @@ async function mediaLibraryChecks() {
   const supplement = await apply((await preview()).token);
   assert.deepStrictEqual(supplement.rows.filter((row) => row.status === 'linked').map((row) => row.target), ['测试_番剧 - 13.en.srt']);
 
+  const { path: savedLibrary } = await api('/api/paths', {
+    method: 'POST', body: { name: '动画媒体库', root: library, layout: '归档/${name}/S${season}', downloadDir: '/incoming/${name}' },
+  });
+  const libraryFields = { ...body, library: '', libraryId: savedLibrary.id };
+  const configured = await preview(libraryFields);
+  assert.deepStrictEqual(configured.folders, ['归档', '测试_番剧', 'S2']);
+  const linked = await api('/api/media-library/apply', { method: 'POST', body: { ...libraryFields, token: configured.token } });
+  assert.ok(linked.rows.some((row) => row.kind === 'sub' && row.status === 'linked'));
+  assert.ok(fs.existsSync(path.join(library, '归档', '测试_番剧', 'S2', '测试_番剧 - 13.mkv')));
+  await api(`/api/paths/${savedLibrary.id}`, { method: 'DELETE' });
+
   const redirect = path.join(library, 'Directory link');
   fs.symlinkSync(source, redirect, process.platform === 'win32' ? 'junction' : 'dir');
   const blocked = await preview({ ...body, name: 'Directory link' });
@@ -1351,6 +1362,30 @@ async function main() {
     assert.strictEqual(stats.subs, 2);
     assert.ok(stats.downloadsTotal >= 4);
     console.log(`✓ 统计：追番 ${stats.subs}，下载成功 ${stats.downloadsTotal}，失败 ${stats.failed}`);
+
+    const libraryRoot = path.join(DATA_DIR, 'routing-library');
+    fs.mkdirSync(libraryRoot);
+    const { path: routingLibrary } = await api('/api/paths', {
+      method: 'POST', body: { name: '路由测试库', root: libraryRoot, layout: '${name}/S${season}', downloadDir: '/incoming/S${season}/${name}' },
+    });
+    const libraryId = routingLibrary.id;
+    const resolve = (season) => api('/api/media-library/resolve', { method: 'POST', body: { libraryId, name: '测试:番剧', season } });
+    assert.strictEqual((await resolve(2)).download.path, '/incoming/S2/测试_番剧');
+    assert.strictEqual((await resolve(2)).import.path, path.join(libraryRoot, '测试_番剧', 'S2'));
+    assert.match((await resolve('')).import.error, /季号/);
+    const routed = await api('/api/extras', { method: 'POST', body: { libraryId, season: 2, name: '测试:番剧', magnet: `magnet:?xt=urn:btih:${'f0'.repeat(20)}&dn=Routing` } });
+    assert.strictEqual(routed.extra.savePath, '/incoming/S2/测试_番剧');
+    assert.strictEqual(routed.extra.hardlink.dest, path.join(libraryRoot, '测试_番剧', 'S2'));
+    const subBinding = await api(`/api/subs/${subId}`, { method: 'PUT', body: { libraryId, librarySeason: 2, savePath: '' } });
+    assert.strictEqual(subBinding.sub.libraryId, libraryId);
+    await expectError(() => api(`/api/paths/${libraryId}`, { method: 'DELETE' }), 409, '正在使用');
+    await api(`/api/paths/${libraryId}`, { method: 'PUT', body: { layout: '${name}/Season ${season}', downloadDir: '/new-downloads/${name}' } });
+    const rerouted = await api(`/api/subs/${subId}/download`, { method: 'POST', body: { key: forceTarget.itemKey, force: true } });
+    assert.match(rerouted.record.savePath, /^\/new-downloads\//);
+    const oldExtra = (await api('/api/extras')).extras.find((entry) => entry.id === routed.extra.id);
+    assert.strictEqual(oldExtra.hardlink.dest, routed.extra.hardlink.dest);
+    assert.strictEqual(oldExtra.savePath, routed.extra.savePath);
+    console.log('✓ 媒体库引用：共用变量、追番采用最新目录、补番保留提交时的目录');
 
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');
