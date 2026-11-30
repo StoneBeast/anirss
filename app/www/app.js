@@ -248,6 +248,14 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
   }
 
+  function paintStaticIcons(root) {
+    const manga = document.documentElement.dataset.appearance === 'manga';
+    $$('[data-icon]', root).forEach((el) => {
+      const name = (manga && el.dataset.mangaIcon) || el.dataset.icon;
+      el.innerHTML = icon(name, 18);
+    });
+  }
+
   async function withBusy(btn, fn) {
     if (!btn) return fn();
     if (btn.dataset.busy === '1') return undefined;
@@ -2530,6 +2538,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       case 'set-appearance':
         await withBusy(el, async () => {
           await window.anirssAppearance.setAppearance(el.dataset.appearance);
+          paintStaticIcons($('#nav'));
           $$('[data-action="set-appearance"]').forEach((button) => {
             const active = button.dataset.appearance === document.documentElement.dataset.appearance;
             button.classList.toggle('active', active);
@@ -4184,9 +4193,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   async function boot() {
     applyTheme(document.documentElement.getAttribute('data-theme') || 'light', false);
-    $$('[data-icon]').forEach((el) => {
-      el.innerHTML = icon(el.dataset.icon, 18);
-    });
+    paintStaticIcons();
     tickClock();
     setInterval(tickClock, 1000);
     if (!location.hash) history.replaceState(null, '', '#/overview');

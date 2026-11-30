@@ -154,6 +154,9 @@ async function main() {
   const initialAppearance = await appearanceState();
   ok('首次打开只加载漫画样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'style.css'
     && initialAppearance.loaded.join() === 'style.css', JSON.stringify(initialAppearance));
+  const mangaNavIcons = await ev("[...document.querySelectorAll('#nav .nav-icon svg')].map((icon) => [icon.innerHTML, Boolean(icon.querySelector('.nav-pigment'))])");
+  ok('漫画侧栏有七枚不同的套色图标', mangaNavIcons.length === 7 && new Set(mangaNavIcons.map(([shape]) => shape)).size === 7
+    && mangaNavIcons.every(([, colored]) => colored));
 
   // 1. 正则校验
   await click('[data-action="open-sub"]', 600);
@@ -764,10 +767,12 @@ async function main() {
     const navs = await ev(`Array.from(document.querySelectorAll('#nav a')).map((a) => {
       const r = a.getBoundingClientRect();
       const label = a.children[1].getBoundingClientRect();
-      return { text: a.innerText.trim(), left: r.left, right: r.right, top: Math.round(r.top), labelVisible: label.left >= r.left && label.right <= r.right };
+      const icon = a.querySelector('svg').getBoundingClientRect();
+      return { text: a.innerText.trim(), left: r.left, right: r.right, top: Math.round(r.top),
+        contentFits: icon.left >= r.left && icon.right <= label.left && label.right <= r.right };
     })`);
     ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
-      navs.every((n) => n.right <= width && n.left >= 0 && n.labelVisible), JSON.stringify(navs));
+      navs.every((n) => n.right <= width && n.left >= 0 && n.contentFits), JSON.stringify(navs));
     ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
     await click('#nav a[data-nav="extras"]', 250);
     await click('[data-action="extra-create"]', 300);
@@ -801,6 +806,7 @@ async function main() {
   const classicAppearance = await appearanceState();
   ok('可在设置切换到经典浅色且表单草稿保留', classicAppearance.appearance === 'classic' && classicAppearance.background === '#f4f7fb'
     && classicAppearance.active.join() === 'style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
+  ok('经典侧栏继续使用原来的图标', await ev("document.querySelectorAll('#nav .nav-icon svg').length === 7 && !document.querySelector('#nav .nav-pigment')"));
   await click('#theme-toggle', 450);
   const classicDark = await appearanceState();
   ok('经典版可独立切换深色', classicDark.appearance === 'classic' && classicDark.theme === 'dark' && classicDark.background === '#070b11', JSON.stringify(classicDark));
@@ -813,6 +819,7 @@ async function main() {
   const mangaDark = await appearanceState();
   ok('可切回漫画且保留深色', mangaDark.appearance === 'manga' && mangaDark.theme === 'dark' && mangaDark.background === '#18132b'
     && mangaDark.active.join() === 'style.css', JSON.stringify(mangaDark));
+  ok('切回漫画时重新显示套色图标', await ev("document.querySelectorAll('#nav .nav-icon svg .nav-pigment').length >= 7"));
   await click('#theme-toggle', 450);
 
   console.log(`\n交互测试全部通过：${pass.length} 项`);
