@@ -1527,6 +1527,39 @@ async function main() {
     assert.match(unresolvedPaths[0].error, /下载目录/);
     console.log('✓ 路径预览与实际提交：续作沿用系列，补番共用下载目录并分季入库');
 
+    const submittedBeforeManual = qbAdds.length;
+    for (const id of [201, 202, 203]) rssItems.push({ id, title: `手动检查测试 - ${id}`, at: Date.now() });
+    const seeded = await api('/api/subs', {
+      method: 'POST',
+      body: { name: '手动检查', baseId: mockBaseId, path: '/feed', include: '手动检查测试', maxPerCheck: 1, enabled: false, fetchMeta: false },
+    });
+    assert.strictEqual(seeded.check.seedOnly, true);
+    assert.strictEqual(qbAdds.length, submittedBeforeManual);
+    const seededUrl = `/api/subs/${seeded.sub.id}`;
+    const checkSeeded = (body) => api(`${seededUrl}/check`, { method: 'POST', body });
+    const skipItem = (key, skipped) => api(`${seededUrl}/skip-item`, { method: 'PUT', body: { key, skipped } });
+    const skipKey = 'mock-201';
+    const diskConfig = () => JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
+    await skipItem(skipKey, true);
+    assert.deepStrictEqual(diskConfig().subs.find((sub) => sub.id === seeded.sub.id).skippedItemKeys, [skipKey]);
+    await expectError(() => api(`${seededUrl}/download`, { method: 'POST', body: { key: skipKey, force: true } }), 409, '该条目已跳过');
+    const previewSeeded = await api(`${seededUrl}/preview`, { method: 'POST', body: {} });
+    assert.strictEqual(previewSeeded.items.find((item) => item.key === skipKey).skipped, true);
+    assert.strictEqual((await checkSeeded({})).downloaded, 0, '常规检查只处理新增条目');
+
+    const firstManualCheck = await checkSeeded({ includeExisting: true });
+    assert.strictEqual(firstManualCheck.newCount, 0);
+    assert.strictEqual(firstManualCheck.downloaded, 1);
+    assert.strictEqual(firstManualCheck.skippedCount, 1);
+    assert.strictEqual((await checkSeeded({ includeExisting: true })).downloaded, 1, '后续检查能继续处理超额的已见条目');
+    assert.strictEqual((await checkSeeded({ includeExisting: true })).downloaded, 0, '重复检查不重新提交');
+    assert.strictEqual(qbAdds.length, submittedBeforeManual + 2);
+    assert.strictEqual((await api('/api/state')).downloads.some((entry) => entry.subId === seeded.sub.id && entry.itemKey === skipKey), false);
+    await skipItem(skipKey, false);
+    assert.strictEqual((await checkSeeded({})).downloaded, 1, '恢复后常规检查可提交被跳过的条目');
+    assert.strictEqual(qbAdds.length, submittedBeforeManual + 3);
+    console.log('✓ 手动检查补下初始化已见条目，逐条跳过与恢复，遵守上限并去重');
+
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');
     assert.strictEqual(health.app, 'anirss');

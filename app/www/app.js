@@ -2702,7 +2702,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       }
       case 'check-sub': {
         await withBusy(el, async () => {
-          const r = await api(`subs/${encodeURIComponent(id)}/check`, { method: 'POST', body: {} });
+          const r = await api(`subs/${encodeURIComponent(id)}/check`, { method: 'POST', body: { includeExisting: true } });
           toastCheckResult(r);
           await refresh();
           await loadQbStatus(true);
@@ -2880,10 +2880,13 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       case 'download-item':
         await downloadFromDrawer(el, el.dataset.key);
         break;
+      case 'skip-item':
+        await setDrawerItemSkipped(el);
+        break;
       case 'drawer-check': {
-        if (!S.drawer) break;
+        if (!S.drawer || S.drawer.savingSkip) break;
         await withBusy(el, async () => {
-          const r = await api(`subs/${encodeURIComponent(S.drawer.id)}/check`, { method: 'POST', body: {} });
+          const r = await api(`subs/${encodeURIComponent(S.drawer.id)}/check`, { method: 'POST', body: { includeExisting: true } });
           toastCheckResult(r);
           await refresh();
           await refreshDrawer();
@@ -2949,8 +2952,14 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (r.seedOnly) {
       toast(`已记录 ${r.newCount} 条现有条目；之后只处理新增条目`, 'info', '初始化完成');
     } else {
-      const extra = r.failed ? `，失败 ${r.failed} 条` : '';
-      toast(`新增 ${r.newCount} 条，提交 ${r.downloaded} 条${extra}`, r.failed ? 'warn' : 'success', '检查完成');
+      const duplicates = r.duplicates || 0;
+      const details = [
+        `提交 ${r.downloaded - duplicates} 条`,
+        duplicates ? `重复 ${duplicates} 条` : '',
+        r.skippedCount ? `手动跳过 ${r.skippedCount} 条` : '',
+        r.failed ? `失败 ${r.failed} 条` : '',
+      ].filter(Boolean);
+      toast(details.join('，'), r.failed ? 'warn' : 'success', '检查完成');
     }
   }
 
@@ -3798,7 +3807,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
             ${d.loading && !data ? '<div class="qb-empty"><span class="spinner" style="display:inline-block;vertical-align:-2px"></span> 正在拉取 RSS…</div>' : ''}
             ${d.error ? `<div class="notice red">${icon('alert')}<div>${esc(d.error)}<br><button class="btn btn-sm" style="margin-top:8px" data-action="drawer-refresh">重试</button></div></div>` : ''}
             ${!d.loading && !d.error && data && items.length === 0 ? '<div class="qb-empty">RSS 中没有条目</div>' : ''}
-            ${items.length ? `<div class="item-list">${items.map((it) => feedItemHTML(sub, it)).join('')}</div>` : ''}
+            ${items.length ? `<div class="item-list">${items.map(feedItemHTML).join('')}</div>` : ''}
             ${data && data.truncated ? '<div class="qb-empty">仅显示前 150 条</div>' : ''}
           </div>
           <div class="drawer-foot">
@@ -3814,37 +3823,59 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     syncLock();
   }
 
-  function feedItemHTML(sub, it) {
+  function feedItemHTML(it) {
     let badge;
-    if (it.downloaded) badge = '<span class="badge green">已提交</span>';
+    if (it.skipped) badge = '<span class="badge amber">已跳过</span>';
+    else if (it.downloaded) badge = '<span class="badge green">已提交</span>';
     else if (it.matched && !it.downloadable) badge = '<span class="badge amber">匹配 · 无种子</span>';
     else if (it.matched) badge = '<span class="badge blue">匹配</span>';
     else if (it.reason === 'exclude') badge = '<span class="badge red">排除</span>';
     else if (it.reason === 'include') badge = '<span class="badge gray">未命中</span>';
     else badge = '<span class="badge gray">跳过</span>';
     const seen = it.seen ? '<span class="chip muted">已见</span>' : '<span class="chip green">新</span>';
-    const canDownload = it.downloadable && !it.downloaded;
-    const canRedownload = it.downloadable && !!it.downloaded;
-    const btnLabel = canRedownload
-      ? `${icon('refresh', 13)}重新下载`
-      : canDownload ? `${icon('download', 13)}下载` : '无种子';
+    const downloadLabel = it.downloaded ? '重新下载' : '下载';
+    const skipLabel = it.skipped ? '恢复下载' : '跳过此条';
     return `
       <div class="feed-item" data-key="${esc(it.key)}">
-        <div class="feed-main">
-          <div class="feed-title">${it.link ? `<a href="${esc(safeUrl(it.link))}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>
-          <div class="feed-meta">
-            <span>${it.pubDate ? fmtDate(it.pubDate) : '无日期'}</span>
-            ${it.size ? `<span>${fmtBytes(it.size)}</span>` : ''}
-            ${it.torrentUrl ? `<span>${/^magnet:/i.test(it.torrentUrl) ? '磁力' : '种子'}</span>` : ''}
+        <div class="feed-title">${it.link ? `<a href="${esc(safeUrl(it.link))}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>
+        <div class="feed-footer">
+          <div class="feed-details">
+            <div class="feed-meta">
+              <span>${it.pubDate ? fmtDate(it.pubDate) : '无日期'}</span>
+              ${it.size ? `<span>${fmtBytes(it.size)}</span>` : ''}
+              ${it.torrentUrl ? `<span>${/^magnet:/i.test(it.torrentUrl) ? '磁力' : '种子'}</span>` : ''}
+            </div>
+            <div class="feed-badges">${it.episodeLabel ? `<span class="chip accent">${esc(it.episodeLabel)}</span>` : ''}${badge}${seen}</div>
           </div>
-          <div class="feed-badges">${it.episodeLabel ? `<span class="chip accent">${esc(it.episodeLabel)}</span>` : ''}${badge}${seen}</div>
-        </div>
-        <div class="feed-action">
-          <button class="btn btn-sm ${canDownload || canRedownload ? '' : 'btn-ghost'}" data-action="download-item" data-key="${esc(it.key)}" data-force="${canRedownload ? '1' : '0'}" title="${canRedownload ? '忽略本应用的下载记录，再提交一次' : ''}" ${canDownload || canRedownload ? '' : 'disabled'}>
-            ${btnLabel}
-          </button>
+          ${it.downloadable ? `<div class="feed-actions" role="group" aria-label="种子操作">
+            ${it.skipped ? '' : `<button class="icon-btn" type="button" data-action="download-item" data-key="${esc(it.key)}" data-force="${it.downloaded ? '1' : '0'}" aria-label="${downloadLabel}" title="${it.downloaded ? '重新下载（忽略本应用的下载记录）' : downloadLabel}">${icon(it.downloaded ? 'refresh' : 'download')}</button>`}
+            <button class="icon-btn" type="button" data-action="skip-item" data-key="${esc(it.key)}" data-skipped="${it.skipped ? '1' : '0'}" aria-label="${skipLabel}" title="${skipLabel}">${icon(it.skipped ? 'undo' : 'circle-slash')}</button>
+          </div>` : ''}
         </div>
       </div>`;
+  }
+
+  async function setDrawerItemSkipped(button) {
+    const drawer = S.drawer;
+    if (!drawer || drawer.savingSkip) return;
+    const { key, skipped } = button.dataset;
+    drawer.savingSkip = true;
+    try {
+      await withBusy(button, async () => {
+        const { item } = await api(`subs/${encodeURIComponent(drawer.id)}/skip-item`, {
+          method: 'PUT', body: { key, skipped: skipped !== '1' },
+        });
+        if (S.drawer !== drawer) return;
+        const entry = drawer.data?.items.find((candidate) => candidate.key === key);
+        if (!entry) return;
+        drawer.data.newCount += Number(entry.seen) - Number(item.seen);
+        Object.assign(entry, item);
+        renderDrawer();
+        $$('#drawer-root [data-action="skip-item"]').find((control) => control.dataset.key === key)?.focus({ preventScroll: true });
+      });
+    } finally {
+      drawer.savingSkip = false;
+    }
   }
 
   async function downloadFromDrawer(btn, key) {

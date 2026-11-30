@@ -190,8 +190,8 @@ async function main() {
     sel.value = 'b_demo';
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await setValue('#f-path', '/rss/movie');
-  await setValue('#f-include', '1080p');
+  await setValue('#f-path', '/RSS/Bangumi?bangumiId=4059&subgroupid=71');
+  await setValue('#f-include', '\\[0[12]\\].*1080p');
   await setValue('#f-exclude', '预告');
   await setValue('#sub-form #f-path-preset', 'p_template');
   await setValue('#sub-series', 'UI测试');
@@ -212,13 +212,44 @@ async function main() {
   ok('预设与系列、季号已保存', created.libraryId === 'p_template' && created.seriesName === 'UI测试' && created.librarySeason === 1);
   const newId = created.id;
 
-  // 4. 立即检查（全部已见，不应重复下载）
-  const beforeDownloads = st.downloads.length;
+  // 4. 预览内逐条跳过，再检查已见但未提交的种子。
+  const skipKey = 'demo-sg-71-1';
+  const keepKey = 'demo-sg-71-2';
+  const skipButton = `[data-action="skip-item"][data-key="${skipKey}"]`;
+  await click(`.sub-card [data-action="preview-sub"][data-id="${newId}"]`, 900);
+  for (const width of [1440, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+    const rowActions = await ev(`(() => {
+      const row = document.querySelector('.feed-item[data-key="${skipKey}"]');
+      const controls = [...row.querySelectorAll('.feed-actions button')].map((button) => {
+        const { width, height, top, right } = button.getBoundingClientRect();
+        return { label: button.getAttribute('aria-label'), width, height, top, right };
+      });
+      return { controls, right: row.getBoundingClientRect().right };
+    })()`);
+    const [download, skip] = rowActions.controls;
+    const size = width < 600 ? 44 : 36;
+    ok(`${width}px 的条目操作同排、等大且在条目内`, download?.label === '下载' && skip?.label === '跳过此条' && download.top === skip.top
+      && rowActions.controls.every((control) => control.width === size && control.height === size && control.right <= rowActions.right), JSON.stringify(rowActions));
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await click(skipButton, 400);
+  ok('预览中可跳过指定种子，条目只保留恢复操作', await ev(`document.querySelector(${JSON.stringify(skipButton)})?.dataset.skipped === '1' &&
+    !document.querySelector('[data-action="download-item"][data-key="${skipKey}"]')`));
+  await click('[data-action="drawer-check"]', 1800);
+  st = await state();
+  const submittedKeys = (data) => data.downloads.filter((entry) => entry.subId === newId && entry.status === 'ok').map((entry) => entry.itemKey).sort();
+  ok('立即检查提交已见的匹配项并跳过指定种子', JSON.stringify(submittedKeys(st)) === JSON.stringify([keepKey]));
+  ok('重新预览后仍显示已跳过，可用键盘识别恢复操作', await ev(`document.querySelector(${JSON.stringify(skipButton)})?.getAttribute('aria-label') === '恢复下载'`));
+  await click(skipButton, 400);
+  await click('[data-action="drawer-check"]', 1800);
+  st = await state();
+  ok('恢复的种子可再次纳入检查', JSON.stringify(submittedKeys(st)) === JSON.stringify([skipKey, keepKey]));
+  await click('[data-action="close-drawer"]', 300);
   await click(`.sub-card [data-action="check-sub"][data-id="${newId}"]`, 1800);
   st = await state();
   const after = st.subs.find((s) => s.id === newId);
-  ok('检查后没有历史条目重复下载', st.downloads.length === beforeDownloads && after.lastCheck.newCount === 0,
-    `downloads ${beforeDownloads} -> ${st.downloads.length}, new=${after.lastCheck.newCount}`);
+  ok('再次检查没有重复提交', submittedKeys(st).length === 2 && after.lastCheck.downloaded === 0);
 
   // 5. 删除追番
   await click(`.sub-card [data-action="delete-sub"][data-id="${newId}"]`, 400);
@@ -557,9 +588,9 @@ async function main() {
   await click('[data-action="preview-sub"][data-id="s_kusuriya"]', 1600);
   const redownloadBtn = await ev(`(() => {
     const b = document.querySelector('.feed-item [data-action="download-item"][data-force="1"]');
-    return b ? { label: b.innerText.trim(), disabled: b.disabled } : null;
+    return b ? { label: b.getAttribute('aria-label'), disabled: b.disabled } : null;
   })()`);
-  ok('抽屉里有重新下载按钮', !!redownloadBtn && redownloadBtn.disabled === false, JSON.stringify(redownloadBtn));
+  ok('抽屉里有重新下载按钮', redownloadBtn?.label === '重新下载' && redownloadBtn.disabled === false, JSON.stringify(redownloadBtn));
   await click('.feed-item [data-action="download-item"][data-force="1"]', 1600);
   const redownloadToast = await ev("document.querySelector('.toast')?.innerText || ''");
   ok('重新下载已提交', /qBittorrent/.test(redownloadToast), redownloadToast.replace(/\n/g, ' '));

@@ -1312,14 +1312,21 @@ svg { display: block; }
 .drawer-stat strong { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
 .drawer-stat small { display: block; margin-top: 2px; color: var(--faint); font-size: 9.5px; }
 .item-list { display: flex; flex-direction: column; margin-top: 12px; }
-.feed-item { display: flex; align-items: flex-start; gap: 12px; padding: 13px 2px; border-top: 1px solid var(--line-soft); }
+.feed-item { display: grid; gap: 3px; padding: 12px 2px 8px; border-top: 1px solid var(--line-soft); }
 .feed-item:first-child { border-top: 0; }
-.feed-main { flex: 1; min-width: 0; }
 .feed-title { font-size: 12.5px; line-height: 1.5; color: #dce8f2; overflow-wrap: anywhere; }
 .feed-title a:hover { color: var(--accent); }
-.feed-meta { margin-top: 5px; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; color: var(--faint); font-size: 9.5px; }
-.feed-badges { margin-top: 6px; display: flex; gap: 5px; flex-wrap: wrap; }
-.feed-action { flex: 0 0 auto; padding-top: 1px; }
+.feed-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.feed-details { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; min-width: 0; }
+.feed-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; color: var(--faint); font-size: 9.5px; }
+.feed-badges { display: flex; gap: 5px; flex-wrap: wrap; }
+.feed-actions { flex: none; display: flex; gap: 2px; }
+.feed-actions .icon-btn { width: 36px; height: 36px; padding: 0; }
+
+@media (max-width: 560px), (pointer: coarse) {
+  .feed-footer { min-height: 44px; }
+  .feed-actions .icon-btn { width: 44px; height: 44px; }
+}
 
 /* ---------------- Connection / library ---------------- */
 
