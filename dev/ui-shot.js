@@ -115,10 +115,12 @@ async function gotoHash(hash, wait) {
 
 async function screenshot(name, opts) {
   const options = opts || {};
+  const baseWidth = options.width || 1440;
+  const baseHeight = options.height || 1100;
   if (options.width || options.height) {
     await send('Emulation.setDeviceMetricsOverride', {
-      width: options.width || 1440,
-      height: options.height || 1100,
+      width: baseWidth,
+      height: baseHeight,
       deviceScaleFactor: 1,
       mobile: !!options.mobile,
     });
@@ -129,14 +131,32 @@ async function screenshot(name, opts) {
     const metrics = await send('Page.getLayoutMetrics');
     const size = metrics.cssContentSize || metrics.contentSize;
     const height = Math.min(options.maxHeight || 4400, Math.ceil(size.height));
-    clip = { x: 0, y: 0, width: options.width || 1440, height, scale: 1 };
+    // 扩展视口高度，避免 content-visibility: auto 导致视口外卡片留白
+    if (height > baseHeight) {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width: baseWidth,
+        height,
+        deviceScaleFactor: 1,
+        mobile: !!options.mobile,
+      });
+      await sleep(350);
+    }
+    clip = { x: 0, y: 0, width: baseWidth, height, scale: 1 };
   }
   const params = { format: 'png', captureBeyondViewport: !!clip };
   if (clip) params.clip = clip;
   const res = await send('Page.captureScreenshot', params);
+  if (options.full && clip && clip.height > baseHeight) {
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: baseWidth,
+      height: baseHeight,
+      deviceScaleFactor: 1,
+      mobile: !!options.mobile,
+    });
+  }
   const file = path.join(OUT, `${name}.png`);
   fs.writeFileSync(file, Buffer.from(res.data, 'base64'));
-  const info = { file, width: clip ? clip.width : (options.width || 1440), height: clip ? clip.height : (options.height || 1100) };
+  const info = { file, width: clip ? clip.width : baseWidth, height: clip ? clip.height : baseHeight };
   console.log('screenshot:', file, `${info.width}x${info.height}`);
   return file;
 }
@@ -187,61 +207,62 @@ async function main() {
   console.log('grid tiles:', tiles);
   await click('[data-action="sub-view"][data-view="list"]', 500);
 
-  // 预览抽屉
-  await click('[data-action="preview-sub"]', 1400);
+  // 预览抽屉（使用本地演示源，保证条目和逐条操作按钮稳定展示）
+  await click('[data-action="preview-sub"][data-id="s_kusuriya"]', 1400);
   await screenshot('03-drawer', { width: 1440, height: 1100 });
   await click('[data-action="close-drawer"]', 400);
 
   // 新增追番弹窗
   await click('[data-action="open-sub"]', 600);
-  await screenshot('04-sub-modal', { width: 1440, height: 1800 });
+  await screenshot('04-sub-modal', { width: 1440, height: 1600 });
   const regexError = await evaluate("document.querySelector('#regex-error') ? document.querySelector('#regex-error').textContent : 'no-field'");
   console.log('regex error empty:', regexError === '');
-  const templateVars = await evaluate("document.querySelectorAll('[data-template-var]').length");
-  console.log('template vars:', templateVars);
-  await click('[data-action="fill-example"]', 500);
-  const composed = await evaluate("document.querySelector('#url-preview code').textContent");
-  console.log('composed URL:', composed);
-  await evaluate(`(() => {
-    const values = ['\${name}', '01'];
-    document.querySelectorAll('[data-template-var]').forEach((el, i) => {
-      el.value = values[i] || '';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    return true;
-  })()`);
-  // 等自动获取的追番名称落进输入框，模板里的 ${name} 才会展开
-  for (let i = 0; i < 20; i++) {
-    const nameValue = await evaluate("document.querySelector('#f-name')?.value || ''");
-    if (nameValue) break;
-    await sleep(400);
-  }
-  await sleep(300);
-  await sleep(300);
-  const savePath = await evaluate("document.querySelector('#f-savepath').value");
-  const readOnly = await evaluate("document.querySelector('#f-savepath').readOnly");
-  console.log('rendered savePath:', savePath, 'readonly:', readOnly);
-  await screenshot('04b-sub-modal-filled', { width: 1440, height: 1800 });
-  // 预览用本地演示源，避免真实站点波动影响截图
+  // 用本地演示源填充，避免外网波动影响截图
   await evaluate(`(() => {
     const sel = document.querySelector('#f-base');
     if (sel) { sel.value = 'b_demo'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
-    const path = document.querySelector('#f-path');
-    if (path) { path.value = '/RSS/Bangumi?bangumiId=4059&subgroupid=203'; path.dispatchEvent(new Event('input', { bubbles: true })); }
+    const pathEl = document.querySelector('#f-path');
+    if (pathEl) { pathEl.value = '/RSS/Bangumi?bangumiId=4059&subgroupid=203'; pathEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    const inc = document.querySelector('#f-include');
+    if (inc) { inc.value = '1080p'; inc.dispatchEvent(new Event('input', { bubbles: true })); }
+    const exc = document.querySelector('#f-exclude');
+    if (exc) { exc.value = '合集|SP'; exc.dispatchEvent(new Event('input', { bubbles: true })); }
     return true;
   })()`);
-  await sleep(400);
-  await click('[data-action="preview-form"]', 4000);
+  // 等自动获取的追番名称落进输入框
+  for (let i = 0; i < 20; i++) {
+    const nameValue = await evaluate("document.querySelector('#f-name')?.value || ''");
+    if (nameValue) break;
+    await sleep(300);
+  }
+  await evaluate(`(() => {
+    const preset = document.querySelector('#sub-form #f-path-preset');
+    if (preset) { preset.value = 'p_template'; preset.dispatchEvent(new Event('change', { bubbles: true })); }
+    const series = document.querySelector('#sub-series');
+    if (series) { series.value = '药屋少女的呢喃'; series.dispatchEvent(new Event('input', { bubbles: true })); }
+    const season = document.querySelector('#sub-library-season');
+    if (season) { season.value = '1'; season.dispatchEvent(new Event('input', { bubbles: true })); }
+    return true;
+  })()`);
+  await sleep(500);
+  const composed = await evaluate("document.querySelector('#url-preview code')?.textContent || ''");
+  const libraryPreview = await evaluate("document.querySelector('#sub-library-preview code')?.textContent || ''");
+  console.log('composed URL:', composed, 'libraryPreview:', libraryPreview);
+  await screenshot('04b-sub-modal-filled', { width: 1440, height: 1600 });
+  await click('[data-action="preview-form"]', 2000);
   const previewText = await evaluate("(document.querySelector('#sub-preview-result')?.innerText || 'no-preview').slice(0, 200)");
   console.log('preview result:', previewText.replace(/\n/g, ' | '));
-  await screenshot('04c-sub-preview', { width: 1440, height: 1800 });
+  await screenshot('04c-sub-preview', { width: 1440, height: 1700 });
   await click('[data-action="close-modal"]', 300);
 
   await gotoHash('#/downloads', 900);
   await screenshot('05-downloads', { width: 1440, height: 1100 });
 
+  await gotoHash('#/media-library', 900);
+  await screenshot('17-media-library', { full: true, maxHeight: 1600 });
+
   await gotoHash('#/library', 900);
-  await screenshot('06-library', { width: 1440, height: 1000 });
+  await screenshot('06-library', { full: true, maxHeight: 1600 });
 
   await gotoHash('#/connection', 1100);
   await screenshot('07-connection', { width: 1440, height: 1150 });
@@ -266,7 +287,7 @@ async function main() {
   await screenshot('16-search', { width: 1440, height: 1250 });
   await click('[data-action="close-modal"]', 400);
 
-  // 主题切换回归
+  // 主题与界面风格切换回归（漫画深色 + 经典浅色）
   await gotoHash('#/overview', 700);
   const lightTheme = await evaluate("document.documentElement.getAttribute('data-theme')");
   await click('#theme-toggle', 500);
@@ -274,6 +295,12 @@ async function main() {
   console.log('theme before/after:', lightTheme, darkTheme);
   await screenshot('14-dark-overview', { width: 1440, height: 1100 });
   await click('#theme-toggle', 500);
+  await gotoHash('#/connection', 700);
+  await click('[data-action="set-appearance"][data-appearance="classic"]', 600);
+  await gotoHash('#/overview', 800);
+  await screenshot('18-classic-overview', { full: true, maxHeight: 1600 });
+  await gotoHash('#/connection', 600);
+  await click('[data-action="set-appearance"][data-appearance="manga"]', 600);
 
   // 移动端
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
