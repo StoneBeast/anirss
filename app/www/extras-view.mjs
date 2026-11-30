@@ -1,4 +1,4 @@
-import { esc, fmtBytes, fmtSpeed, icon, relTime } from './ui.mjs';
+import { esc, fmtBytes, fmtSpeed, icon, pageHeader, relTime } from './ui.mjs';
 import { defaultDownloadId, libraryOptions } from './library-fields.mjs';
 
 function qbStateText(state) {
@@ -121,20 +121,13 @@ export function viewExtras(d) {
   const extras = d.extras || [];
   const qbOk = !!(d.qb && d.qb.lastTest && d.qb.lastTest.ok);
   return `
-    <header class="extra-heading">
-      <div class="page-head extra-page-head">
-        <div class="extra-page-heading">
-          <span class="extra-mark" aria-hidden="true">${icon('nav-extras', 28)}</span>
-          <h1 class="page-title">补番</h1>
-        </div>
-        <div class="page-actions">
-          <button class="btn btn-primary" type="button" data-action="extra-create" aria-haspopup="dialog">${icon('plus')}新增补番</button>
-          <button class="btn extra-refresh" type="button" data-action="extras-status" aria-label="刷新状态" title="刷新状态">${icon('refresh')}<span>刷新状态</span></button>
-          <button class="btn btn-ghost" type="button" data-action="extra-global-settings" aria-haspopup="dialog">${icon('nav-connection')}<span>全局入库设置</span></button>
-        </div>
-      </div>
-      ${qbOk ? '' : `<div class="notice amber">${icon('alert')}<div>还没有成功连接 qBittorrent，<a href="#/connection">前往连接设置</a>。</div></div>`}
-    </header>
+    ${pageHeader({
+      title: '补番', iconName: 'nav-extras', description: '支持磁力链接和种子文件，可在下载完成后自动入库。',
+      actions: `<button class="btn btn-primary" type="button" data-action="extra-create" aria-haspopup="dialog">${icon('plus')}新增补番</button>
+      <button class="btn extra-refresh" type="button" data-action="extras-status" aria-label="刷新状态" title="刷新状态">${icon('refresh')}<span>刷新状态</span></button>
+      <button class="btn" type="button" data-action="extra-global-settings" aria-haspopup="dialog">${icon('nav-connection')}全局入库设置</button>`,
+    })}
+    ${qbOk ? '' : `<div class="notice amber extra-notice">${icon('alert')}<div>还没有成功连接 qBittorrent，<a href="#/connection">前往连接设置</a>。</div></div>`}
 
     <section class="extra-records" aria-labelledby="extra-records-title">
       <div class="section-head">

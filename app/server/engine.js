@@ -682,6 +682,7 @@ class Engine {
       id: uid('s_'),
       ...norm,
       seen: {},
+      skippedItemKeys: [],
       needsSeed: !parseBool(src.downloadExisting, false),
       totalDownloads: 0,
       lastDownloadAt: 0,
@@ -794,6 +795,7 @@ class Engine {
   // ---------- 预览 ----------
 
   annotateItems(items, filters, sub, downloadedKeys) {
+    const skippedKeys = new Set(sub?.skippedItemKeys);
     return items.map((item) => {
       const m = matchTitle(item.title, filters);
       const guess = guessEpisode(item.title);
@@ -803,6 +805,7 @@ class Engine {
         reason: m.reason,
         downloadable: !!item.torrentUrl,
         seen: sub ? !!sub.seen[item.key] : false,
+        skipped: skippedKeys.has(item.key),
         downloaded: downloadedKeys ? downloadedKeys.has(item.key) : false,
         episode: guess ? guess.episode : null,
         episodeLabel: guess ? guess.label : '',
@@ -900,16 +903,21 @@ class Engine {
     try {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
       const feed = await fetchFeed(sub.url, { timeout: 25000, proxy: this.data.proxy });
-      const seedOnly = !!options.seedOnly || !!sub.needsSeed;
+      const includeExisting = options.includeExisting === true && options.download !== false;
+      const seedOnly = !!options.seedOnly || (!includeExisting && !!sub.needsSeed);
       const max = clampNumber(sub.maxPerCheck, 1, 50, 5);
       const now = nowMs();
 
       const newItems = feed.items.filter((item) => !sub.seen[item.key]);
-      const annotated = this.annotateItems(feed.items, filters, sub, null);
-      const matchedNew = annotated.filter((it) => it.matched && it.downloadable && !it.seen);
-      const targets = seedOnly ? [] : matchedNew.slice(0, max);
-      const overflowKeys = new Set(matchedNew.slice(max).map((it) => it.key));
-      const targetKeys = new Set(targets.map((it) => it.key));
+      const submittedUrls = includeExisting
+        ? new Set(this.data.downloads.filter((record) => this.blocksSubmission(record, now)).map((record) => record.torrentUrl))
+        : null;
+      const annotated = this.annotateItems(feed.items, filters, sub, includeExisting ? this.downloadedKeys(sub.id) : null);
+      const matches = annotated.filter((item) => item.matched && item.downloadable);
+      const pending = matches.filter((item) => !item.skipped
+        && (includeExisting ? !item.downloaded && !submittedUrls.has(item.torrentUrl) : !item.seen));
+      const targets = seedOnly || options.download === false ? [] : pending.slice(0, max);
+      const pendingKeys = new Set(pending.map((item) => item.key));
 
       // 下载前先真实探测 qB 是否可用：不可用就不标记 seen，下一轮自动重试，避免漏掉新番
       if (targets.length) {
@@ -920,25 +928,28 @@ class Engine {
         }
       }
 
-      // 除“本次要下载的”和“超出单次上限的匹配项”外，其余新条目直接记为已见
+      // 初始化记录全部条目。正常检查把待提交项留给本次或后续检查。
       for (const item of newItems) {
-        if (targetKeys.has(item.key) || overflowKeys.has(item.key)) continue;
-        sub.seen[item.key] = now;
+        if (seedOnly || !pendingKeys.has(item.key)) sub.seen[item.key] = now;
       }
 
       let downloaded = 0;
+      let duplicates = 0;
       let failed = 0;
       for (const item of targets) {
         const record = await this.downloadItem(sub, item);
         sub.seen[item.key] = nowMs();
-        if (record && (record.status === 'ok' || record.status === 'duplicate')) downloaded++;
-        else failed++;
+        if (record?.status === 'ok') {
+          downloaded++;
+        } else if (record?.status === 'duplicate') {
+          downloaded++;
+          duplicates++;
+        } else {
+          failed++;
+        }
       }
 
-      if (seedOnly) {
-        for (const item of newItems) sub.seen[item.key] = now;
-        sub.needsSeed = false;
-      }
+      if (seedOnly || includeExisting) sub.needsSeed = false;
 
       sub.lastCheck = {
         at: nowMs(),
@@ -947,6 +958,7 @@ class Engine {
         total: feed.items.length,
         newCount: newItems.length,
         downloaded,
+        duplicates,
         failed,
         seedOnly,
         error: '',
@@ -973,7 +985,7 @@ class Engine {
       if (seedOnly) {
         this.log('info', `「${sub.name}」已记录 ${newItems.length} 条现有条目（不下载），之后只处理新增`);
       } else {
-        this.log('info', `「${sub.name}」检查完成：共 ${feed.items.length} 条，新增 ${newItems.length}，下载 ${downloaded}${failed ? `，失败 ${failed}` : ''}`);
+        this.log('info', `「${sub.name}」检查完成：共 ${feed.items.length} 条，新增 ${newItems.length}，提交 ${downloaded - duplicates}${duplicates ? `，重复 ${duplicates}` : ''}${failed ? `，失败 ${failed}` : ''}`);
       }
 
       return {
@@ -982,8 +994,10 @@ class Engine {
         at: sub.lastCheck.at,
         total: feed.items.length,
         newCount: newItems.length,
-        matchedCount: annotated.filter((it) => it.matched && it.downloadable).length,
+        matchedCount: matches.length,
+        skippedCount: matches.filter((item) => item.skipped).length,
         downloaded,
+        duplicates,
         failed,
         seedOnly,
         durationMs: sub.lastCheck.durationMs,
@@ -1150,21 +1164,24 @@ class Engine {
     }
   }
 
+  blocksSubmission(record, now) {
+    return record.dedupe !== false
+      && (record.status === 'ok' || (record.status === 'pending' && now - Number(record.createdAt || 0) < 10 * 60000));
+  }
+
   async downloadItem(sub, item, opts) {
     const options = opts || {};
     if (!item || !item.torrentUrl) {
       return { status: 'failed', error: '该条目没有种子链接' };
     }
-    const existing = options.force ? null : this.data.downloads.find(
-      (d) => d.torrentUrl === item.torrentUrl &&
-        d.dedupe !== false &&
-        (d.status === 'ok' || (d.status === 'pending' && nowMs() - Number(d.createdAt || 0) < 10 * 60000)),
+    const ts = nowMs();
+    const existing = !options.force && this.data.downloads.some(
+      (record) => record.torrentUrl === item.torrentUrl && this.blocksSubmission(record, ts),
     );
     if (existing) {
       return { status: 'duplicate', error: '相同地址已提交过，已跳过' };
     }
 
-    const ts = nowMs();
     const record = {
       id: uid('d_'),
       subId: sub.id,
@@ -1228,10 +1245,9 @@ class Engine {
     }
   }
 
-  async downloadFromSub(subId, key, opts) {
-    const sub = this.findSub(subId);
+  async findSubItem(sub, key) {
     if (!key) throw badRequest('缺少条目 key', 'EMPTY_KEY');
-    const cached = this.cache.get(subId);
+    const cached = this.cache.get(sub.id);
     let item = cached ? cached.items.find((it) => it.key === key) : null;
     if (!item) {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
@@ -1241,7 +1257,34 @@ class Engine {
       item = annotated.find((it) => it.key === key);
     }
     if (!item) throw httpError(404, '追番中找不到该条目，请重新预览', 'ITEM_NOT_FOUND');
+    return item;
+  }
+
+  async setSubItemSkipped(sub, key, skipped) {
+    if (typeof key !== 'string' || !key || typeof skipped !== 'boolean') throw badRequest('请选择要更新的条目和跳过状态');
+    const item = await this.findSubItem(sub, key);
+    if (!item.torrentUrl) throw badRequest('该条目没有种子链接', 'NO_TORRENT');
+    if (this.checking.has(sub.id)) throw httpError(409, '该追番正在检查中，请稍候', 'ALREADY_CHECKING');
+    const keys = new Set(sub.skippedItemKeys);
+    if (skipped) {
+      keys.add(key);
+    } else if (keys.delete(key) && !this.downloadedKeys(sub.id).has(key)) {
+      delete sub.seen[key];
+    }
+    sub.skippedItemKeys = [...keys];
+    sub.updatedAt = nowMs();
+    const seen = !!sub.seen[key];
+    const cached = this.cache.get(sub.id)?.items.find((entry) => entry.key === key);
+    if (cached) Object.assign(cached, { skipped, seen });
+    this.store.save();
+    return { key, skipped, seen };
+  }
+
+  async downloadFromSub(subId, key, opts) {
+    const sub = this.findSub(subId);
+    const item = await this.findSubItem(sub, key);
     if (!item.torrentUrl) throw badRequest('该条目没有种子链接，无法下载', 'NO_TORRENT');
+    if (sub.skippedItemKeys.includes(key)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
 
     sub.seen[item.key] = nowMs();
     const record = await this.downloadItem(sub, item, { force: !!(opts && opts.force) });
@@ -1268,6 +1311,8 @@ class Engine {
     const record = this.data.downloads.find((d) => d.id === id);
     if (!record) throw httpError(404, '下载记录不存在', 'DOWNLOAD_NOT_FOUND');
     if (record.status === 'pending') throw httpError(409, '该记录正在提交中', 'ALREADY_PENDING');
+    const subscription = this.data.subs.find((sub) => sub.id === record.subId);
+    if (subscription?.skippedItemKeys.includes(record.itemKey)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
     const duplicate = this.data.downloads.find(
       (d) => d.id !== record.id && d.torrentUrl === record.torrentUrl && d.status === 'ok' && d.dedupe !== false,
     );

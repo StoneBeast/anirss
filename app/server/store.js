@@ -184,6 +184,8 @@ class Store {
     for (const s of merged.subs) {
       s.id = String(s.id || uid('s_'));
       s.seen = s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen) ? s.seen : {};
+      const skipped = Array.isArray(s.skippedItemKeys) ? s.skippedItemKeys : [];
+      s.skippedItemKeys = [...new Set(skipped.filter((key) => typeof key === 'string' && key.length > 0 && key.length <= 240))];
       s.enabled = s.enabled !== false;
       s.intervalMin = Number(s.intervalMin) || 10;
       s.maxPerCheck = Number(s.maxPerCheck) || 5;

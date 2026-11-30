@@ -1,4 +1,4 @@
-import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
+import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
 import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
@@ -239,14 +239,21 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (persist) {
       try { localStorage.setItem('anirss-theme', next); } catch { /* ignore */ }
     }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', next === 'light' ? '#f4f7fb' : '#070b11');
+    window.anirssAppearance.syncThemeColor();
     const btn = $('#theme-toggle');
     if (btn) {
       btn.innerHTML = icon(next === 'light' ? 'moon' : 'sun', 17);
       btn.title = next === 'light' ? '切换到深色主题' : '切换到浅色主题';
       btn.setAttribute('aria-label', btn.title);
     }
+  }
+
+  function paintStaticIcons(root) {
+    const manga = document.documentElement.dataset.appearance === 'manga';
+    $$('[data-icon]', root).forEach((el) => {
+      const name = (manga && el.dataset.mangaIcon) || el.dataset.icon;
+      el.innerHTML = icon(name, 18);
+    });
   }
 
   async function withBusy(btn, fn) {
@@ -743,12 +750,9 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const d = S.data;
     const st = d.stats;
     const verified = !!((d.qb.lastTest && d.qb.lastTest.ok) || d.qb.verifiedAt);
-    const heroTitle = st.subs > 0
-      ? `${st.enabled || st.subs} 个追番正在自动守候`
-      : '把 RSS 追番变成 qBittorrent 下载任务';
-    const heroSub = st.subs > 0
-      ? '新条目出现后按正则筛选，自动提交到 qBittorrent。下载目录、分类和标签可按追番单独配置。'
-      : '选内置站点（蜜柑计划 / 境外），填入追番路径，用正则筛选标题，并按媒体库预设下载。';
+    const summary = st.subs
+      ? st.enabled ? `${fmtCount(st.enabled)} 个追番已启用自动检查` : '当前没有启用的追番。'
+      : '添加第一个追番，开始自动检查 RSS。';
     const recent = (d.downloads || []).slice(0, 6);
     const upcoming = d.subs
       .filter((s) => s.enabled)
@@ -756,27 +760,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       .slice(0, 5);
 
     return `
-      <section class="hero">
-        <div class="hero-main">
-          <div class="hero-kicker"><span class="dot green"></span> RSS · FILTER · QBITTORRENT</div>
-          <h1 class="hero-title">${esc(heroTitle)}</h1>
-          <p class="hero-sub">${esc(heroSub)}</p>
-          <div class="hero-actions">
-            <button class="btn btn-primary btn-lg" data-action="open-sub">${icon('plus')}新增追番</button>
-            <a class="btn btn-lg" href="#/library">${icon('folder')}站点与媒体库</a>
-          </div>
-        </div>
-        <div class="hero-side">
-          <div class="hero-metric">
-            <strong>${fmtCount(st.downloadsToday)}</strong>
-            <small>今日已提交</small>
-          </div>
-          <div class="hero-metric">
-            <strong>${fmtCount(st.enabled)}</strong>
-            <small>启用追番</small>
-          </div>
-        </div>
-      </section>
+      ${pageHeader({
+    title: '总览', iconName: 'nav-overview', description: summary,
+    actions: `<button class="btn btn-primary" type="button" data-action="open-sub">${icon('plus')}新增追番</button>
+      <a class="btn" href="#/library">${icon('folder')}站点与媒体库</a>`,
+  })}
 
       ${renderSetup(verified)}
 
@@ -988,15 +976,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     else if (S.subFilter === 'error') list = list.filter((s) => s.lastCheck && !s.lastCheck.ok);
 
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">追番</h1>
-        </div>
-        <div class="page-actions">
-          <button class="btn" data-action="open-search">${icon('search')}搜索番剧</button>
-          <button class="btn btn-primary" data-action="open-sub">${icon('plus')}新增追番</button>
-        </div>
-      </div>
+      ${pageHeader({
+    title: '追番', iconName: 'nav-subs', description: `共 ${fmtCount(d.subs.length)} 个追番 · ${fmtCount(d.stats.due)} 个等待检查`,
+    actions: `<button class="btn btn-primary" type="button" data-action="open-sub">${icon('plus')}新增追番</button>
+      <button class="btn" type="button" data-action="open-search">${icon('search')}搜索番剧</button>`,
+  })}
 
       <div class="toolbar">
         <div class="filters">
@@ -1007,7 +991,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
             <button class="view-btn ${S.subView === 'grid' ? '' : 'active'}" type="button" data-action="sub-view" data-view="list" title="列表视图">${icon('list', 15)}</button>
             <button class="view-btn ${S.subView === 'grid' ? 'active' : ''}" type="button" data-action="sub-view" data-view="grid" title="封面视图">${icon('grid', 15)}</button>
           </div>
-          <div class="small faint">共 ${d.subs.length} 个追番 · ${d.stats.due} 个等待检查</div>
         </div>
       </div>
 
@@ -1995,15 +1978,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const failed = all.filter((x) => x.status === 'failed').length;
 
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">下载记录</h1>
-          <p class="page-sub">「已提交」表示 qBittorrent 已接受任务，实际下载进度请在 qBittorrent 查看</p>
-        </div>
-        <div class="page-actions">
-          ${all.length ? `<button class="btn btn-danger" data-action="clear-downloads">${icon('trash')}清空记录</button>` : ''}
-        </div>
-      </div>
+      ${pageHeader({
+    title: '下载记录', iconName: 'nav-downloads', description: '「已提交」表示 qBittorrent 已接收任务。下载进度请在 qBittorrent 查看。',
+    actions: all.length ? `<button class="btn btn-danger" type="button" data-action="clear-downloads">${icon('trash')}清空记录</button>` : '',
+  })}
 
       <div class="toolbar">
         <div class="filters">
@@ -2084,11 +2062,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function viewLibrary() {
     const d = S.data;
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">站点与媒体库</h1>
-        </div>
-      </div>
+      ${pageHeader({ title: '站点与媒体库', iconName: 'folder', description: '媒体库预设可用于下载和入库。' })}
 
       <div class="stack">
         <div class="card">
@@ -2162,17 +2136,24 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function viewConnection() {
     const d = S.data;
     const qb = d.qb;
+    const appearance = document.documentElement.dataset.appearance;
     const proxy = d.proxy || { enabled: false, type: 'http', host: '', port: 0, username: '', hasPassword: false, noProxy: '', skipTlsVerify: false };
     const resultHTML = connResultHTML();
     const proxyResultHTML = proxyResultBlock();
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">连接设置</h1>
-        </div>
-      </div>
+      ${pageHeader({ title: '连接设置', iconName: 'nav-connection', description: '验证 qBittorrent WebUI 连接后即可提交下载任务。' })}
 
       <div class="stack">
+        <section class="card" aria-labelledby="appearance-title">
+          <div class="card-head"><h2 class="card-title" id="appearance-title">界面外观</h2></div>
+          <div class="card-body">
+            <div class="seg" role="group" aria-label="界面风格">
+              ${[['classic', '经典'], ['manga', '漫画']].map(([key, label]) => `<button class="seg-btn${appearance === key ? ' active' : ''}" type="button" data-action="set-appearance" data-appearance="${key}" aria-pressed="${appearance === key}">${label}</button>`).join('')}
+            </div>
+            <p class="field-hint">选择保存在当前浏览器，浅色和深色可用顶栏按钮单独切换。</p>
+          </div>
+        </section>
+
         <div class="card conn-card">
           <div class="card-head">
             <div>
@@ -2554,6 +2535,18 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         break;
       }
 
+      case 'set-appearance':
+        await withBusy(el, async () => {
+          await window.anirssAppearance.setAppearance(el.dataset.appearance);
+          paintStaticIcons($('#nav'));
+          $$('[data-action="set-appearance"]').forEach((button) => {
+            const active = button.dataset.appearance === document.documentElement.dataset.appearance;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+          });
+        });
+        break;
+
       case 'toast-close':
         dismissToast(el.closest('.toast'));
         break;
@@ -2702,7 +2695,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       }
       case 'check-sub': {
         await withBusy(el, async () => {
-          const r = await api(`subs/${encodeURIComponent(id)}/check`, { method: 'POST', body: {} });
+          const r = await api(`subs/${encodeURIComponent(id)}/check`, { method: 'POST', body: { includeExisting: true } });
           toastCheckResult(r);
           await refresh();
           await loadQbStatus(true);
@@ -2880,10 +2873,13 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       case 'download-item':
         await downloadFromDrawer(el, el.dataset.key);
         break;
+      case 'skip-item':
+        await setDrawerItemSkipped(el);
+        break;
       case 'drawer-check': {
-        if (!S.drawer) break;
+        if (!S.drawer || S.drawer.savingSkip) break;
         await withBusy(el, async () => {
-          const r = await api(`subs/${encodeURIComponent(S.drawer.id)}/check`, { method: 'POST', body: {} });
+          const r = await api(`subs/${encodeURIComponent(S.drawer.id)}/check`, { method: 'POST', body: { includeExisting: true } });
           toastCheckResult(r);
           await refresh();
           await refreshDrawer();
@@ -2949,8 +2945,14 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (r.seedOnly) {
       toast(`已记录 ${r.newCount} 条现有条目；之后只处理新增条目`, 'info', '初始化完成');
     } else {
-      const extra = r.failed ? `，失败 ${r.failed} 条` : '';
-      toast(`新增 ${r.newCount} 条，提交 ${r.downloaded} 条${extra}`, r.failed ? 'warn' : 'success', '检查完成');
+      const duplicates = r.duplicates || 0;
+      const details = [
+        `提交 ${r.downloaded - duplicates} 条`,
+        duplicates ? `重复 ${duplicates} 条` : '',
+        r.skippedCount ? `手动跳过 ${r.skippedCount} 条` : '',
+        r.failed ? `失败 ${r.failed} 条` : '',
+      ].filter(Boolean);
+      toast(details.join('，'), r.failed ? 'warn' : 'success', '检查完成');
     }
   }
 
@@ -3798,7 +3800,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
             ${d.loading && !data ? '<div class="qb-empty"><span class="spinner" style="display:inline-block;vertical-align:-2px"></span> 正在拉取 RSS…</div>' : ''}
             ${d.error ? `<div class="notice red">${icon('alert')}<div>${esc(d.error)}<br><button class="btn btn-sm" style="margin-top:8px" data-action="drawer-refresh">重试</button></div></div>` : ''}
             ${!d.loading && !d.error && data && items.length === 0 ? '<div class="qb-empty">RSS 中没有条目</div>' : ''}
-            ${items.length ? `<div class="item-list">${items.map((it) => feedItemHTML(sub, it)).join('')}</div>` : ''}
+            ${items.length ? `<div class="item-list">${items.map(feedItemHTML).join('')}</div>` : ''}
             ${data && data.truncated ? '<div class="qb-empty">仅显示前 150 条</div>' : ''}
           </div>
           <div class="drawer-foot">
@@ -3814,37 +3816,59 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     syncLock();
   }
 
-  function feedItemHTML(sub, it) {
+  function feedItemHTML(it) {
     let badge;
-    if (it.downloaded) badge = '<span class="badge green">已提交</span>';
+    if (it.skipped) badge = '<span class="badge amber">已跳过</span>';
+    else if (it.downloaded) badge = '<span class="badge green">已提交</span>';
     else if (it.matched && !it.downloadable) badge = '<span class="badge amber">匹配 · 无种子</span>';
     else if (it.matched) badge = '<span class="badge blue">匹配</span>';
     else if (it.reason === 'exclude') badge = '<span class="badge red">排除</span>';
     else if (it.reason === 'include') badge = '<span class="badge gray">未命中</span>';
     else badge = '<span class="badge gray">跳过</span>';
     const seen = it.seen ? '<span class="chip muted">已见</span>' : '<span class="chip green">新</span>';
-    const canDownload = it.downloadable && !it.downloaded;
-    const canRedownload = it.downloadable && !!it.downloaded;
-    const btnLabel = canRedownload
-      ? `${icon('refresh', 13)}重新下载`
-      : canDownload ? `${icon('download', 13)}下载` : '无种子';
+    const downloadLabel = it.downloaded ? '重新下载' : '下载';
+    const skipLabel = it.skipped ? '恢复下载' : '跳过此条';
     return `
       <div class="feed-item" data-key="${esc(it.key)}">
-        <div class="feed-main">
-          <div class="feed-title">${it.link ? `<a href="${esc(safeUrl(it.link))}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>
-          <div class="feed-meta">
-            <span>${it.pubDate ? fmtDate(it.pubDate) : '无日期'}</span>
-            ${it.size ? `<span>${fmtBytes(it.size)}</span>` : ''}
-            ${it.torrentUrl ? `<span>${/^magnet:/i.test(it.torrentUrl) ? '磁力' : '种子'}</span>` : ''}
+        <div class="feed-title">${it.link ? `<a href="${esc(safeUrl(it.link))}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>
+        <div class="feed-footer">
+          <div class="feed-details">
+            <div class="feed-meta">
+              <span>${it.pubDate ? fmtDate(it.pubDate) : '无日期'}</span>
+              ${it.size ? `<span>${fmtBytes(it.size)}</span>` : ''}
+              ${it.torrentUrl ? `<span>${/^magnet:/i.test(it.torrentUrl) ? '磁力' : '种子'}</span>` : ''}
+            </div>
+            <div class="feed-badges">${it.episodeLabel ? `<span class="chip accent">${esc(it.episodeLabel)}</span>` : ''}${badge}${seen}</div>
           </div>
-          <div class="feed-badges">${it.episodeLabel ? `<span class="chip accent">${esc(it.episodeLabel)}</span>` : ''}${badge}${seen}</div>
-        </div>
-        <div class="feed-action">
-          <button class="btn btn-sm ${canDownload || canRedownload ? '' : 'btn-ghost'}" data-action="download-item" data-key="${esc(it.key)}" data-force="${canRedownload ? '1' : '0'}" title="${canRedownload ? '忽略本应用的下载记录，再提交一次' : ''}" ${canDownload || canRedownload ? '' : 'disabled'}>
-            ${btnLabel}
-          </button>
+          ${it.downloadable ? `<div class="feed-actions" role="group" aria-label="种子操作">
+            ${it.skipped ? '' : `<button class="icon-btn" type="button" data-action="download-item" data-key="${esc(it.key)}" data-force="${it.downloaded ? '1' : '0'}" aria-label="${downloadLabel}" title="${it.downloaded ? '重新下载（忽略本应用的下载记录）' : downloadLabel}">${icon(it.downloaded ? 'refresh' : 'download')}</button>`}
+            <button class="icon-btn" type="button" data-action="skip-item" data-key="${esc(it.key)}" data-skipped="${it.skipped ? '1' : '0'}" aria-label="${skipLabel}" title="${skipLabel}">${icon(it.skipped ? 'undo' : 'circle-slash')}</button>
+          </div>` : ''}
         </div>
       </div>`;
+  }
+
+  async function setDrawerItemSkipped(button) {
+    const drawer = S.drawer;
+    if (!drawer || drawer.savingSkip) return;
+    const { key, skipped } = button.dataset;
+    drawer.savingSkip = true;
+    try {
+      await withBusy(button, async () => {
+        const { item } = await api(`subs/${encodeURIComponent(drawer.id)}/skip-item`, {
+          method: 'PUT', body: { key, skipped: skipped !== '1' },
+        });
+        if (S.drawer !== drawer) return;
+        const entry = drawer.data?.items.find((candidate) => candidate.key === key);
+        if (!entry) return;
+        drawer.data.newCount += Number(entry.seen) - Number(item.seen);
+        Object.assign(entry, item);
+        renderDrawer();
+        $$('#drawer-root [data-action="skip-item"]').find((control) => control.dataset.key === key)?.focus({ preventScroll: true });
+      });
+    } finally {
+      drawer.savingSkip = false;
+    }
   }
 
   async function downloadFromDrawer(btn, key) {
@@ -4169,9 +4193,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   async function boot() {
     applyTheme(document.documentElement.getAttribute('data-theme') || 'light', false);
-    $$('[data-icon]').forEach((el) => {
-      el.innerHTML = icon(el.dataset.icon, 18);
-    });
+    paintStaticIcons();
     tickClock();
     setInterval(tickClock, 1000);
     if (!location.hash) history.replaceState(null, '', '#/overview');

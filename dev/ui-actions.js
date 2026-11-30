@@ -141,6 +141,22 @@ async function main() {
   await waitEvent('Page.loadEventFired', 15000).catch(() => {});
   await sleep(1800);
   errors.length = 0;
+  const appearanceState = () => ev(`(() => {
+    const root = document.documentElement;
+    const name = (url) => new URL(url).pathname.split('/').pop();
+    return {
+      appearance: root.dataset.appearance, theme: root.dataset.theme,
+      background: getComputedStyle(root).getPropertyValue('--bg').trim(),
+      active: [...document.querySelectorAll('link[rel="stylesheet"]')].filter((link) => !link.media).map((link) => name(link.href)),
+      loaded: performance.getEntriesByType('resource').map((entry) => name(entry.name)).filter((file) => /^style(?:-classic)?\\.css$/.test(file)),
+    };
+  })()`);
+  const initialAppearance = await appearanceState();
+  ok('首次打开只加载漫画样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'style.css'
+    && initialAppearance.loaded.join() === 'style.css', JSON.stringify(initialAppearance));
+  const mangaNavIcons = await ev("[...document.querySelectorAll('#nav .nav-icon svg')].map((icon) => [icon.innerHTML, Boolean(icon.querySelector('.nav-pigment'))])");
+  ok('漫画侧栏有七枚不同的套色图标', mangaNavIcons.length === 7 && new Set(mangaNavIcons.map(([shape]) => shape)).size === 7
+    && mangaNavIcons.every(([, colored]) => colored));
 
   // 1. 正则校验
   await click('[data-action="open-sub"]', 600);
@@ -190,8 +206,8 @@ async function main() {
     sel.value = 'b_demo';
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await setValue('#f-path', '/rss/movie');
-  await setValue('#f-include', '1080p');
+  await setValue('#f-path', '/RSS/Bangumi?bangumiId=4059&subgroupid=71');
+  await setValue('#f-include', '\\[0[12]\\].*1080p');
   await setValue('#f-exclude', '预告');
   await setValue('#sub-form #f-path-preset', 'p_template');
   await setValue('#sub-series', 'UI测试');
@@ -212,13 +228,44 @@ async function main() {
   ok('预设与系列、季号已保存', created.libraryId === 'p_template' && created.seriesName === 'UI测试' && created.librarySeason === 1);
   const newId = created.id;
 
-  // 4. 立即检查（全部已见，不应重复下载）
-  const beforeDownloads = st.downloads.length;
+  // 4. 预览内逐条跳过，再检查已见但未提交的种子。
+  const skipKey = 'demo-sg-71-1';
+  const keepKey = 'demo-sg-71-2';
+  const skipButton = `[data-action="skip-item"][data-key="${skipKey}"]`;
+  await click(`.sub-card [data-action="preview-sub"][data-id="${newId}"]`, 900);
+  for (const width of [1440, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+    const rowActions = await ev(`(() => {
+      const row = document.querySelector('.feed-item[data-key="${skipKey}"]');
+      const controls = [...row.querySelectorAll('.feed-actions button')].map((button) => {
+        const { width, height, top, right } = button.getBoundingClientRect();
+        return { label: button.getAttribute('aria-label'), width, height, top, right };
+      });
+      return { controls, right: row.getBoundingClientRect().right };
+    })()`);
+    const [download, skip] = rowActions.controls;
+    const size = width < 600 ? 44 : 36;
+    ok(`${width}px 的条目操作同排、等大且在条目内`, download?.label === '下载' && skip?.label === '跳过此条' && download.top === skip.top
+      && rowActions.controls.every((control) => control.width === size && control.height === size && control.right <= rowActions.right), JSON.stringify(rowActions));
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await click(skipButton, 400);
+  ok('预览中可跳过指定种子，条目只保留恢复操作', await ev(`document.querySelector(${JSON.stringify(skipButton)})?.dataset.skipped === '1' &&
+    !document.querySelector('[data-action="download-item"][data-key="${skipKey}"]')`));
+  await click('[data-action="drawer-check"]', 1800);
+  st = await state();
+  const submittedKeys = (data) => data.downloads.filter((entry) => entry.subId === newId && entry.status === 'ok').map((entry) => entry.itemKey).sort();
+  ok('立即检查提交已见的匹配项并跳过指定种子', JSON.stringify(submittedKeys(st)) === JSON.stringify([keepKey]));
+  ok('重新预览后仍显示已跳过，可用键盘识别恢复操作', await ev(`document.querySelector(${JSON.stringify(skipButton)})?.getAttribute('aria-label') === '恢复下载'`));
+  await click(skipButton, 400);
+  await click('[data-action="drawer-check"]', 1800);
+  st = await state();
+  ok('恢复的种子可再次纳入检查', JSON.stringify(submittedKeys(st)) === JSON.stringify([skipKey, keepKey]));
+  await click('[data-action="close-drawer"]', 300);
   await click(`.sub-card [data-action="check-sub"][data-id="${newId}"]`, 1800);
   st = await state();
   const after = st.subs.find((s) => s.id === newId);
-  ok('检查后没有历史条目重复下载', st.downloads.length === beforeDownloads && after.lastCheck.newCount === 0,
-    `downloads ${beforeDownloads} -> ${st.downloads.length}, new=${after.lastCheck.newCount}`);
+  ok('再次检查没有重复提交', submittedKeys(st).length === 2 && after.lastCheck.downloaded === 0);
 
   // 5. 删除追番
   await click(`.sub-card [data-action="delete-sub"][data-id="${newId}"]`, 400);
@@ -557,9 +604,9 @@ async function main() {
   await click('[data-action="preview-sub"][data-id="s_kusuriya"]', 1600);
   const redownloadBtn = await ev(`(() => {
     const b = document.querySelector('.feed-item [data-action="download-item"][data-force="1"]');
-    return b ? { label: b.innerText.trim(), disabled: b.disabled } : null;
+    return b ? { label: b.getAttribute('aria-label'), disabled: b.disabled } : null;
   })()`);
-  ok('抽屉里有重新下载按钮', !!redownloadBtn && redownloadBtn.disabled === false, JSON.stringify(redownloadBtn));
+  ok('抽屉里有重新下载按钮', redownloadBtn?.label === '重新下载' && redownloadBtn.disabled === false, JSON.stringify(redownloadBtn));
   await click('.feed-item [data-action="download-item"][data-force="1"]', 1600);
   const redownloadToast = await ev("document.querySelector('.toast')?.innerText || ''");
   ok('重新下载已提交', /qBittorrent/.test(redownloadToast), redownloadToast.replace(/\n/g, ' '));
@@ -680,15 +727,52 @@ async function main() {
   await click('[data-action="set-default-download"][data-id=""]', 350);
   ok('取消默认下载预设后恢复 qBittorrent 默认目录', !(await state()).paths.some((entry) => entry.isDefault));
 
+  const pageTitles = new Map([
+    ['overview', '总览'], ['subs', '追番'], ['extras', '补番'], ['downloads', '下载记录'],
+    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '连接设置'],
+  ]);
+  for (const width of [1440, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 });
+    const headers = [];
+    for (const route of pageTitles.keys()) {
+      await click(`#nav a[data-nav="${route}"]`, 350);
+      headers.push(await ev(`(() => {
+        const header = document.querySelector('#view > header.page-head');
+        const title = header.querySelector('h1');
+        const bounds = header.getBoundingClientRect();
+        const actions = [...header.querySelectorAll('.page-actions > *')].map((action) => action.getBoundingClientRect());
+        const settingsCards = [...document.querySelectorAll('#view:is([data-view="library"], [data-view="connection"]) > .stack > .card')];
+        return {
+          title: title.textContent, top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height,
+          font: getComputedStyle(title).fontSize, icon: header.querySelector('.page-icon').offsetWidth,
+          actionsFit: actions.every((action) => action.left >= bounds.left && action.right <= bounds.right && action.bottom <= bounds.bottom),
+          actionRows: new Set(actions.map((action) => action.top)).size,
+          settingsAligned: settingsCards.every((card) => {
+            const { left, width } = card.getBoundingClientRect();
+            return left === bounds.left && width === bounds.width;
+          }),
+        };
+      })()`));
+    }
+    const [first] = headers;
+    ok(`${width}px 七个页面的页头对齐且操作区完整`, headers.every((header, i) =>
+      header.title === [...pageTitles.values()][i] && header.top === first.top && header.left === first.left && header.width === first.width
+      && header.font === first.font && header.icon === first.icon && header.actionsFit && header.actionRows <= 1 && header.settingsAligned
+      && (width < 600 || header.height === first.height)), JSON.stringify(headers));
+  }
+  await click('#nav a[data-nav="library"]', 350);
+
   for (const width of [320, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
     const navs = await ev(`Array.from(document.querySelectorAll('#nav a')).map((a) => {
       const r = a.getBoundingClientRect();
       const label = a.children[1].getBoundingClientRect();
-      return { text: a.innerText.trim(), left: r.left, right: r.right, top: Math.round(r.top), labelVisible: label.left >= r.left && label.right <= r.right };
+      const icon = a.querySelector('svg').getBoundingClientRect();
+      return { text: a.innerText.trim(), left: r.left, right: r.right, top: Math.round(r.top),
+        contentFits: icon.left >= r.left && icon.right <= label.left && label.right <= r.right };
     })`);
     ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
-      navs.every((n) => n.right <= width && n.left >= 0 && n.labelVisible), JSON.stringify(navs));
+      navs.every((n) => n.right <= width && n.left >= 0 && n.contentFits), JSON.stringify(navs));
     ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
     await click('#nav a[data-nav="extras"]', 250);
     await click('[data-action="extra-create"]', 300);
@@ -707,6 +791,36 @@ async function main() {
     await click('#extra-form [data-action="close-modal"]', 250);
     await click('#nav a[data-nav="library"]', 250);
   }
+
+  await click('#nav a[data-nav="connection"]', 350);
+  const classicButton = '[data-action="set-appearance"][data-appearance="classic"]';
+  const mangaButton = '[data-action="set-appearance"][data-appearance="manga"]';
+  await send('Network.setBlockedURLs', { urls: [`${APP}/style-classic.css`] });
+  await click(classicButton, 400);
+  const failedAppearance = await appearanceState();
+  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'style.css'
+    && await ev("document.querySelector('.toast.error')?.innerText.includes('界面样式加载失败')"));
+  await send('Network.setBlockedURLs', { urls: [] });
+  await setValue('#qb-user', '未保存的编辑');
+  await click(classicButton, 450);
+  const classicAppearance = await appearanceState();
+  ok('可在设置切换到经典浅色且表单草稿保留', classicAppearance.appearance === 'classic' && classicAppearance.background === '#f4f7fb'
+    && classicAppearance.active.join() === 'style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
+  ok('经典侧栏继续使用原来的图标', await ev("document.querySelectorAll('#nav .nav-icon svg').length === 7 && !document.querySelector('#nav .nav-pigment')"));
+  await click('#theme-toggle', 450);
+  const classicDark = await appearanceState();
+  ok('经典版可独立切换深色', classicDark.appearance === 'classic' && classicDark.theme === 'dark' && classicDark.background === '#070b11', JSON.stringify(classicDark));
+  await send('Page.reload');
+  await sleep(1000);
+  const savedAppearance = await appearanceState();
+  ok('刷新后恢复已选风格和深色，只加载经典样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
+    && savedAppearance.active.join() === 'style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
+  await click(mangaButton, 450);
+  const mangaDark = await appearanceState();
+  ok('可切回漫画且保留深色', mangaDark.appearance === 'manga' && mangaDark.theme === 'dark' && mangaDark.background === '#18132b'
+    && mangaDark.active.join() === 'style.css', JSON.stringify(mangaDark));
+  ok('切回漫画时重新显示套色图标', await ev("document.querySelectorAll('#nav .nav-icon svg .nav-pigment').length >= 7"));
+  await click('#theme-toggle', 450);
 
   console.log(`\n交互测试全部通过：${pass.length} 项`);
   console.log('console errors:', errors.length ? errors : 'none');

@@ -590,7 +590,7 @@ async function handleApi(req, res, pathname, query) {
     return sendJson(res, 201, result);
   }
 
-  const subAction = pathname.match(/^\/api\/subs\/([^/]+)\/(check|preview|reset|toggle|download|download-existing|meta|items)$/);
+  const subAction = pathname.match(/^\/api\/subs\/([^/]+)\/(check|preview|reset|toggle|download|download-existing|meta|items|skip-item)$/);
   if (subAction) {
     const id = subAction[1];
     const action = subAction[2];
@@ -606,7 +606,7 @@ async function handleApi(req, res, pathname, query) {
     if (action === 'check' && method === 'POST') {
       const body = await readJson(req);
       const download = body.download === undefined ? true : !!body.download;
-      const result = await engine.checkSub(sub, { download });
+      const result = await engine.checkSub(sub, { download, includeExisting: body.includeExisting === true });
       return sendJson(res, 200, result);
     }
     if (action === 'preview' && method === 'POST') {
@@ -628,6 +628,11 @@ async function handleApi(req, res, pathname, query) {
     }
     if (action === 'items' && method === 'GET') {
       return sendJson(res, 200, engine.getCachedItems(id));
+    }
+    if (action === 'skip-item' && method === 'PUT') {
+      const { key, skipped } = (await readJson(req)) || {};
+      const item = await engine.setSubItemSkipped(sub, key, skipped);
+      return sendJson(res, 200, { item });
     }
   }
 
