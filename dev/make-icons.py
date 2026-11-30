@@ -12,6 +12,7 @@ def main():
 
     outputs = {
         64: ("ICON.PNG", "app/ui/images/icon_64.png", "app/www/favicon.png"),
+        180: ("app/www/apple-touch-icon.png",),
         256: ("ICON_256.PNG", "app/ui/images/icon_256.png"),
     }
     for size, paths in outputs.items():
