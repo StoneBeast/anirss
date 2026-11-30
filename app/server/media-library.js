@@ -225,7 +225,7 @@ async function planMediaLibrary(input, config, selectedLibrary) {
 
   const [source, library] = await Promise.all([openRoot(body.source, '源目录'), openRoot(selectedLibrary?.root || body.library, '媒体库根目录')]);
   const seasonFolder = `Season ${season}`;
-  const folders = selectedLibrary ? resolveLibraryPath(selectedLibrary, 'import', { name, season }).folders : [seriesFolder, seasonFolder];
+  const folders = selectedLibrary ? resolveLibraryPath(selectedLibrary, { name, season }).folders : [seriesFolder, seasonFolder];
   const destRoot = path.join(library.location, ...folders);
   if (inside(source.location, destRoot) || inside(destRoot, source.location)) {
     throw badRequest('源目录与目标季目录不能重叠，请选择其他目录');

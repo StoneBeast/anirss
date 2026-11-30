@@ -5,6 +5,7 @@ const path = require('path');
 const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
 const { defaultProxy, normalizeProxy } = require('./proxy');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
+const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
 // 内置站点：当前所有功能都围绕蜜柑计划展开，暂不支持自定义站点基础地址，
 // 软件直接内置这两个站点（「站点与媒体库」里只读展示，接口层禁止增删改）。
@@ -162,13 +163,23 @@ class Store {
       b.url = String(b.url || '');
       b.note = String(b.note || '');
     }
-    for (const p of merged.paths) {
-      p.id = String(p.id || uid('p_'));
-      p.name = String(p.name || '未命名路径');
-      p.path = String(p.path || '');
-    }
-    const defaults = merged.paths.filter((p) => p.isDefault);
-    if (defaults.length > 1) defaults.slice(1).forEach((p) => { p.isDefault = false; });
+    const previousPaths = new Map(merged.paths.filter(Boolean).map((entry) => [String(entry.id || ''), entry]));
+    merged.paths = merged.paths.filter(Boolean).map((entry) => {
+      let directory;
+      try {
+        directory = migrateLibraryPath(entry);
+      } catch {
+        directory = { path: String(entry.root || entry.path || entry.template || ''), layout: String(entry.layout || '') };
+      }
+      return {
+        id: String(entry.id || uid('p_')),
+        name: String(entry.name || '未命名媒体库'),
+        ...directory,
+        isDefault: !!directory.root && entry.isDefault === true,
+        createdAt: entry.createdAt,
+      };
+    });
+    merged.paths.filter((entry) => entry.isDefault).slice(1).forEach((entry) => { entry.isDefault = false; });
 
     for (const s of merged.subs) {
       s.id = String(s.id || uid('s_'));
@@ -182,6 +193,22 @@ class Store {
       s.savePath = String(s.savePath || '');
       s.libraryId = String(s.libraryId || '');
       s.librarySeason = Number(s.librarySeason) || 0;
+      const previous = previousPaths.get(s.libraryId);
+      const oldBinding = s.downloadToLibrary === false
+        || (s.downloadToLibrary === undefined && s.seriesName === undefined && previous?.downloadDir !== undefined);
+      s.seriesName = String(s.seriesName || '');
+      if (previous?.root && oldBinding) {
+        const template = String(previous.downloadDir || '').trim();
+        if (!s.savePath && template) {
+          try {
+            s.savePath = resolveDownloadDirectory(template, { name: s.name, seriesName: s.seriesName, season: s.librarySeason });
+          } catch {
+            s.savePath = template;
+          }
+        }
+        s.libraryId = '';
+      }
+      delete s.downloadToLibrary;
       s.category = String(s.category || '');
       s.tags = String(s.tags || '');
       s.meta = s.meta && typeof s.meta === 'object' && !Array.isArray(s.meta) ? s.meta : {};
@@ -208,6 +235,7 @@ class Store {
       x.fileName = String(x.fileName || '');
       x.savePath = String(x.savePath || '');
       x.libraryId = String(x.libraryId || '');
+      x.seriesName = String(x.seriesName || '');
       x.category = String(x.category || '');
       x.tags = String(x.tags || '');
       x.paused = !!x.paused;
@@ -230,6 +258,8 @@ class Store {
       const isNewFormat = hl.offset !== undefined;
       x.hardlink = {
         dest: String(hl.dest || ''),
+        layout: String(hl.layout || ''),
+        lastDest: String(hl.lastDest || ''),
         season: Math.max(0, Math.min(999, Number(hl.season) || 0)),
         enabled: hl.enabled !== false,
         rename: !!hl.rename,

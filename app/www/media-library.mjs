@@ -1,6 +1,6 @@
 import { esc, icon } from './ui.mjs';
 import { openMediaDirectoryPicker } from './media-directory-picker.mjs';
-import { libraryOptions, previewLibraryFields } from './library-fields.mjs';
+import { defaultDownloadId, libraryOptions, previewLibraryFields } from './library-fields.mjs';
 import { createMediaTools } from './media-tools.mjs';
 
 const tools = {
@@ -35,7 +35,6 @@ function treeHTML(fields, report, layout, selected) {
 }
 
 function viewHTML(fields, paths) {
-  const presets = paths.filter((item) => !item.root && item.path && !/[{}]/.test(item.path));
   const libraries = libraryOptions(paths, fields.libraryId);
   return `
     <div id="media-intake" class="media-library">
@@ -56,12 +55,11 @@ function viewHTML(fields, paths) {
             <div class="media-field" id="media-library-custom">
               <label for="media-library-root">${directoryLabels.library}</label>
               <div class="media-directory-controls">
-                <input class="input mono" id="media-library-root" name="library" value="${esc(fields.library)}" placeholder="/vol1/media/动画" required maxlength="4096" spellcheck="false"${presets.length ? ' list="media-library-presets"' : ''} aria-describedby="media-dest-help">
+                <input class="input mono" id="media-library-root" name="library" value="${esc(fields.library)}" placeholder="/vol1/media/动画" required maxlength="4096" spellcheck="false" aria-describedby="media-dest-help">
                 <button class="btn" type="button" data-media-browse="library" aria-haspopup="dialog" aria-label="浏览媒体库根目录">${icon('folder', 16)}浏览目录</button>
               </div>
               <small id="media-dest-help">选择或粘贴已存在的目录，也可使用固定的媒体库预设。</small>
             </div>
-            ${presets.length ? `<datalist id="media-library-presets">${presets.map((item) => `<option value="${esc(item.path)}" label="${esc(item.name)}"></option>`).join('')}</datalist>` : ''}
             <div class="media-name-season">
               <label class="media-field"><span>番剧名称</span><input class="input" name="name" value="${esc(fields.name)}" placeholder="例如 葬送的芙莉莲" maxlength="120" required></label>
               <label class="media-field"><span>季号</span><input class="input" type="number" name="season" value="${esc(fields.season)}" min="1" max="999" step="1" required></label>
@@ -137,7 +135,7 @@ function reviewHTML(report, page, busy) {
 export function createMediaLibrary(api, modal) {
   const mountTools = createMediaTools(api, modal);
   let active = 'intake';
-  let fields = { source: '', library: '', libraryId: null, name: '', season: '1', offset: '0', rename: true };
+  let fields = { source: '', library: '', libraryId: '', name: '', season: '1', offset: '0', rename: true };
   let report = null;
   let layout = null;
   let busy = false;
@@ -197,7 +195,6 @@ export function createMediaLibrary(api, modal) {
 
   function mountIntake(root, paths) {
     libraries = paths.filter((entry) => entry.root);
-    if (fields.libraryId === null) fields.libraryId = libraries.find((entry) => entry.isDefault)?.id || '';
     if (fields.libraryId && !libraries.some((entry) => entry.id === fields.libraryId)) {
       fields.libraryId = '';
       report = null;
@@ -256,9 +253,18 @@ export function createMediaLibrary(api, modal) {
     updateLayout(form);
   }
 
-  function mount(root, paths) {
+  function mount(root, getPaths) {
+    const paths = getPaths();
+    const downloadOptions = libraryOptions(paths, defaultDownloadId(paths));
     root.innerHTML = `<div id="media-library" class="media-library">
       <header class="media-heading"><h1 class="page-title">管理媒体库</h1><p class="page-sub">${tools[active][1]}</p></header>
+      <form class="media-panel field" id="default-download-form">
+        <label class="field-label" for="media-default-download">默认下载目录</label>
+        <div class="input-group">
+          <select class="select" id="media-default-download"><option value="">qBittorrent 默认目录</option>${downloadOptions}</select>
+          <button class="btn" type="submit"${downloadOptions ? '' : ' disabled'}>保存</button>
+        </div>
+      </form>
       <div class="seg media-tool-tabs" role="group" aria-label="媒体库工具">
         ${Object.entries(tools).map(([key, [label]]) => `<button class="seg-btn${key === active ? ' active' : ''}" type="button" data-library-tool="${key}" aria-pressed="${key === active}">${label}</button>`).join('')}
       </div>
@@ -271,7 +277,7 @@ export function createMediaLibrary(api, modal) {
       const next = event.target.closest('[data-library-tool]')?.dataset.libraryTool;
       if (!next || next === active) return;
       active = next;
-      mount(root, paths);
+      mount(root, getPaths);
       root.querySelector(`[data-library-tool="${active}"]`).focus({ preventScroll: true });
     });
   }

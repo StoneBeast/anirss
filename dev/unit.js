@@ -43,6 +43,47 @@ async function testAsync(name, fn) {
   }
 }
 
+test('媒体库迁移：保留预设身份和已有任务的下载位置', () => {
+  const { Store } = require('../app/server/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-library-migration-'));
+  const configFile = path.join(dir, 'config.json');
+  const library = path.join(dir, 'library');
+  try {
+    fs.writeFileSync(configFile, JSON.stringify({
+      paths: [
+        { id: 'old', name: '旧季度', path: path.join(library, '${{1}}', 'Season ${{}}'), isDefault: true },
+        { id: 'structured', name: '归档', root: library, layout: '${name}/S${season}', downloadDir: '/downloads/${name}/S${season}', extraDownloadDir: '/other', isDefault: true },
+      ],
+      subs: [
+        { id: 'download', name: 'Release S2', seriesName: 'Show', libraryId: 'structured', librarySeason: 2, downloadToLibrary: false },
+        { id: 'direct', name: 'Release S2', seriesName: 'Show', libraryId: 'structured', librarySeason: 2, downloadToLibrary: true },
+        { id: 'pre-flag', name: 'Release S3', libraryId: 'structured', librarySeason: 3 },
+      ],
+      extras: [{ id: 'x_old', libraryId: 'structured', name: 'Release S2', savePath: '/downloads/alias', hardlink: { dest: '/library/Show/S2' } }],
+    }), 'utf8');
+    const { data } = new Store(configFile);
+    assert.strictEqual(data.paths[0].id, 'old');
+    assert.strictEqual(data.paths[0].root, library);
+    assert.strictEqual(data.paths[0].layout.replaceAll('\\', '/'), '${series}/Season ${season}');
+    assert.deepStrictEqual(Object.keys(data.paths[1]).sort(), ['createdAt', 'id', 'isDefault', 'layout', 'name', 'root']);
+    assert.deepStrictEqual(data.paths.filter((entry) => entry.isDefault).map((entry) => entry.id), ['old']);
+    assert.strictEqual(data.paths[1].layout, '${series}/S${season}');
+    assert.strictEqual(data.subs[0].libraryId, '');
+    assert.strictEqual(data.subs[0].savePath, '/downloads/Show/S2');
+    assert.strictEqual(data.subs[1].libraryId, 'structured');
+    assert.strictEqual(data.subs[2].savePath, '/downloads/Release S3/S3');
+    assert.strictEqual(data.extras[0].savePath, '/downloads/alias');
+    assert.strictEqual(data.extras[0].hardlink.dest, '/library/Show/S2');
+    const reloaded = new Store(configFile).data;
+    assert.strictEqual(reloaded.paths[0].isDefault, true);
+    assert.strictEqual(reloaded.subs[1].libraryId, 'structured');
+    assert.strictEqual(reloaded.subs[0].savePath, '/downloads/Show/S2');
+  } finally {
+    fs.unlinkSync(configFile);
+    fs.rmdirSync(dir);
+  }
+});
+
 test('RSS 2.0：CDATA、实体、相对 enclosure、guid', () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
   <rss version="2.0"><channel>

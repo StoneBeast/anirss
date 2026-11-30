@@ -7,7 +7,7 @@ const { fetchBuffer } = require('./http');
 const { extractArchive, archiveKind, MAX_TOTAL_BYTES } = require('./archive');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
 const hardlink = require('./hardlink');
-const { getLibrary, resolveLibraryPath } = require('./library-paths');
+const { getLibrary, libraryName, libraryImportTemplate, resolveLibraryPath, resolveExtraDownloadDirectory } = require('./library-paths');
 
 /** 把名称变成可用于路径的一段（与前端同名逻辑保持一致） */
 function sanitizeShareName(name) {
@@ -24,10 +24,18 @@ function clampOffset(v) {
   return Math.max(-999, Math.min(999, Math.trunc(Number(v) || 0)));
 }
 
+function torrentFileName(value) {
+  return String(value || 'file.torrent').replace(/[\\/]+/g, '_').slice(0, 200);
+}
+
 function downloadOptions(src) {
   return {
     savePath: String(src.savePath || '').trim(),
+    downloadLibraryId: String(src.downloadLibraryId || ''),
     libraryId: String(src.libraryId || ''),
+    seriesName: truncate(String(src.seriesName || '').trim(), 160),
+    downloadFolder: truncate(String(src.downloadFolder || '').trim(), 160),
+    qbDefaultPath: src.qbDefaultPath === true,
     category: String(src.category || '').trim(),
     tags: String(src.tags || '').trim(),
     paused: !!src.paused,
@@ -125,23 +133,28 @@ class ExtrasService {
    * 支持 ${name}（补番名称）、${season}（季），以及媒体库预设里的数字变量：
    * 第 1 个变量 = 名称，第 2 个及以后 = 季。
    */
-  resolveHardlinkDest(input, name, season) {
+  resolveHardlinkDest(input, name, season, seriesName) {
     const raw = String(input == null ? '' : input).trim();
     if (!raw) return '';
     const show = sanitizeShareName(name);
+    const legacyName = seriesName ? sanitizeShareName(seriesName) : show;
     const seasonText = Number.isFinite(Number(season)) && Number(season) > 0 ? String(Math.trunc(Number(season))) : '';
     let filled = raw
-      .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, show)
-      .replace(/\$?\{\{\s*season\s*\}\}|\$\{\s*season\s*\}/gi, seasonText);
+      .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => show)
+      .replace(/\$?\{\{\s*season\s*\}\}|\$\{\s*season\s*\}/gi, () => seasonText);
     // 媒体库预设里的数字变量：${1} / ${{1}} / ${{}}
     let index = 0;
-    filled = filled.replace(/\$?\{\{\s*(\d*)\s*\}\}|\$\{\s*(\d+)\s*\}/g, (all, anon, num) => {
+    filled = filled.replace(/\$?\{\{\s*\d*\s*\}\}|\$\{\s*\d+\s*\}/g, () => {
       index += 1;
-      const value = index === 1 ? show : seasonText;
-      return value;
+      return index === 1 ? legacyName : seasonText;
+    });
+    filled = filled.replace(/\$\{series\}/g, () => {
+      const series = libraryName(seriesName || name);
+      if (!series) throw badRequest('请填写系列目录名');
+      return series;
     });
     if (/\$\{/.test(filled)) {
-      throw badRequest('硬链接目录只支持 ${name} / ${season} 变量，其他模板变量请改成固定目录', 'BAD_HARDLINK_TEMPLATE');
+      throw badRequest('硬链接目录支持 ${series}、${season} 和兼容变量 ${name}', 'BAD_HARDLINK_TEMPLATE');
     }
     if (!path.isAbsolute(filled)) {
       throw badRequest('硬链接目录必须是绝对路径（例如 /volume1/media/动画）', 'BAD_HARDLINK_DEST');
@@ -395,7 +408,7 @@ class ExtrasService {
     let destResolved = '';
     if (e.hardlink && e.hardlink.dest) {
       try {
-        destResolved = this.resolveHardlinkDest(e.hardlink.dest, e.name, e.hardlink.season);
+        destResolved = this.resolveHardlinkDest(e.hardlink.dest, e.name, e.hardlink.season, e.seriesName);
       } catch {
         destResolved = e.hardlink.dest;
       }
@@ -409,6 +422,7 @@ class ExtrasService {
       fileName: e.fileName,
       savePath: e.savePath,
       libraryId: e.libraryId || '',
+      seriesName: e.seriesName || '',
       category: e.category,
       tags: e.tags,
       paused: !!e.paused,
@@ -427,7 +441,10 @@ class ExtrasService {
       hardlink: e.hardlink
         ? {
           dest: e.hardlink.dest || '',
+          layout: e.hardlink.layout || '',
           destResolved,
+          lastDest: e.hardlink.lastDest || (e.hardlink.done && !e.hardlink.error
+            && (e.hardlink.linked || e.hardlink.existed) ? destResolved : ''),
           season: e.hardlink.season || 0,
           enabled: e.hardlink.enabled !== false,
           rename: !!e.hardlink.rename,
@@ -474,6 +491,49 @@ class ExtrasService {
     }
   }
 
+  extraName(input, fileName, emptyName = '未命名补番') {
+    const magnet = String(input.magnet || '').trim();
+    const hash = magnetInfoHash(magnet);
+    const fallback = fileName ? fileName.replace(/\.torrent$/i, '') : this.magnetName(magnet) || (hash ? `磁力 ${hash.slice(0, 8)}` : '');
+    return truncate(String(input.name || '').trim() || fallback || emptyName, 160);
+  }
+
+  resolveExtraPaths(payload, name) {
+    const season = Math.max(0, Math.min(999, Math.trunc(Number(payload.season) || 0)));
+    const library = payload.libraryId ? getLibrary(this.data.paths, payload.libraryId) : null;
+    const { seriesName, downloadFolder } = payload;
+    const context = { name, seriesName, season };
+    const fromLibrary = library && !payload.hardlinkDest && payload.hardlinkEnabled !== false;
+    const dest = payload.hardlinkDest || (fromLibrary ? resolveLibraryPath(library, context).path : '');
+    const destResolved = dest ? this.resolveHardlinkDest(dest, name, season, seriesName) : '';
+    const layout = fromLibrary ? libraryImportTemplate(library) : '';
+    let savePath = '';
+    if (!payload.qbDefaultPath) {
+      const directory = payload.downloadLibraryId ? getLibrary(this.data.paths, payload.downloadLibraryId).root : payload.savePath;
+      savePath = resolveExtraDownloadDirectory(directory, downloadFolder);
+    }
+    return { libraryId: library?.id || '', season, dest, destResolved, layout, savePath };
+  }
+
+  previewPaths(input) {
+    const src = input || {};
+    const entries = Array.isArray(src.entries) && src.entries.length ? src.entries : [{}];
+    if (entries.length > 300) throw badRequest('一次最多预览 300 个补番任务');
+    return {
+      entries: entries.map((value) => {
+        const entry = value || {};
+        const options = downloadOptions({ ...src, season: entry.season ?? src.season });
+        const name = this.extraName({ ...src, ...entry }, entry.fileName ? torrentFileName(entry.fileName) : '', '〈名称〉');
+        try {
+          const plan = this.resolveExtraPaths(options, name);
+          return { name, savePath: plan.savePath, destResolved: options.hardlinkEnabled ? plan.destResolved : '' };
+        } catch (error) {
+          return { name, error: error.message };
+        }
+      }),
+    };
+  }
+
   async addExtra(input) {
     const src = input || {};
     const magnet = String(src.magnet || '').trim();
@@ -481,7 +541,7 @@ class ExtrasService {
     if (!/^magnet:\?/i.test(magnet)) throw badRequest('磁力链接应以 magnet:? 开头', 'BAD_MAGNET');
     const hash = magnetInfoHash(magnet);
     if (!hash) throw badRequest('无法从磁力链接解析 infohash，请检查链接', 'BAD_MAGNET_HASH');
-    const name = String(src.name || '').trim() || this.magnetName(magnet) || `磁力 ${hash.slice(0, 8)}`;
+    const name = this.extraName(src);
     return this.submitExtra({
       source: 'magnet',
       magnet,
@@ -509,8 +569,8 @@ class ExtrasService {
     } catch (e) {
       throw badRequest(`种子文件解析失败：${e.message}`, 'BAD_TORRENT');
     }
-    const fileName = String(src.fileName || 'file.torrent').replace(/[\\/]+/g, '_').slice(0, 200);
-    const name = String(src.name || '').trim() || fileName.replace(/\.torrent$/i, '');
+    const fileName = torrentFileName(src.fileName);
+    const name = this.extraName(src, fileName);
     return this.submitExtra({
       source: 'file',
       buffer,
@@ -523,11 +583,7 @@ class ExtrasService {
 
   async submitExtra(payload) {
     const name = truncate(String(payload.name || '未命名补番'), 160);
-    const season = Math.max(0, Math.min(999, Math.trunc(Number(payload.season) || 0)));
-    const library = payload.libraryId ? getLibrary(this.data.paths, payload.libraryId) : null;
-    const context = { name, season };
-    const destTemplate = payload.hardlinkDest || (library && payload.hardlinkEnabled !== false ? resolveLibraryPath(library, 'import', context).path : '');
-    if (destTemplate) this.resolveHardlinkDest(destTemplate, name, season);
+    const { season, libraryId, dest, layout, savePath } = this.resolveExtraPaths(payload, name);
     const rec = {
       id: uid('x_'),
       createdAt: nowMs(),
@@ -538,14 +594,16 @@ class ExtrasService {
       magnet: payload.magnet || '',
       hash: String(payload.hash || '').toLowerCase(),
       fileName: payload.fileName || '',
-      savePath: payload.savePath || (library ? resolveLibraryPath(library, 'download', context).path : ''),
-      libraryId: library?.id || '',
+      savePath,
+      libraryId,
+      seriesName: payload.seriesName,
       category: payload.category || '',
       tags: payload.tags || '',
       paused: !!payload.paused,
       qb: null,
       hardlink: {
-        dest: destTemplate,
+        dest,
+        layout,
         season,
         enabled: payload.hardlinkEnabled !== false,
         rename: !!payload.rename,
@@ -723,7 +781,7 @@ class ExtrasService {
       if (subEntries.length) files = files.concat(subEntries);
       const result = await hardlink.runHardlink({
         savePath: String(t.save_path || (x.qb && x.qb.savePath) || ''),
-        destRoot: this.resolveHardlinkDest(x.hardlink.dest, x.name, x.hardlink.season),
+        destRoot: this.resolveHardlinkDest(x.hardlink.dest, x.name, x.hardlink.season, x.seriesName),
         files,
         name: x.name,
         season: Number(x.hardlink.season) || 0,
@@ -753,13 +811,14 @@ class ExtrasService {
       hl.error = result.ok ? '' : (result.error || '硬链接失败');
       // 没有匹配扩展名的文件时重试也没意义，照样标记完成并留下提示
       hl.done = !!result.ok || !!result.empty;
+      if (result.ok && (result.linked || result.copied || result.existed)) hl.lastDest = result.destRoot;
       if (hl.done) {
         hl.attempts = 0;
         hl.retryAt = 0;
         const content = cfg.mode === 'mirror'
           ? `新建 ${hl.linked} 个${hl.existed ? `，已存在 ${hl.existed} 个` : ''}`
           : `${hl.videos} 集 + ${hl.subs} 字幕（新建 ${hl.linked}，已存在 ${hl.existed}，跳过 ${hl.conflicts}）`;
-        this.log('info', `补番硬链接「${x.name}」：${content} → ${this.resolveHardlinkDest(hl.dest, x.name, hl.season)}${hl.error ? `（${hl.error}）` : ''}`);
+        this.log('info', `补番硬链接「${x.name}」：${content} → ${result.destRoot}${hl.error ? `（${hl.error}）` : ''}`);
       } else {
         this.bumpHardlinkRetry(hl);
         if (prevError !== hl.error) this.log('error', `补番硬链接失败「${x.name}」：${hl.error}`);
@@ -775,12 +834,18 @@ class ExtrasService {
   updateExtraHardlink(id, input) {
     const x = this.data.extras.find((e) => e.id === id);
     if (!x) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
+    if (this.hardlinkBusy.has(x.id)) throw httpError(409, '硬链接正在执行，请稍后修改入库设置', 'HARDLINK_BUSY');
     const src = input || {};
     const season = src.season === undefined
       ? Number(x.hardlink && x.hardlink.season) || 0
       : Math.max(0, Math.min(999, Math.trunc(Number(src.season) || 0)));
-    const dest = String(src.dest === undefined ? ((x.hardlink && x.hardlink.dest) || '') : (src.dest || '')).trim();
-    if (dest) this.resolveHardlinkDest(dest, x.name, season);
+    const seriesName = src.seriesName === undefined ? (x.seriesName || '') : truncate(String(src.seriesName || '').trim(), 160);
+    const previousLayout = x.hardlink?.layout || '';
+    const template = String(src.dest === undefined ? (previousLayout || x.hardlink?.dest || '') : (src.dest || '')).trim();
+    const layout = template === previousLayout ? previousLayout : '';
+    if (layout.includes('${season}') && season < 1) throw badRequest('请填写 1–999 的季号以展开媒体库目录');
+    const resolved = this.resolveHardlinkDest(template, x.name, season, seriesName);
+    const dest = layout ? resolved : template;
     if (!x.hardlink) {
       x.hardlink = {
         dest: '', season: 0, enabled: true, rename: false, offset: 0, subOffset: null,
@@ -800,13 +865,20 @@ class ExtrasService {
     const curOffset = Number(x.hardlink.offset) || 0;
     const curSubOffset = x.hardlink.subOffset == null ? null : (Number(x.hardlink.subOffset) || 0);
     const changed = dest !== x.hardlink.dest
+      || layout !== previousLayout
+      || seriesName !== (x.seriesName || '')
       || season !== (Number(x.hardlink.season) || 0)
       || rename !== !!x.hardlink.rename
       || offset !== curOffset
       || subOffset !== curSubOffset;
     const reenabled = enabled && x.hardlink.enabled === false;
     if (changed || reenabled) {
+      if (!x.hardlink.lastDest && x.hardlink.done && !x.hardlink.error) {
+        x.hardlink.lastDest = this.publicExtra(x).hardlink.lastDest;
+      }
+      x.seriesName = seriesName;
       x.hardlink.dest = dest;
+      x.hardlink.layout = layout;
       x.hardlink.season = season;
       x.hardlink.rename = rename;
       x.hardlink.offset = offset;
@@ -826,7 +898,7 @@ class ExtrasService {
       x.hardlink.attempts = 0;
       x.hardlink.retryAt = 0;
       this.store.save();
-      const shown = dest ? this.resolveHardlinkDest(dest, x.name, season) : '不硬链接';
+      const shown = resolved || '不硬链接';
       const extraBits = [];
       if (rename) extraBits.push('重命名');
       if (offset) extraBits.push(`整体${offset > 0 ? '+' : ''}${offset}`);
@@ -902,6 +974,7 @@ class ExtrasService {
       ...rest,
       hardlink: {
         dest: String(hl.dest || ''),
+        layout: String(hl.layout || ''),
         season: Math.max(0, Math.min(999, Number(hl.season) || 0)),
         enabled: hl.enabled !== false,
         rename: !!hl.rename,

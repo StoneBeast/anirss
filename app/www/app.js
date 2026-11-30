@@ -1,7 +1,7 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
 import { viewExtras } from './extras-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
-import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
+import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
 (function () {
   /* ============================================================
@@ -30,8 +30,8 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     proxyTestResult: null,
     drawer: null,
     modal: null,
-    subTemplate: null,
     libraryChecks: new Map(),
+    extraSeasons: new Map(),
     nameTouched: false,
     nameTimer: null,
     nameToken: 0,
@@ -92,14 +92,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     return String(text || '').split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#')).length;
   }
 
-  /**
-   * 媒体库目录模板。支持：
-   *   ${1} ${2}          （推荐）
-   *   ${{1}} ${{2}}      （兼容）
-   *   ${{}} {{}}         （匿名变量，按出现顺序编号）
-   * 例如 /vol2/1000/media/动画/${{1}}/Season ${{}}
-   * 返回 parts（文本 / 变量）与去重后的变量编号。
-   */
   function sanitizePathName(name) {
     return String(name == null ? '' : name)
       .replace(/[\\/:*?"<>|]+/g, '_')
@@ -113,57 +105,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
   function substituteNameInPath(path, name) {
     const safe = sanitizePathName(name);
     return String(path == null ? '' : path)
-      .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, safe || '${name}');
-  }
-
-  function parsePathTemplate(template) {
-    const tpl = String(template == null ? '' : template);
-    const re = /\$?\{\{\s*(name|\d*)\s*\}\}|\$\{\s*(name|\d+)\s*\}/gi;
-    const parts = [];
-    const indices = [];
-    const seen = new Set();
-    let hasName = false;
-    let last = 0;
-    let next = 1;
-    let m;
-    while ((m = re.exec(tpl))) {
-      if (m.index > last) parts.push({ text: tpl.slice(last, m.index) });
-      const key = String(m[1] || m[2] || '').toLowerCase();
-      if (key === 'name') {
-        hasName = true;
-        parts.push({ name: true });
-      } else {
-        let idx = m[1] ? Number(m[1]) : m[2] ? Number(m[2]) : 0;
-        if (!idx || idx < 1) {
-          while (seen.has(next)) next++;
-          idx = next;
-        }
-        seen.add(idx);
-        indices.push(idx);
-        parts.push({ var: idx });
-      }
-      last = re.lastIndex;
-    }
-    if (last < tpl.length) parts.push({ text: tpl.slice(last) });
-    const unique = Array.from(new Set(indices)).sort((a, b) => a - b);
-    return { template: tpl, parts, indices: unique, count: unique.length, hasName };
-  }
-
-  function composePathTemplate(parsed, values, subName) {
-    const name = sanitizePathName(subName);
-    const composed = parsed.parts.map((part) => {
-      if (part.text != null) return part.text;
-      if (part.name) return name || '${name}';
-      const raw = String(values[part.var] == null ? '' : values[part.var]).trim();
-      if (!raw) return `\${${part.var}}`;
-      // 变量值里也允许写 ${name}，一并替换成追番名称
-      return substituteNameInPath(raw, subName);
-    }).join('');
-    return substituteNameInPath(composed, subName);
-  }
-
-  function hasNamePlaceholder(text) {
-    return /\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/i.test(String(text == null ? '' : text));
+      .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => safe || '${name}');
   }
 
   function composeClientUrl(base, subPath) {
@@ -539,21 +481,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       }
     });
     const disclosures = $$('details[id][open]', root).map((el) => el.id);
-    return { fields, focused, disclosures, template: S.view === 'extras' && !!S.subTemplate, templateState: S.view === 'extras' && S.subTemplate ? { id: S.subTemplate.id, values: { ...S.subTemplate.values } } : null };
-  }
-
-  /** 用媒体库预设 id + 变量值恢复 S.subTemplate（跨页草稿用） */
-  function restoreSubTemplate(state) {
-    if (!state || !state.id) return;
-    const preset = (S.data.paths || []).find((p) => p.id === state.id);
-    if (!preset) return;
-    S.subTemplate = {
-      id: preset.id,
-      name: preset.name,
-      template: preset.path,
-      parsed: parsePathTemplate(preset.path),
-      values: { ...(state.values || {}) },
-    };
+    return { fields, focused, disclosures };
   }
 
   function restoreViewDraft(root, draft) {
@@ -584,8 +512,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       }
       el.value = item.value;
     });
-    if (draft.templateState) restoreSubTemplate(draft.templateState);
-    if (draft.template) resumeExtrasForm(root);
     if (draft.focused) {
       const el = byId.get(draft.focused.id);
       if (el && !el.disabled) {
@@ -622,13 +548,13 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         savePath: read('f-savepath'),
         libraryId: read('f-path-preset'),
         librarySeason: read('sub-library-season'),
+        seriesName: read('sub-series'),
         category: read('f-category'),
         tags: read('f-tags'),
         intervalMin: read('f-interval'),
         maxPerCheck: read('f-max'),
         enabled: !!read('f-enabled'),
       },
-      subTemplate: S.subTemplate ? { id: S.subTemplate.id, values: { ...S.subTemplate.values } } : null,
       nameTouched: !!S.nameTouched,
     };
   }
@@ -638,9 +564,8 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       overview: viewOverview,
       subs: viewSubs,
       extras: () => viewExtras(S.data, {
-        preview: hardlinkPreviewState(),
-        pathTemplate: S.subTemplate,
         libraryState: extraLibraryState(S.data.hardlink?.defaultDest),
+        series: seriesOptions(S.data),
       }),
       downloads: viewDownloads,
       library: viewLibrary,
@@ -670,6 +595,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const active = document.activeElement;
     if (active && node.contains(active)) return; // 正在编辑/聚焦的子树保持原样
     if (FORM_TAGS.has(node.tagName)) return; // 表单控件不碰，避免清掉未提交内容
+    if (node.id === 'x-library-preview' || node.id === 'x-batch-seasons') return;
     for (const attr of Array.from(src.attributes)) {
       if (node.getAttribute(attr.name) !== attr.value) node.setAttribute(attr.name, attr.value);
     }
@@ -759,7 +685,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     if (S.view === 'media-library') {
       if (S.renderedView !== S.view || !el.querySelector('#media-library')) {
         el.dataset.view = S.view;
-        mediaLibrary.mount(el, S.data.paths || []);
+        mediaLibrary.mount(el, () => S.data.paths);
         S.renderedView = S.view;
       }
       return;
@@ -1214,72 +1140,16 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
    * 补番：磁力 / 种子单次下载
    * ============================================================ */
 
-  /** 前端版硬链接目标渲染：${name} / ${season}，以及预设里的数字变量（1=名称，其余=季） */
-  function renderHardlinkDest(dest, name, season) {
-    const raw = String(dest || '').trim();
-    if (!raw) return '';
-    const seasonText = Number(season) > 0 ? String(Math.trunc(Number(season))) : '';
-    const show = name || '';
-    let index = 0;
-    return raw
-      .replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, show)
-      .replace(/\$?\{\{\s*season\s*\}\}|\$\{\s*season\s*\}/gi, seasonText)
-      .replace(/\$?\{\{\s*(\d*)\s*\}\}|\$\{\s*(\d+)\s*\}/g, () => {
-        index += 1;
-        return index === 1 ? show : seasonText;
-      });
-  }
-
-  /** 字幕偏移输入框 → 提交值：留空表示「跟随整体偏移」（null），填了就是显式数字 */
   function hardlinkSubOffsetFromInput(input) {
     const raw = input ? String(input.value || '').trim() : '';
     if (!raw) return null;
     return Math.max(-999, Math.min(999, Math.trunc(Number(raw) || 0)));
   }
 
-  function hardlinkFormValues() {
-    const form = $('#extra-form');
-    if (!form) return null;
-    return {
-      dest: ($('#h-dest', form)?.value || '').trim(),
-      season: Math.max(0, Math.trunc(Number($('#h-season', form)?.value) || 0)),
-      name: ($('#f-name', form)?.value || '').trim(),
-      enabled: !!$('#h-enabled', form)?.checked,
-      rename: !!$('#h-rename', form)?.checked,
-      offset: Math.max(-999, Math.min(999, Math.trunc(Number($('#h-voffset', form)?.value) || 0))),
-      subOffset: hardlinkSubOffsetFromInput($('#h-soffset', form)),
-    };
-  }
-
-  function hardlinkPreviewState() {
-    const form = $('#extra-form');
-    let dest = '';
-    let name = '';
-    let season = 1;
-    if (form) {
-      dest = ($('#h-dest', form)?.value || '').trim();
-      name = ($('#f-name', form)?.value || '').trim();
-      season = Math.max(0, Math.trunc(Number($('#h-season', form)?.value) || 0));
-    }
-    if (!dest) {
-      return {
-        text: '填写入库目录或选择媒体库预设。支持 ${name} 和 ${season}。',
-        bad: false,
-      };
-    }
-    const filled = renderHardlinkDest(dest, name || '〈名称〉', season);
-    const left = /\$\{/.test(filled);
-    const absolute = filled.startsWith('/') || /^[A-Za-z]:[\\/]/.test(filled);
-    return {
-      text: `最终目录：${filled}${left ? '（还有未替换的变量）' : ''}`,
-      bad: left || !absolute,
-    };
-  }
-
   function extraLibraryState(defaultDest) {
-    const dest = $('#h-dest');
-    const enabled = $('#h-enabled');
-    return enabled?.checked === false || !($('#x-library')?.value || (dest ? dest.value.trim() : defaultDest)) ? '未启用' : '下载后自动入库';
+    const form = $('#extra-form');
+    const dest = $('#h-dest', form)?.value.trim() ?? defaultDest;
+    return $('#h-enabled', form)?.checked === false || !($('#x-library', form)?.value || dest) ? '未启用' : '下载后自动入库';
   }
 
   function selectedLibrary(id) {
@@ -1287,139 +1157,137 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
   }
 
   function updateLibraryPreview(form) {
-    if (!form) return;
-    const extra = form.id === 'extra-form';
-    const library = selectedLibrary($(extra ? '#x-library' : '#f-path-preset', form)?.value);
-    const output = $(extra ? '#x-library-preview' : '#sub-library-preview', form);
+    if (form?.id !== 'sub-form') return;
+    const library = selectedLibrary($('#f-path-preset', form)?.value);
+    const output = $('#sub-library-preview', form);
     const downloadField = $('#f-savepath', form);
-    if (downloadField) downloadField.placeholder = library ? '留空使用媒体库下载设置' : '留空 = qBittorrent 默认路径';
-    const download = downloadField?.value.trim() || '';
-    const target = extra ? $('#h-dest', form)?.value.trim() || '' : '';
-    const enabled = !extra || $('#h-enabled', form)?.checked;
-    if (extra) $$('[data-legacy-library-preset]', form).forEach((el) => { el.hidden = !!library; });
-    else {
-      const seasonField = $('#sub-library-season-field', form);
-      if (seasonField) seasonField.hidden = !library?.downloadDir?.includes('${season}') || !!download;
-    }
-    if (output) {
-      output.hidden = !library;
-      if (library) output.textContent = '正在展开媒体库目录…';
-    }
+    const download = downloadField.value.trim();
+    const template = library?.layout || '';
+    const usesLibrary = !!library && !download;
+    downloadField.placeholder = library ? '留空使用预设的存放布局' : '留空使用 qBittorrent 默认目录';
+    $('#sub-library-options', form).hidden = !library;
+    $('#sub-library-season-field', form).hidden = !usesLibrary || !template?.includes('${season}');
+    $('#sub-series-field', form).hidden = !usesLibrary || !/\$\{(?:name|series|downloadFolder)\}/.test(template || '');
     const context = {
-      libraryId: library?.id,
-      name: $('#f-name', form)?.value || '',
-      season: $(extra ? '#h-season' : '#sub-library-season', form)?.value || '',
+      libraryId: usesLibrary ? library.id : '',
+      name: $('#f-name', form).value.trim(),
+      seriesName: $('#sub-series', form).value.trim(),
+      season: $('#sub-library-season', form).value,
     };
-    previewLibraryFields(form, api, context, (result) => {
-      if (!output) return;
-      if (result.error) {
-        output.textContent = result.error;
-        return;
-      }
-      const downloadPath = download ? substituteNameInPath(download, context.name) : downloadPathLabel(result.download);
-      const intake = !enabled ? '未启用' : (target ? renderHardlinkDest(target, context.name, context.season) : result.import.path || result.import.error);
-      output.innerHTML = `<div><strong>下载到</strong><code>${esc(downloadPath)}</code></div>${extra ? `<div><strong>入库到</strong><code>${esc(intake)}</code></div>` : ''}`;
-    });
+    const show = (label) => { output.innerHTML = `<div><strong>下载到</strong><code>${esc(label)}</code></div>`; };
+    show(usesLibrary ? '正在展开目录…' : substituteNameInPath(download, context.name) || downloadPathLabel());
+    previewLibraryFields(form, api, context, (result) => show(result.error || downloadPathLabel(result.import)));
+  }
+
+  function extraSources(form) {
+    const magnets = $('#x-magnets', form).value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const files = Array.from($('#x-files', form).files || []);
+    return [
+      ...magnets.map((magnet) => ({
+        key: magnet, magnet, label: new URLSearchParams(magnet.slice(magnet.indexOf('?') + 1)).get('dn') || magnet,
+      })),
+      ...files.map((file) => ({ key: `${file.name}:${file.size}:${file.lastModified}`, file, label: file.name })),
+    ];
+  }
+
+  function extraPathInput(form, sources) {
+    const season = Number($('#h-season', form).value) || 0;
+    const libraryId = $('#x-library', form)?.value || '';
+    const name = sources.length < 2 ? $('#f-name', form).value.trim() : '';
+    return {
+      libraryId,
+      name,
+      seriesName: $('#x-series', form).value.trim(),
+      downloadFolder: $('#x-download-folder', form).value.trim(),
+      downloadLibraryId: $('#x-download-library', form)?.value || '',
+      savePath: substituteNameInPath($('#f-savepath', form).value.trim(), name),
+      hardlinkDest: $('#h-dest', form).value.trim(),
+      hardlinkEnabled: $('#h-enabled', form).checked,
+      season,
+      entries: sources.map(({ key, magnet, file }) => ({
+        magnet,
+        fileName: file?.name,
+        season: sources.length > 1 ? (S.extraSeasons.get(key) ?? season) : season,
+      })),
+    };
+  }
+
+  function updateExtraBatch(form, sources, enabled) {
+    const list = $('#x-batch-seasons', form);
+    const show = enabled && sources.length > 1;
+    list.hidden = !show;
+    $('#x-season-label', form).textContent = show ? '默认季号' : '季号';
+    if (!show) return;
+    const keys = JSON.stringify(sources.map(({ key }) => key));
+    if (list.dataset.sources === keys) return;
+    list.dataset.sources = keys;
+    list.innerHTML = `<span class="field-label">逐条设置季号</span>${sources.map(({ key, label }, index) => `
+      <label class="input-group extra-season-row"><span title="${esc(label)}">${esc(label)}</span>
+        <input class="input" type="number" min="0" max="999" step="1" data-extra-season="${index}" value="${S.extraSeasons.get(key) ?? ''}" placeholder="用上方季号" aria-label="第 ${index + 1} 个任务的季号">
+      </label>`).join('')}`;
   }
 
   function updateHardlinkPreview() {
-    updateLibraryPreview($('#extra-form'));
-    const label = $('#extra-library-state');
-    if (label) label.textContent = extraLibraryState();
-    const el = $('#h-dest-preview');
-    if (!el) return;
-    const state = hardlinkPreviewState();
-    el.textContent = state.text;
-    el.classList.toggle('bad', state.bad);
+    const form = $('#extra-form');
+    if (!form) return;
+    $('#extra-library-state', form).textContent = extraLibraryState();
+    const downloadLibrary = selectedLibrary($('#x-download-library', form)?.value);
+    const downloadInput = $('#f-savepath', form);
+    downloadInput.hidden = !!downloadLibrary;
+    downloadInput.required = !downloadLibrary && !!$('#x-download-folder', form).value.trim();
+    const library = selectedLibrary($('#x-library', form)?.value);
+    const sources = extraSources(form);
+    updateExtraBatch(form, sources, $('#h-enabled', form).checked && !!(library || $('#h-dest', form).value.trim()));
+    const output = $('#x-library-preview', form);
+    const input = extraPathInput(form, sources);
+    const key = JSON.stringify([input, library, downloadLibrary]);
+    if (key === form.dataset.pathPreview) return;
+    form.dataset.pathPreview = key;
+    output.textContent = '正在展开目录…';
+    previewExtraPaths(form, api, input, (result) => {
+      if (result.error) {
+        output.textContent = result.error;
+        delete form.dataset.pathPreview;
+        return;
+      }
+      output.innerHTML = result.entries.map((entry) => `<section>
+        ${result.entries.length > 1 ? `<strong>${esc(entry.name)}</strong>` : ''}
+        ${entry.error ? `<p class="field-hint bad">${esc(entry.error)}</p>` : `<div><strong>下载到</strong><code>${esc(entry.savePath || downloadPathLabel())}</code></div>
+          <div><strong>入库到</strong><code>${esc(entry.destResolved || '未启用')}</code></div>`}
+      </section>`).join('');
+    });
   }
 
   async function probeHardlinkDest() {
-    const v = hardlinkFormValues();
-    const libraryId = $('#x-library')?.value;
-    if (!v || (!v.dest && !libraryId)) {
-      toast('先填写硬链接目标目录', 'warn');
-      return;
-    }
-    const el = $('#h-dest-preview');
+    const form = $('#extra-form');
+    const output = $('#h-dest-probe', form);
     try {
-      let target = renderHardlinkDest(v.dest, v.name || 'x', v.season);
-      if (!target) {
-        const preview = await api('media-library/resolve', { method: 'POST', body: { libraryId, name: v.name, season: v.season } });
-        if (preview.import.error) throw new Error(preview.import.error);
-        target = preview.import.path;
+      const body = extraPathInput(form, extraSources(form));
+      const { entries } = await api('extras/preview-paths', { method: 'POST', body });
+      const invalid = entries.find((entry) => entry.error);
+      if (invalid) throw new Error(invalid.error);
+      const targets = Array.from(new Set(entries.map((entry) => entry.destResolved).filter(Boolean)));
+      if (!targets.length) throw new Error('请先设置入库目录并启用入库');
+      const messages = [];
+      let writable = true;
+      for (const target of targets) {
+        const { probe } = await api(`hardlink/probe?path=${encodeURIComponent(target)}`);
+        messages.push(probe.message);
+        writable = writable && probe.writable;
       }
-      const r = await api(`hardlink/probe?path=${encodeURIComponent(target)}`);
-      const p = (r && r.probe) || {};
-      const text = p.message || '检查完成';
-      if (el) {
-        el.textContent = text;
-        el.classList.toggle('bad', !p.writable);
-      }
-      toast(text, p.writable ? 'success' : 'warn', '目录检查');
-    } catch (e) {
-      if (el) {
-        el.textContent = e.message;
-        el.classList.add('bad');
-      }
-      toast(e.message, 'error', '目录检查');
+      output.textContent = messages.join(' · ');
+      output.classList.toggle('bad', !writable);
+      toast(writable ? '入库目录可写' : '部分入库目录不可写', writable ? 'success' : 'warn');
+    } catch (error) {
+      output.textContent = error.message;
+      output.classList.add('bad');
+      toast(error.message, 'error', '目录检查');
     }
   }
 
   function initExtrasForm() {
-    const select = $('#f-path-preset');
-    const input = $('#f-savepath');
-    if (!select || !input) return;
-    const paths = (S.data.paths || []).filter((entry) => !entry.root);
-    const defaultLibrary = S.data.paths.find((entry) => entry.root && entry.isDefault);
-    if (defaultLibrary && $('#x-library')) {
-      $('#x-library').value = defaultLibrary.id;
-      clearPathTemplate(false);
-      updateHardlinkPreview();
-      return;
-    }
-    // 硬链接目标：默认用设置里的默认模板，并同步预设下拉
-    const hSelect = $('#h-path-preset');
-    const hInput = $('#h-dest');
-    const hSeason = $('#h-season');
-    if (hSeason && !String(hSeason.value || '').trim()) hSeason.value = '1';
-    if (hSelect && hInput) {
-      if (!hInput.value.trim()) {
-        const def = String((S.data.hardlink && S.data.hardlink.defaultDest) || '');
-        if (def) hInput.value = def;
-      }
-      const matched = paths.find((p) => p.path === hInput.value.trim());
-      hSelect.value = matched ? matched.id : '';
-    }
-    updateHardlinkPreview();
-    const def = paths.find((p) => p.isDefault) || null;
-    // 补番是一次性任务：默认优先用不带变量的预设，避免每次都填模板变量
-    const plain = paths.filter((p) => {
-      const parsed = parsePathTemplate(p.path);
-      return !parsed.count && !parsed.hasName;
-    });
-    const preferred = (def && !parsePathTemplate(def.path).count && !parsePathTemplate(def.path).hasName)
-      ? def
-      : (plain[0] || def || null);
-    if (!preferred) return;
-    const parsed = parsePathTemplate(preferred.path);
-    if (parsed.count || parsed.hasName) {
-      applyPathPreset(preferred.id);
-    } else {
-      clearPathTemplate(true);
-      select.value = preferred.id;
-      input.value = preferred.path;
-    }
-  }
-
-  /** 重绘后把「套用中的路径模板」接回来：面板、变量输入框与拼出的路径。 */
-  function resumeExtrasForm(root) {
-    const t = S.subTemplate;
-    if (!t) return;
-    const input = $('#f-savepath', root);
-    if (input) input.readOnly = true;
-    renderPathTemplate(root);
-    const select = $('#f-path-preset', root);
-    if (select) select.value = t.id;
+    const form = $('#extra-form');
+    if (form) $('#h-dest', form).value = S.data.hardlink?.defaultDest || '';
   }
 
   function readFileBase64(file) {
@@ -1431,50 +1299,24 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     });
   }
 
-  function extraSavePathFromForm(form) {
-    const name = $('#f-name', form)?.value.trim() || '';
-    let savePath = $('#f-savepath', form)?.value.trim() || '';
-    if (S.subTemplate) {
-      const missing = S.subTemplate.parsed.indices.find((idx) => !String(S.subTemplate.values[idx] || '').trim());
-      if (missing) throw new Error(`请填写媒体库模板「${S.subTemplate.name}」的第 ${missing} 个空`);
-      if (S.subTemplate.parsed.hasName && !sanitizePathName(name)) {
-        throw new Error('媒体库模板使用了 ${name}，请先填写名称');
-      }
-      savePath = composePathTemplate(S.subTemplate.parsed, S.subTemplate.values, name).trim();
-      if (hasNamePlaceholder(savePath)) {
-        throw new Error('下载目录里还有 ${name}，请先填写名称');
-      }
-    } else {
-      savePath = substituteNameInPath(savePath, name).trim();
-    }
-    return savePath;
-  }
-
   async function submitExtras(form) {
     const btn = form.querySelector('button[type="submit"]');
     await withBusy(btn, async () => {
-      const magnets = ($('#x-magnets', form)?.value || '')
-        .split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      const files = Array.from($('#x-files', form)?.files || []);
-      if (!magnets.length && !files.length) {
+      const sources = extraSources(form);
+      if (!sources.length) {
         toast('请粘贴磁力链接，或选择 .torrent 文件', 'warn');
         return;
       }
-      const name = $('#f-name', form)?.value.trim() || '';
-      let savePath;
-      try {
-        savePath = extraSavePathFromForm(form);
-      } catch (e) {
-        $('#extra-download-options', form).open = true;
-        toast(e.message, 'warn');
+      const input = extraPathInput(form, sources);
+      const { entries, ...paths } = input;
+      const preview = await api('extras/preview-paths', { method: 'POST', body: input });
+      const invalid = preview.entries.find((entry) => entry.error);
+      if (invalid) {
+        toast(invalid.error, 'warn', invalid.name);
         return;
       }
       const payload = {
-        savePath,
-        libraryId: $('#x-library', form)?.value || '',
-        hardlinkDest: ($('#h-dest', form)?.value || '').trim(),
-        season: Math.max(0, Math.trunc(Number($('#h-season', form)?.value) || 0)),
-        hardlinkEnabled: !!$('#h-enabled', form)?.checked,
+        ...paths,
         rename: !!$('#h-rename', form)?.checked,
         offset: Math.max(-999, Math.min(999, Math.trunc(Number($('#h-voffset', form)?.value) || 0))),
         subOffset: hardlinkSubOffsetFromInput($('#h-soffset', form)),
@@ -1482,31 +1324,37 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         tags: $('#x-tags', form)?.value.trim() || '',
         paused: !!$('#x-paused', form)?.checked,
       };
-      let ok = 0;
       const errors = [];
-      for (const magnet of magnets) {
+      const failed = [];
+      for (const [index, source] of sources.entries()) {
+        const entry = entries[index];
         try {
-          await api('extras', { method: 'POST', body: { ...payload, magnet, name: magnets.length === 1 ? name : '' } });
-          ok++;
-        } catch (e) {
-          errors.push(`${magnet.slice(0, 40)}…：${e.message}`);
+          const body = { ...payload, ...entry };
+          if (source.file) body.fileBase64 = await readFileBase64(source.file);
+          await api(source.file ? 'extras/upload' : 'extras', { method: 'POST', body });
+        } catch (error) {
+          errors.push(`${preview.entries[index].name}：${error.message}`);
+          failed.push({ ...source, season: entry.season });
         }
       }
-      for (const file of files) {
-        try {
-          const fileBase64 = await readFileBase64(file);
-          await api('extras/upload', { method: 'POST', body: { ...payload, fileBase64, fileName: file.name, name: files.length === 1 ? name : '' } });
-          ok++;
-        } catch (e) {
-          errors.push(`${file.name}：${e.message}`);
-        }
-      }
+      const ok = sources.length - failed.length;
       if (ok) toast(`已提交 ${ok} 个补番任务`, 'success');
       if (errors.length) toast(errors.slice(0, 2).join('；'), 'error', `有 ${errors.length} 个失败`);
-      // 全部成功才清空草稿：有失败时保留已填内容，方便改完重试
-      if (ok && !errors.length) {
+      if (!errors.length) {
+        S.extraSeasons.clear();
         S.viewDirty = false;
         delete S.drafts.extras;
+      } else if (ok && form.isConnected) {
+        const files = new DataTransfer();
+        failed.filter((source) => source.file).forEach((source) => files.items.add(source.file));
+        $('#x-files', form).files = files.files;
+        $('#x-magnets', form).value = failed.filter((source) => source.magnet).map((source) => source.magnet).join('\n');
+        S.extraSeasons = new Map(failed.map(({ key, season }) => [key, season]));
+        if (failed.length === 1) {
+          $('#h-season', form).value = failed[0].season;
+          $('#f-name', form).value = '';
+        }
+        updateHardlinkPreview();
       }
       await refresh();
       if (ok) await refreshExtrasStatus(null, true);
@@ -1575,8 +1423,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
           const target = $('#h-dest');
           if (target && !$('#x-library')?.value && target.value.trim() === (S.data.hardlink?.defaultDest || '')) {
             target.value = r.hardlink.defaultDest;
-            const select = $('#h-path-preset');
-            if (select) select.value = S.data.paths.find((p) => !p.root && p.path === target.value)?.id || '';
             updateHardlinkPreview();
           }
           S.data.hardlink = r.hardlink;
@@ -1730,22 +1576,27 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const h = x.hardlink || {};
     const values = await askForm({
       title: '入库设置',
-      message: '目标目录支持 ${name} 和 ${season}。留空可关闭入库，已入库的文件会保留。',
+      message: '目标目录可使用 ${series} 和 ${season}。留空可关闭入库，已入库的文件会保留。',
       advanced: S.data.hardlink?.mode === 'mirror' ? '' : '集数与命名',
       fields: [
         {
           key: 'dest',
           label: '目标目录',
-          value: h.dest || '',
-          placeholder: '/pathb/动画/${name}/Season ${season}',
+          value: h.layout || h.dest || '',
+          placeholder: '/pathb/动画/${series}/Season ${season}',
           mono: true,
+        },
+        {
+          key: 'seriesName',
+          label: '系列目录名',
+          value: x.seriesName || '',
+          placeholder: x.name,
         },
         {
           key: 'season',
           label: '季',
-          value: String(h.season || 1),
+          value: String(h.season ?? 1),
           type: 'number',
-          hint: '模板里的 ${season} 和预设的第 2 个数字变量会用它填充',
         },
         {
           key: 'enabled',
@@ -1788,6 +1639,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         method: 'PUT',
         body: {
           dest: values.dest,
+          seriesName: values.seriesName,
           season,
           enabled: !!values.enabled,
           rename: !!(values.rename ?? h.rename),
@@ -2254,22 +2106,20 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
           </div>
           <div class="card-body" style="padding-top:12px">
             ${d.paths.length ? `<div class="preset-list">${d.paths.map((p) => {
-    const used = d.subs.filter((s) => p.root ? s.libraryId === p.id : s.savePath === p.path).length;
-    const extras = p.root ? d.extras.filter((x) => x.libraryId === p.id).length : 0;
-    const tpl = parsePathTemplate(p.path);
+    const used = d.subs.filter((s) => s.libraryId === p.id).length;
+    const directory = p.root || p.path;
     return `
                 <div class="preset-item">
                   <span class="preset-icon green">${icon('folder', 15)}</span>
                   <div class="preset-main">
-                    <div class="preset-name">${esc(p.name)} ${p.isDefault ? '<span class="preset-default">默认</span>' : ''} ${!p.root ? '<span class="chip">旧预设</span>' : ''} ${tpl.count ? `<span class="chip purple">${tpl.count} 个变量</span>` : ''} ${used ? `<span class="chip green">${used} 个追番</span>` : ''} ${extras ? `<span class="chip">${extras} 个补番</span>` : ''}</div>
-                    <div class="preset-value" title="${esc(p.path)}">${esc(p.path)}</div>
-                    ${p.root ? `<div class="preset-meta">入库布局 <code>${esc(p.layout || '直接入库到根目录')}</code></div>
-                      <div class="preset-meta">下载目录 <code>${esc(p.downloadDir || 'qBittorrent 默认')}</code></div>
-                      <div class="preset-meta" data-library-check>${esc(S.libraryChecks.get(p.root) || '目录权限未检查')}</div>` : ''}
+                    <div class="preset-name">${esc(p.name)} ${p.isDefault ? '<span class="chip green">默认下载</span>' : ''} ${used ? `<span class="chip green">${used} 个追番</span>` : ''}</div>
+                    <div class="preset-value" title="${esc(directory)}">${esc(directory)}</div>
+                    <div class="preset-meta">存放布局 <code>${esc(p.layout || '直接使用目录')}</code></div>
+                    <div class="preset-meta" data-library-check>${esc(p.root ? S.libraryChecks.get(p.root) || '' : '请编辑并修正旧目录')}</div>
                   </div>
                   <div class="preset-actions">
+                    ${p.root ? `<button class="icon-btn" data-action="set-default-download" data-id="${esc(p.isDefault ? '' : p.id)}" title="${p.isDefault ? '取消默认下载目录' : '设为默认下载目录'}">${icon('bookmark')}</button>` : ''}
                     ${p.root ? `<button class="icon-btn" data-action="probe-library" data-id="${esc(p.id)}" title="检查媒体库目录">${icon('search')}</button>` : ''}
-                    ${p.isDefault ? '' : `<button class="icon-btn" data-action="set-default-path" data-id="${esc(p.id)}" title="设为默认">${icon('bookmark')}</button>`}
                     <button class="icon-btn" data-action="edit-path" data-id="${esc(p.id)}" title="编辑">${icon('edit')}</button>
                     <button class="icon-btn danger" data-action="delete-path" data-id="${esc(p.id)}" title="删除">${icon('trash')}</button>
                   </div>
@@ -2453,7 +2303,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     }
     if (result.ok) {
       const defaultPath = result.defaultSavePath || '';
-      const exists = S.data && S.data.paths.some((p) => p.path === defaultPath);
+      const exists = S.data?.paths.some((p) => p.root === defaultPath && !p.layout);
       return `
         <div class="conn-result ok">
           <div class="conn-result-head">${icon('check', 14)} 连接成功</div>
@@ -2900,7 +2750,10 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         openPathModal(null, id);
         break;
       case 'add-default-path':
-        openPathModal({ name: 'qB 默认', path: el.dataset.path || '', isDefault: !S.data.paths.some((p) => p.isDefault) });
+        openPathModal({ name: 'qB 默认', root: el.dataset.path || '', layout: '' });
+        break;
+      case 'set-default-download':
+        await withBusy(el, () => saveDefaultDownload(id));
         break;
       case 'delete-path': {
         const p = S.data.paths.find((x) => x.id === id);
@@ -2915,16 +2768,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         await withBusy(el, async () => {
           await api(`paths/${encodeURIComponent(id)}`, { method: 'DELETE' });
           toast('已删除媒体库预设', 'success');
-          await refresh();
-        });
-        break;
-      }
-      case 'set-default-path': {
-        const p = S.data.paths.find((x) => x.id === id);
-        if (!p) break;
-        await withBusy(el, async () => {
-          await api(`paths/${encodeURIComponent(id)}`, { method: 'PUT', body: { name: p.name, path: p.path, isDefault: true } });
-          toast('已设为默认媒体库预设', 'success');
           await refresh();
         });
         break;
@@ -2990,11 +2833,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         break;
       case 'fill-example':
         fillSubExample();
-        break;
-      case 'path-template-custom':
-        clearPathTemplate(true);
-        toast('已改为自定义目录，可直接填写', 'info');
-        $('#f-savepath')?.focus();
         break;
       case 'insert-regex': {
         const target = el.dataset.target === 'exclude' ? '#f-exclude' : '#f-include';
@@ -3246,7 +3084,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const wasOpen = removeLayer($('#modal-root'), opts?.animate !== false);
     S.modal = null;
     S.modalEdited = false;
-    S.subTemplate = null;
     S.modalDirty = false;
     // 关窗后不再关心进行中的搜索：序号推高，回来的响应会被丢弃
     S.searchSeq++;
@@ -3388,8 +3225,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const d = S.data;
     const path = id ? d.paths.find((p) => p.id === id) : null;
     const value = path || prefill || {};
-    const structured = !!value.root || !value.path;
-    const suggestedRoot = value.root || (!/[{}]/.test(value.path || '') ? value.path || '' : '');
+    const suggestedRoot = value.root || value.path || '';
     const used = path?.root ? d.subs.filter((s) => s.libraryId === path.id).length : 0;
     openModal(`
       <div class="modal-backdrop" data-backdrop="modal">
@@ -3406,22 +3242,10 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
                 <label class="field-label" for="path-name">名称 <span class="req">*</span></label>
                 <input class="input" id="path-name" value="${esc(value.name || '')}" placeholder="例如 动画" maxlength="60">
               </div>
-              ${value.root ? '' : `<label class="media-field"><span>类型</span><select class="select" id="path-kind"><option value="library"${structured ? ' selected' : ''}>媒体库</option><option value="legacy"${structured ? '' : ' selected'}>旧式路径预设</option></select></label>`}
-              <div id="library-config-fields" class="form"${structured ? '' : ' hidden'}>
-                <label class="media-field"><span>媒体库根目录</span><input class="input mono" id="path-root" value="${esc(suggestedRoot)}" placeholder="/vol1/media/动画" spellcheck="false"></label>
-                <label class="media-field"><span>入库布局</span><input class="input mono" id="path-layout" value="${esc(value.layout ?? '${name}/Season ${season}')}" spellcheck="false"><small>根目录下的相对路径。留空时直接入库到根目录。</small></label>
-                <div class="btn-row"><button type="button" class="btn btn-sm" data-action="insert-library-variable" data-value="${'${name}'}">插入番剧名</button><button type="button" class="btn btn-sm" data-action="insert-library-variable" data-value="${'${season}'}">插入季号</button></div>
-                <label class="media-field"><span>关联下载目录</span><input class="input mono" id="path-download" value="${esc(value.downloadDir || '')}" placeholder="留空使用 qBittorrent 默认下载目录" spellcheck="false"><small>可填写绝对路径或模板。</small></label>
-                <div class="field-hint">入库布局和下载目录可使用 <code>${'${name}'}</code>（番剧名）和 <code>${'${season}'}</code>（季号）。</div>
-                ${used ? `<div class="field-hint">有 ${used} 个追番引用此库，修改会用于它们之后提交的下载。</div>` : ''}
-              </div>
-              <div class="field" id="legacy-config-fields"${structured ? ' hidden' : ''}>
-                <label class="field-label" for="path-value">媒体库目录 / 模板 <span class="req">*</span></label>
-                <input class="input mono" id="path-value" value="${esc(value.path || '')}" placeholder="/vol2/1000/media/动画/${'$'}{{1}}/Season ${'$'}{{}}" spellcheck="false">
-                <div class="field-hint">Docker 版请填容器内目录。可用变量组成模板，例如 <code>/vol2/1000/media/动画/${'$'}{{1}}/Season ${'$'}{{}}</code>。</div>
-                <div class="field-hint" id="path-template-hint"></div>
-              </div>
-              <label class="check"><input type="checkbox" id="path-default" ${value.isDefault ? 'checked' : ''}><span><strong>设为默认媒体库预设</strong><span class="check-hint">新增追番时自动套用（含变量的模板会要求填写变量）</span></span></label>
+              <label class="media-field"><span>目录 <span class="req">*</span></span><input class="input mono" id="path-root" value="${esc(suggestedRoot)}" placeholder="/vol1/media/动画" spellcheck="false"></label>
+              <label class="media-field"><span>存放布局</span><input class="input mono" id="path-layout" value="${esc(value.layout ?? '${series}/Season ${season}')}" spellcheck="false"><small>相对于目录的路径。留空时直接使用上方目录。</small></label>
+              <div class="btn-row"><button type="button" class="btn btn-sm" data-action="insert-library-variable" data-value="${'${series}'}">插入系列目录名</button><button type="button" class="btn btn-sm" data-action="insert-library-variable" data-value="${'${season}'}">插入季号</button></div>
+              ${used ? `<div class="field-hint">有 ${used} 个追番引用此预设，修改会用于之后提交的下载。</div>` : ''}
             </div>
           </div>
           <div class="modal-foot">
@@ -3430,21 +3254,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
           </div>
         </form>
       </div>`, 'path');
-    updatePathTemplateHint();
-  }
-
-  function updatePathTemplateHint() {
-    const input = $('#path-value');
-    const box = $('#path-template-hint');
-    if (!input || !box) return;
-    const parsed = parsePathTemplate(input.value);
-    if (parsed.count) {
-      const names = parsed.indices.map((idx) => `\${${idx}}`).join('、');
-      box.innerHTML = `已识别 <strong>${parsed.count}</strong> 个变量：<code>${esc(names)}</code>。套用这个预设时，会显示 ${parsed.count} 个输入框。`;
-    } else {
-      box.innerHTML = '没有变量时，会作为固定路径直接套用。变量写法：'
-        + '<code>${1}</code>、<code>${2}</code>，也兼容 <code>${{1}}</code>、<code>${{}}</code>。';
-    }
   }
 
   function subFormHTML(v, mode, isEdit) {
@@ -3452,14 +3261,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const bases = d.bases;
     const paths = d.paths;
     const base = bases.find((b) => b.id === v.baseId) || bases[0] || null;
-    const pathPresetOptions = [
-      '<option value="">套用媒体库预设…</option>',
-      '<option value="__empty">qBittorrent 默认（留空）</option>',
-      ...paths.map((p) => {
-        const tpl = parsePathTemplate(p.path);
-        return `<option value="${esc(p.id)}"${p.id === v.libraryId ? ' selected' : ''}>${esc(p.name)}${p.root ? '' : `${tpl.count ? `（${tpl.count} 个变量）` : ''} · ${esc(p.path)}`}</option>`;
-      }),
-    ].join('');
+    const pathPresetOptions = `<option value="">自定义 / qBittorrent 默认</option>${libraryOptions(paths, v.libraryId)}`;
     return `
       <div class="modal-backdrop" data-backdrop="modal">
         <form class="modal lg" id="sub-form" data-id="${isEdit ? esc(v.id) : ''}" data-mode="${mode}">
@@ -3561,19 +3363,12 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
                     <select class="select path-preset-select" id="f-path-preset" aria-label="媒体库预设">${pathPresetOptions}</select>
                     <input class="input mono" id="f-savepath" value="${esc(v.savePath || '')}" placeholder="留空 = qBittorrent 默认路径" spellcheck="false">
                   </div>
-                  <div class="field-hint">目录会作为 <code>savepath</code> 传给 qBittorrent。Docker 版请填容器内路径。媒体库模板支持 <code>${'${1}'}</code> / <code>${'${{1}}'}</code> 变量以及 <code>${'${name}'}</code> 追番名称。</div>
-                  <label class="media-field" id="sub-library-season-field" hidden><span>季号</span><input class="input" id="sub-library-season" type="number" min="1" max="999" step="1" value="${esc(v.librarySeason || '')}"></label>
-                  <div class="library-path-preview" id="sub-library-preview" hidden></div>
-                  <div class="path-template hidden" id="path-template">
-                    <div class="path-template-head">
-                      <span class="chip purple">模板</span>
-                      <strong id="path-template-name"></strong>
-                      <span class="spacer"></span>
-                      <button class="btn btn-sm btn-ghost" type="button" data-action="path-template-custom">改为自定义</button>
-                    </div>
-                    <div class="field-hint" id="path-template-raw"></div>
-                    <div class="template-vars" id="path-template-vars"></div>
+                  <div class="media-fields" id="sub-library-options" hidden>
+                    <label class="media-field" id="sub-series-field" hidden><span>系列目录名</span><input class="input" id="sub-series" list="sub-series-options" value="${esc(v.seriesName || '')}" placeholder="留空使用追番名称" maxlength="160"></label>
+                    <datalist id="sub-series-options">${seriesOptions(S.data)}</datalist>
+                    <label class="media-field" id="sub-library-season-field" hidden><span>季号</span><input class="input" id="sub-library-season" type="number" min="1" max="999" step="1" value="${esc(v.librarySeason || '')}"></label>
                   </div>
+                  <div class="library-path-preview" id="sub-library-preview" aria-live="polite"></div>
                 </div>
                 <div class="field">
                   <label class="field-label" for="f-category">分类</label>
@@ -3624,11 +3419,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const draft = opts.draft || null;
     let baseId = sub ? sub.baseId : (prefill && prefill.baseId ? prefill.baseId : (d.bases[0] ? d.bases[0].id : ''));
     if (baseId && !d.bases.some((b) => b.id === baseId)) baseId = '';
-    const defaultPreset = d.paths.find((p) => p.isDefault) || null;
-    const defaultTemplate = defaultPreset ? parsePathTemplate(defaultPreset.path) : null;
-    const useDefaultTemplate = !sub && !draft && !!defaultTemplate && (defaultTemplate.count > 0 || defaultTemplate.hasName);
-    const defaultPath = useDefaultTemplate || defaultPreset?.root ? '' : (defaultPreset ? defaultPreset.path : '');
-    const values = sub ? { ...sub } : {
+    const values = sub ? { ...sub, seriesName: sub.seriesName || sub.name } : {
       name: (prefill && prefill.name) || '',
       baseId,
       path: (prefill && prefill.path) || '',
@@ -3636,8 +3427,9 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       include: '',
       exclude: '',
       ignoreCase: true,
-      savePath: defaultPath,
-      libraryId: defaultPreset?.root ? defaultPreset.id : '',
+      savePath: '',
+      libraryId: defaultDownloadId(d.paths),
+      librarySeason: 1,
       category: '',
       tags: '',
       intervalMin: 10,
@@ -3651,164 +3443,16 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       : (baseId ? 'base' : 'full');
     if (draft && (draft.mode === 'base' || draft.mode === 'full')) mode = draft.mode;
     if (mode === 'base' && !d.bases.length) mode = 'full';
-    S.subTemplate = null;
     S.nameTouched = draft ? !!draft.nameTouched : (!!sub && !prefill);
     S.nameToken = (S.nameToken || 0) + 1;
     S.lastResolveUrl = '';
     S.modalDirty = !!draft;
     clearTimeout(S.nameTimer);
     openModal(subFormHTML(values, mode, !!sub), 'sub', { reuseGuard: !!opts.reuseGuard });
-    if (draft) {
-      if (draft.subTemplate && draft.subTemplate.id) {
-        const preset = d.paths.find((p) => p.id === draft.subTemplate.id);
-        if (preset) {
-          S.subTemplate = {
-            id: preset.id,
-            name: preset.name,
-            template: preset.path,
-            parsed: parsePathTemplate(preset.path),
-            values: { ...(draft.subTemplate.values || {}) },
-          };
-          const input = $('#f-savepath');
-          if (input) input.readOnly = true;
-          renderPathTemplate();
-          const presetSelect = $('#f-path-preset');
-          if (presetSelect) presetSelect.value = preset.id;
-        }
-      }
-      updateSubUrlPreview();
-      if (S.nameTouched) setNameHint('使用自定义名称');
-    } else if (useDefaultTemplate) {
-      activatePathTemplateById(defaultPreset.id);
-    } else if (!sub && defaultPreset) {
-      const presetSelect = $('#f-path-preset');
-      if (presetSelect) presetSelect.value = defaultPreset.id;
-    }
+    if (draft && S.nameTouched) setNameHint('使用自定义名称');
     updateSubUrlPreview();
     if (opts.example) fillSubExample(true);
     updateLibraryPreview($('#sub-form'));
-  }
-
-  function activatePathTemplateById(id) {
-    const preset = (S.data.paths || []).find((p) => p.id === id);
-    if (!preset) return;
-    const parsed = parsePathTemplate(preset.path);
-    const input = $('#f-savepath');
-    if (!parsed.count && !parsed.hasName) {
-      clearPathTemplate(false);
-      if (input) {
-        input.readOnly = false;
-        input.value = preset.path;
-      }
-      return;
-    }
-    S.subTemplate = {
-      id: preset.id,
-      name: preset.name,
-      template: preset.path,
-      parsed,
-      values: {},
-    };
-    const presetSelect = $('#f-path-preset');
-    if (presetSelect) presetSelect.value = preset.id;
-    if (input) {
-      input.readOnly = true;
-      input.value = composePathTemplate(parsed, {}, $('#f-name') ? $('#f-name').value : '');
-    }
-    renderPathTemplate();
-  }
-
-  function renderPathTemplate(root) {
-    const scope = root || document;
-    const t = S.subTemplate;
-    const panel = $('#path-template', scope);
-    if (!t || !panel) return;
-    panel.classList.remove('hidden');
-    const name = $('#path-template-name', scope);
-    if (name) name.textContent = t.name;
-    const raw = $('#path-template-raw', scope);
-    if (raw) {
-      const bits = [];
-      if (t.parsed.count) bits.push(`共 ${t.parsed.count} 个空`);
-      if (t.parsed.hasName) bits.push('<code>${name}</code> 使用追番名称');
-      bits.push('变量里也可以写 <code>${name}</code>');
-      raw.innerHTML = `模板 <code>${esc(t.template)}</code> · ${bits.join(' · ')}`;
-    }
-    const vars = $('#path-template-vars', scope);
-    if (vars) {
-      vars.innerHTML = t.parsed.indices.map((idx) => `
-        <label class="template-var">
-          <span>变量 ${idx}</span>
-          <input class="input" type="text" data-template-var="${idx}" value="${esc(t.values[idx] || '')}" placeholder="填写第 ${idx} 个空" autocomplete="off" spellcheck="false">
-        </label>`).join('');
-    }
-    composePathFromTemplate(scope);
-  }
-
-  function composePathFromTemplate(root) {
-    const scope = root || document;
-    const t = S.subTemplate;
-    const input = $('#f-savepath', scope);
-    if (!t || !input) return;
-    const nameInput = $('#f-name', scope);
-    const name = nameInput ? nameInput.value : '';
-    const composed = composePathTemplate(t.parsed, t.values, name);
-    input.value = composed;
-    const pendingVars = t.parsed.indices.some((idx) => !String(t.values[idx] || '').trim());
-    const pendingName = hasNamePlaceholder(composed) || (t.parsed.hasName && !sanitizePathName(name));
-    input.classList.toggle('template-pending', pendingVars || pendingName);
-  }
-
-  function clearPathTemplate(keepValue) {
-    S.subTemplate = null;
-    const panel = $('#path-template');
-    if (panel) panel.classList.add('hidden');
-    const name = $('#path-template-name');
-    if (name) name.textContent = '';
-    const raw = $('#path-template-raw');
-    if (raw) raw.innerHTML = '';
-    const vars = $('#path-template-vars');
-    if (vars) vars.innerHTML = '';
-    const input = $('#f-savepath');
-    if (input) {
-      input.readOnly = false;
-      input.classList.remove('template-pending');
-      if (!keepValue) input.value = '';
-    }
-    const presetSelect = $('#f-path-preset');
-    if (presetSelect) presetSelect.value = '';
-  }
-
-  function applyPathPreset(id) {
-    if (!id) return;
-    if (id === '__empty') {
-      clearPathTemplate(false);
-      const input = $('#f-savepath');
-      if (input) { input.value = ''; input.focus(); }
-      const presetSelect = $('#f-path-preset');
-      if (presetSelect) presetSelect.value = '__empty';
-      return;
-    }
-    const preset = (S.data.paths || []).find((p) => p.id === id);
-    if (!preset) return;
-    if (preset.root) {
-      clearPathTemplate(false);
-      $('#f-path-preset').value = preset.id;
-      return;
-    }
-    const parsed = parsePathTemplate(preset.path);
-    if (parsed.count || parsed.hasName) {
-      activatePathTemplateById(preset.id);
-      return;
-    }
-    clearPathTemplate(false);
-    const input = $('#f-savepath');
-    if (input) {
-      input.value = preset.path;
-      input.readOnly = false;
-    }
-    const presetSelect = $('#f-path-preset');
-    if (presetSelect) presetSelect.value = preset.id;
   }
 
   function setSubMode(mode) {
@@ -3900,7 +3544,6 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       if (input && r.name) input.value = r.name;
       updateLibraryPreview($('#sub-form'));
       setNameHint(r.name ? `已从追番地址获取：${r.name}` : '没有获取到名称，请手动填写', r.name ? 'ok' : 'warn');
-      composePathFromTemplate();
     } catch (e) {
       if (token !== S.nameToken) return;
       setNameHint(`自动获取名称失败：${e.message}`, 'warn');
@@ -3927,20 +3570,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     const regexErr = validateSubRegex();
     if (regexErr) throw new Error(regexErr);
 
-    let savePath = $('#f-savepath', form).value.trim();
-    if (S.subTemplate) {
-      const missing = S.subTemplate.parsed.indices.find((idx) => !String(S.subTemplate.values[idx] || '').trim());
-      if (missing) throw new Error(`请填写媒体库模板「${S.subTemplate.name}」的第 ${missing} 个空`);
-      if (S.subTemplate.parsed.hasName && !sanitizePathName(name)) {
-        throw new Error('媒体库模板使用了 ${name}，请先填写追番名称');
-      }
-      savePath = composePathTemplate(S.subTemplate.parsed, S.subTemplate.values, name).trim();
-      if (hasNamePlaceholder(savePath)) {
-        throw new Error('下载目录里还有 ${name}，请先填写追番名称');
-      }
-    } else {
-      savePath = substituteNameInPath(savePath, name).trim();
-    }
+    const savePath = substituteNameInPath($('#f-savepath', form).value.trim(), name);
 
     const payload = {
       name,
@@ -3950,6 +3580,7 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
       savePath,
       libraryId: selectedLibrary($('#f-path-preset', form)?.value)?.id || '',
       librarySeason: $('#sub-library-season', form)?.value || '',
+      seriesName: $('#sub-series', form).value.trim(),
       category: $('#f-category', form).value.trim(),
       tags: $('#f-tags', form).value.trim(),
       intervalMin: Number($('#f-interval', form).value) || 10,
@@ -4226,6 +3857,17 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     } else if (form.id === 'path-form') {
       e.preventDefault();
       savePath(form);
+    } else if (form.id === 'default-download-form') {
+      e.preventDefault();
+      const select = $('#media-default-download', form);
+      withBusy(form.querySelector('button[type="submit"]'), async () => {
+        select.disabled = true;
+        try {
+          await saveDefaultDownload(select.value);
+        } finally {
+          select.disabled = false;
+        }
+      });
     }
   });
 
@@ -4297,18 +3939,22 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     });
   }
 
+  async function saveDefaultDownload(libraryId) {
+    const saved = await api('paths/default-download', { method: 'PUT', body: { libraryId } });
+    for (const preset of S.data.paths) preset.isDefault = preset.id === saved.libraryId;
+    toast(saved.libraryId ? '默认下载目录已保存' : '已恢复使用 qBittorrent 默认目录', 'success');
+    await refresh();
+  }
+
   async function savePath(form) {
     const btn = form.querySelector('button[type="submit"]');
     await withBusy(btn, async () => {
       const id = form.dataset.id || '';
       const name = $('#path-name', form).value.trim();
-      const path = $('#path-value', form).value.trim();
-      const isDefault = !!$('#path-default', form).checked;
-      const structured = $('#path-kind', form)?.value !== 'legacy';
       const root = $('#path-root', form).value.trim();
       if (!name) throw new Error('请填写名称');
-      if (structured ? !root : !path) throw new Error('请填写媒体库目录');
-      const body = structured ? { name, root, isDefault, layout: $('#path-layout', form).value.trim(), downloadDir: $('#path-download', form).value.trim() } : { name, path, isDefault };
+      if (!root) throw new Error('请填写目录');
+      const body = { name, root, layout: $('#path-layout', form).value.trim() };
       if (id) {
         await api(`paths/${encodeURIComponent(id)}`, { method: 'PUT', body });
         toast('媒体库预设已保存', 'success');
@@ -4382,32 +4028,25 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
         clearTimeout(S.nameTimer);
         setNameHint('');
       }
-      composePathFromTemplate(t.closest('form') || document);
       if (t.closest('#extra-form')) updateHardlinkPreview();
       if (t.closest('#sub-form')) updateLibraryPreview(t.closest('form'));
     }
     if (t.id === 'f-include' || t.id === 'f-exclude') validateSubRegex();
-    if (t.id === 'f-savepath' && !S.subTemplate && !t.readOnly) {
-      const presetSelect = $('#f-path-preset', t.closest('form') || document);
-      if (presetSelect && !selectedLibrary(presetSelect.value)) presetSelect.value = '';
-      if (t.closest('#extra-form')) updateHardlinkPreview();
-      else updateLibraryPreview(t.closest('#sub-form'));
+    if (t.id === 'f-savepath') {
+      if (t.form?.id === 'extra-form') updateHardlinkPreview();
+      else updateLibraryPreview(t.form);
     }
-    if (t.id === 'sub-library-season') updateLibraryPreview(t.closest('#sub-form'));
-    if (t.dataset && t.dataset.templateVar && S.subTemplate) {
-      S.subTemplate.values[Number(t.dataset.templateVar)] = t.value;
-      composePathFromTemplate(t.closest('form') || document);
-    }
-    if (t.id === 'path-value') updatePathTemplateHint();
-    if (t.id === 'h-dest' || t.id === 'h-season') {
-      // 手动改了目录就不再对应预设
-      if (t.id === 'h-dest') {
-        const hSelect = $('#h-path-preset');
-        const opt = hSelect && hSelect.selectedOptions ? hSelect.selectedOptions[0] : null;
-        if (opt && opt.dataset && opt.dataset.path && opt.dataset.path !== t.value.trim()) hSelect.value = '';
+    if (t.id === 'sub-library-season' || t.id === 'sub-series') updateLibraryPreview(t.closest('#sub-form'));
+    if (['x-magnets', 'x-series', 'x-download-folder'].includes(t.id)) updateHardlinkPreview();
+    if (t.dataset.extraSeason !== undefined) {
+      const source = extraSources(t.form)[Number(t.dataset.extraSeason)];
+      if (source) {
+        if (t.value === '' || !t.validity.valid) S.extraSeasons.delete(source.key);
+        else S.extraSeasons.set(source.key, Number(t.value));
       }
       updateHardlinkPreview();
     }
+    if (t.id === 'h-dest' || t.id === 'h-season') updateHardlinkPreview();
   });
 
   document.addEventListener('change', (e) => {
@@ -4423,34 +4062,16 @@ import { downloadPathLabel, previewLibraryFields } from './library-fields.mjs';
     if (t.closest('#conn-form')) S.formDirty = true;
     if (t.closest('#proxy-form')) S.formDirty = true;
     if (t.id === 'f-base') updateSubUrlPreview();
-    if (t.id === 'path-kind') {
-      $('#library-config-fields').hidden = t.value === 'legacy';
-      $('#legacy-config-fields').hidden = t.value !== 'legacy';
-    }
-    if (t.id === 'h-enabled') updateHardlinkPreview();
+    if (['h-enabled', 'x-files', 'x-download-library'].includes(t.id)) updateHardlinkPreview();
     if (t.id === 'x-library') {
-      clearPathTemplate(false);
-      $('#h-path-preset').value = '';
-      $('#h-dest').value = '';
-      updateHardlinkPreview();
-    }
-    if (t.id === 'h-path-preset') {
-      const opt = t.selectedOptions ? t.selectedOptions[0] : null;
-      const input = $('#h-dest');
-      if (input) input.value = opt && opt.dataset ? (opt.dataset.path || '') : '';
+      const target = $('#h-dest', t.form);
+      if (t.value && target.value.trim() === S.data.hardlink?.defaultDest) target.value = '';
+      if (!t.value && !target.value.trim()) target.value = S.data.hardlink?.defaultDest || '';
       updateHardlinkPreview();
     }
     if (t.id === 'f-path-preset') {
-      const value = t.value;
-      if (!value) {
-        clearPathTemplate(false);
-        const input = $('#f-savepath');
-        if (input) input.value = '';
-      } else {
-        t.value = '';
-        applyPathPreset(value);
-      }
-      updateLibraryPreview(t.closest('#sub-form'));
+      if (t.value) $('#f-savepath', t.form).value = '';
+      updateLibraryPreview(t.form);
     }
   });
 

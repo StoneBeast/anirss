@@ -173,7 +173,6 @@ async function main() {
   await sleep(2000);
   const autoName = await ev("document.querySelector('#f-name').value");
   ok('追番名称自动获取', autoName === '药屋少女的呢喃', autoName);
-  await click('[data-action="path-template-custom"]', 300);
   await setValue('#f-savepath', '/media/${name}/Season 1');
   await setChecked('#f-existing', false);
   await click('#sub-form button[type="submit"]', 2600);
@@ -194,33 +193,12 @@ async function main() {
   await setValue('#f-path', '/rss/movie');
   await setValue('#f-include', '1080p');
   await setValue('#f-exclude', '预告');
-  const tplCount = await ev("document.querySelectorAll('[data-template-var]').length");
-  ok('默认路径模板显示两个空', tplCount === 2, String(tplCount));
-
-  // 变量值里写 ${name} 也应替换成追番名称
-  await setValue('#f-name', '变量名测试');
-  await ev(`(() => {
-    const values = ['\${name}', '01'];
-    document.querySelectorAll('[data-template-var]').forEach((el, i) => {
-      el.value = values[i] || '';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    return true;
-  })()`);
-  const nameVarPath = await ev("document.querySelector('#f-savepath').value");
-  ok('变量里的 ${name} 会被替换', nameVarPath === '/vol2/1000/media/动画/变量名测试/Season 01', nameVarPath);
-
-  await setValue('#f-name', 'UI 测试追番');
-  await ev(`(() => {
-    const values = ['UI测试', '01'];
-    document.querySelectorAll('[data-template-var]').forEach((el, i) => {
-      el.value = values[i] || '';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    return true;
-  })()`);
-  const composedPath = await ev("document.querySelector('#f-savepath').value");
-  ok('路径模板拼接正确', composedPath === '/vol2/1000/media/动画/UI测试/Season 01', composedPath);
+  await setValue('#sub-form #f-path-preset', 'p_template');
+  await setValue('#sub-series', 'UI测试');
+  await setValue('#sub-library-season', '1');
+  await sleep(400);
+  const composedPath = await ev("document.querySelector('#sub-library-preview code')?.textContent");
+  ok('旧预设转成具名布局并根据系列和季号预览', composedPath === path.join('/vol2/1000/media/动画', 'UI测试', 'Season 1'), composedPath);
   await setChecked('#f-existing', false);
   await click('#sub-form button[type="submit"]', 2600);
   const modalGone = await ev("!document.querySelector('#sub-form')");
@@ -231,7 +209,7 @@ async function main() {
   ok('新追番已保存', !!created);
   ok('初始检查只记录现有条目', created && created.seenCount >= 2 && created.lastCheck && created.lastCheck.seedOnly === true,
     created ? `seen=${created.seenCount}, seedOnly=${created.lastCheck && created.lastCheck.seedOnly}` : 'missing');
-  ok('模板最终路径已保存', created && created.savePath === '/vol2/1000/media/动画/UI测试/Season 01', created && created.savePath);
+  ok('预设与系列、季号已保存', created.libraryId === 'p_template' && created.seriesName === 'UI测试' && created.librarySeason === 1);
   const newId = created.id;
 
   // 4. 立即检查（全部已见，不应重复下载）
@@ -276,16 +254,17 @@ async function main() {
   // 8a. 硬链接：设置保存 + 下载完成后自动生成 + 手动重跑
   ok('补番页有硬链接设置', await ev("!!document.querySelector('#hardlink-form')") === true);
   ok('入库目录可复用媒体库预设', await ev(`(() => {
-    const sel = document.querySelector('#h-path-preset');
+    const sel = document.querySelector('#x-library');
     return !!sel && Array.from(sel.options).some((o) => o.textContent.includes('番剧季度模板'));
   })()`) === true);
-  const presetPreview = await ev(`(() => {
-    const sel = document.querySelector('#h-path-preset');
+  const presetPreview = await ev(`(async () => {
+    const sel = document.querySelector('#x-library');
     const opt = Array.from(sel.options).find((o) => o.textContent.includes('番剧季度模板'));
     if (!opt) return '';
     sel.value = opt.value;
     sel.dispatchEvent(new Event('change', { bubbles: true }));
-    return document.querySelector('#h-dest-preview')?.textContent || '';
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return document.querySelector('#x-library-preview')?.textContent || '';
   })()`);
   ok('媒体库预设按名称和季号预览', /动画/.test(presetPreview) && /Season 1/.test(presetPreview), presetPreview);
   const frierenId = ((await state()).extras || []).find((x) => x.hash === 'e2'.padEnd(40, '1')).id;
@@ -325,9 +304,9 @@ async function main() {
   const movedRoot = path.join(DEMO_DATA, 'library2');
   const movedTpl = path.join(movedRoot, '${name}', 'Season ${season}');
   await click(`[data-action="extra-hardlink-edit"][data-id="${frierenId}"]`, 500);
-  ok('硬链接目标可编辑', await ev("!!document.querySelector('#ask-field-0')") === true);
-  await setValue('#ask-field-0', movedTpl);
-  await setValue('#ask-field-1', '2');
+  ok('硬链接目标可编辑', await ev("!!document.querySelector('[data-field=dest]')") === true);
+  await setValue('[data-field="dest"]', movedTpl);
+  await setValue('[data-field="season"]', '2');
   await click('[data-action="ask-yes"]', 1400);
   const movedDest = ((await state()).extras || []).find((x) => x.id === frierenId);
   ok('硬链接目标/季修改生效', !!movedDest && movedDest.hardlink.season === 2
@@ -342,6 +321,8 @@ async function main() {
   const uiHlDest = path.join(DEMO_DATA, 'library-ui');
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${extraHash}&dn=UI+Extra+Test`);
   await setValue('#f-name', 'UI 补番测试');
+  await setValue('#x-download-library', '');
+  await setValue('#f-savepath', '/volume1/media/anime');
   await setValue('#h-dest', uiHlDest);
   await click('#extra-episode-options > summary');
   await ev("(() => { const el = document.querySelector('#h-rename'); el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()");
@@ -351,7 +332,7 @@ async function main() {
   st = await state();
   const extraRec = (st.extras || []).find((x) => x.name === 'UI 补番测试');
   ok('补番记录已创建', !!extraRec && extraRec.ok === true, JSON.stringify(extraRec));
-  ok('补番下载使用媒体库预设', !!extraRec && extraRec.savePath.includes('/volume1/media'), extraRec && extraRec.savePath);
+  ok('补番下载使用任务填写的目录', !!extraRec && extraRec.savePath.includes('/volume1/media'), extraRec && extraRec.savePath);
   ok('补番记录保存了硬链接目标', !!extraRec && !!extraRec.hardlink && extraRec.hardlink.dest === uiHlDest, JSON.stringify(extraRec && extraRec.hardlink));
   ok('补番记录保存了重命名/偏移', !!extraRec && extraRec.hardlink.rename === true
     && extraRec.hardlink.offset === 12 && extraRec.hardlink.subOffset === 0,
@@ -363,7 +344,7 @@ async function main() {
   await click('#ask-form summary');
   const askChecks = await ev("document.querySelectorAll('#ask-form input[type=checkbox]').length");
   ok('硬链接弹窗包含开关与重命名', askChecks === 2, String(askChecks));
-  await ev("(() => { const el = document.querySelector('#ask-field-2'); el.checked = false; return true; })()");
+  await setChecked('[data-field="enabled"]', false);
   await click('[data-action="ask-yes"]', 900);
   let offRec = ((await state()).extras || []).find((x) => x.id === extraRec.id);
   ok('关闭本次硬链接生效', !!offRec && offRec.hardlink.enabled === false, JSON.stringify(offRec && offRec.hardlink));
@@ -373,7 +354,7 @@ async function main() {
   })()`);
   ok('关闭后卡片标注入库已关闭', /入库已关闭/.test(offRow), offRow);
   await click(`[data-action="extra-hardlink-edit"][data-id="${extraRec.id}"]`, 500);
-  await ev("(() => { const el = document.querySelector('#ask-field-2'); el.checked = true; return true; })()");
+  await setChecked('[data-field="enabled"]', true);
   await click('[data-action="ask-yes"]', 900);
   offRec = ((await state()).extras || []).find((x) => x.id === extraRec.id);
   ok('重新开启硬链接生效', !!offRec && offRec.hardlink.enabled === true, JSON.stringify(offRec && offRec.hardlink));
@@ -389,6 +370,8 @@ async function main() {
   await click('#extra-download-options > summary');
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${'d'.repeat(40)}&dn=draft-keep`);
   await setValue('#f-name', '草稿保留测试');
+  await setValue('#x-download-library', '');
+  await setValue('#f-savepath', '/volume1/media/anime');
   await setValue('#x-category', 'anime');
   await setValue('#x-tags', 'tag1');
   await click('.page-title', 200); // 先失焦，这样轮询才会真的重绘
@@ -410,34 +393,20 @@ async function main() {
   ok('后台轮询不清空补番表单', draft2.magnets.includes('draft-keep') && draft2.name === '草稿保留测试'
     && draft2.tags === 'tag1', JSON.stringify(draft2));
 
-  // 8d. 路径模板：重绘后模板面板、变量和拼出的路径都要接回来
-  await ev(`(() => {
-    const sel = document.querySelector('#f-path-preset');
-    sel.value = 'p_template';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await sleep(300);
-  await setValue('#f-name', '模板草稿');
-  await ev(`(() => {
-    const values = ['ARIA', '01'];
-    document.querySelectorAll('[data-template-var]').forEach((el, i) => {
-      el.value = values[i] || '';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    return true;
-  })()`);
+  await setValue('#x-library', 'p_template');
+  await setValue('#x-series', 'ARIA');
+  await setValue('#h-season', '2');
+  await setValue('#h-dest', '');
   await click('.page-title', 200);
   await click('[data-action="extras-status"]', 1400);
-  const tplDraft = await ev(`(() => ({
-    panelHidden: document.querySelector('#path-template') ? document.querySelector('#path-template').classList.contains('hidden') : null,
-    vars: Array.from(document.querySelectorAll('[data-template-var]')).map((el) => el.value),
-    savePath: document.querySelector('#f-savepath') ? document.querySelector('#f-savepath').value : '',
-    readOnly: document.querySelector('#f-savepath') ? document.querySelector('#f-savepath').readOnly : null,
-    preset: document.querySelector('#f-path-preset') ? document.querySelector('#f-path-preset').value : '',
+  const intakeDraft = await ev(`(() => ({
+    library: document.querySelector('#x-library').value,
+    series: document.querySelector('#x-series').value,
+    season: document.querySelector('#h-season').value,
+    preview: document.querySelector('#x-library-preview').textContent,
   }))()`);
-  ok('刷新后路径模板与变量保留', tplDraft.panelHidden === false && tplDraft.vars.join(',') === 'ARIA,01'
-    && tplDraft.savePath === '/vol2/1000/media/动画/ARIA/Season 01' && tplDraft.readOnly === true
-    && tplDraft.preset === 'p_template', JSON.stringify(tplDraft));
+  ok('刷新后入库预设与系列季号保留', intakeDraft.library === 'p_template'
+    && intakeDraft.series === 'ARIA' && intakeDraft.season === '2' && /ARIA.*Season 2/.test(intakeDraft.preview), JSON.stringify(intakeDraft));
 
   // 8e. 切页后未提交的草稿要保留；主动清空后再切页不应复活旧内容
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${'d'.repeat(40)}&dn=Draft+Keep`);
@@ -499,7 +468,7 @@ async function main() {
   const probeDir = path.join(DEMO_DATA, 'probe-draft', 'Season 1');
   await setValue('#h-dest', probeDir);
   await click('[data-action="hardlink-probe"]', 1400);
-  const probeText = await ev("document.querySelector('#h-dest-preview')?.textContent || ''");
+  const probeText = await ev("document.querySelector('#h-dest-probe')?.textContent || ''");
   ok('硬链接目录权限可检查', /可写/.test(probeText), probeText);
   await ev('(() => { const el = document.querySelector(\'#h-dest\'); if (el) { el.value=\'\'; el.dispatchEvent(new Event(\'input\',{bubbles:true})); } return true; })()');
 
@@ -635,6 +604,68 @@ async function main() {
   await click('#nav a[data-nav="library"]', 350);
   ok('站点与媒体库显示媒体库预设', await ev(`document.querySelector('#view h1')?.textContent === '站点与媒体库' &&
     [...document.querySelectorAll('#view .card-title')].some((title) => title.textContent === '媒体库预设')`));
+
+  await click('[data-action="open-path"]', 250);
+  const presetFields = await ev("[...document.querySelectorAll('#path-form input, #path-form select, #path-form textarea')].map((field) => field.id)");
+  ok('预设编辑只提供名称、目录和存放布局', presetFields.join(',') === 'path-name,path-root,path-layout', JSON.stringify(presetFields));
+  await click('[data-action="close-modal"]', 250);
+
+  const routeRoot = path.join(DEMO_DATA, 'routes');
+  const downloads = path.join(DEMO_DATA, 'downloads');
+  const route = await fetch(`${APP}/api/paths`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: '下载与入库测试', root: routeRoot, layout: '${series}/Season ${season}',
+    }),
+  }).then((response) => response.json());
+  const downloadPreset = await fetch(`${APP}/api/paths`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' }),
+  }).then((response) => response.json());
+  await send('Page.reload');
+  await sleep(900);
+  await click('#nav a[data-nav="media-library"]', 350);
+  await setValue('#media-default-download', route.path.id);
+  await click('#default-download-form button[type="submit"]', 350);
+  ok('管理媒体库可以保存默认下载目录', (await state()).paths.find((entry) => entry.isDefault)?.id === route.path.id);
+  await click('#nav a[data-nav="subs"]', 350);
+  await click('[data-action="open-sub"]', 350);
+  ok('新增追番默认选择已保存的下载预设', await ev("document.querySelector('#sub-form #f-path-preset').value") === route.path.id);
+  await setValue('#f-name', 'abcd:efg');
+  await setValue('#sub-series', 'abcd');
+  await setValue('#sub-library-season', '2');
+  await sleep(400);
+  const trackPreview = await ev("document.querySelector('#sub-library-preview code')?.textContent");
+  ok('改名的续作仍能下载到已有系列', trackPreview === path.join(routeRoot, 'abcd', 'Season 2'), trackPreview);
+  await click('[data-action="close-modal"]', 250);
+  await click('#nav a[data-nav="extras"]', 350);
+  ok('新增补番默认选择下载预设，入库预设可独立设置', await ev(`
+    document.querySelector('#x-download-library').value === ${JSON.stringify(route.path.id)} && !document.querySelector('#x-library').value`));
+  await setValue('#x-library', route.path.id);
+  await click('#extra-download-options > summary', 200);
+  await setValue('#x-download-library', downloadPreset.path.id);
+  await setValue('#x-download-folder', '简称');
+  await click('#extra-library-options > summary', 200);
+  await setValue('#x-series', 'abcd');
+  await setValue('#x-magnets', [2, 3].map((season) => `magnet:?xt=urn:btih:${String(season).repeat(40)}&dn=Release+S${season}`).join('\n'));
+  await setValue('[data-extra-season="0"]', '2');
+  await setValue('[data-extra-season="1"]', '3');
+  await sleep(400);
+  const extraPreview = await ev("Array.from(document.querySelectorAll('#x-library-preview code'), (el) => el.textContent)");
+  ok('批量补番共用下载目录并逐条预览季目录', JSON.stringify(extraPreview) === JSON.stringify([
+    path.join(downloads, '简称'), path.join(routeRoot, 'abcd', 'Season 2'),
+    path.join(downloads, '简称'), path.join(routeRoot, 'abcd', 'Season 3'),
+  ]), JSON.stringify(extraPreview));
+  await click('#extra-form button[type="submit"]', 1500);
+  const routed = (await state()).extras.filter((entry) => entry.name === 'Release S2' || entry.name === 'Release S3');
+  ok('批量提交采用预览的下载和入库目录', routed.length === 2 && routed.every((entry) =>
+    entry.savePath === path.join(downloads, '简称')
+    && entry.hardlink.destResolved === path.join(routeRoot, 'abcd', `Season ${entry.name.at(-1)}`)), JSON.stringify(routed));
+  await click('#nav a[data-nav="library"]', 350);
+  await click('[data-action="set-default-download"][data-id=""]', 350);
+  ok('取消默认下载预设后恢复 qBittorrent 默认目录', !(await state()).paths.some((entry) => entry.isDefault));
 
   for (const width of [320, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
