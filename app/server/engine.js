@@ -28,7 +28,7 @@ const { fetchBuffer, isHtmlResponse } = require('./http');
 const { createLimiter } = require('./limiter');
 const { QBClient } = require('./qb');
 const { ExtrasService } = require('./extras');
-const { getLibrary, resolveLibraryPath } = require('./library-paths');
+const { getLibrary, resolveSubscriptionDownload, resolveDownloadDirectory } = require('./library-paths');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
 const { setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = require('./proxy');
 const {
@@ -533,9 +533,10 @@ class Engine {
     const savePath = String(src.savePath !== undefined ? src.savePath : old.savePath || '').trim().slice(0, 800);
     const libraryId = String(src.libraryId ?? old.libraryId ?? '');
     const librarySeason = Number(src.librarySeason ?? old.librarySeason ?? 0) || 0;
+    const seriesName = src.seriesName === undefined ? (old.seriesName || '') : truncate(String(src.seriesName || '').trim() || name, 160);
     if (libraryId) {
       const library = getLibrary(this.data.paths, libraryId);
-      if (!savePath) resolveLibraryPath(library, 'download', { name, season: librarySeason });
+      if (!savePath) resolveSubscriptionDownload(library, { name, seriesName, librarySeason });
     }
     const category = String(src.category !== undefined ? src.category : old.category || '').trim().slice(0, 120);
     const tags = String(src.tags !== undefined ? src.tags : old.tags || '').trim().slice(0, 200);
@@ -560,6 +561,7 @@ class Engine {
       savePath,
       libraryId,
       librarySeason,
+      seriesName,
       category,
       tags,
       intervalMin,
@@ -584,6 +586,7 @@ class Engine {
       savePath: sub.savePath || '',
       libraryId: sub.libraryId || '',
       librarySeason: sub.librarySeason || 0,
+      seriesName: sub.seriesName || '',
       category: sub.category || '',
       tags: sub.tags || '',
       intervalMin: Number(sub.intervalMin) || 10,
@@ -1187,7 +1190,9 @@ class Engine {
     try {
       if (sub.libraryId && !sub.savePath) {
         const library = getLibrary(this.data.paths, sub.libraryId);
-        record.savePath = resolveLibraryPath(library, 'download', { name: sub.name, season: sub.librarySeason }).path;
+        record.savePath = resolveSubscriptionDownload(library, sub);
+      } else if (/\$\{/.test(record.savePath)) {
+        record.savePath = resolveDownloadDirectory(record.savePath, { name: sub.name, seriesName: sub.seriesName, season: sub.librarySeason });
       }
       const mode = await this.submitTorrent({
         torrentUrl: item.torrentUrl,

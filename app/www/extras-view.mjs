@@ -1,30 +1,6 @@
 import { esc, fmtBytes, fmtSpeed, icon, relTime } from './ui.mjs';
 import { libraryOptions } from './library-fields.mjs';
 
-function pathTemplatePanelHTML(t) {
-  const name = t ? esc(t.name) : '';
-  const raw = t
-    ? `模板 <code>${esc(t.template)}</code>${t.parsed.count ? ` · 共 ${t.parsed.count} 个空` : ''}${t.parsed.hasName ? ` · <code>${'${name}'}</code> 使用追番名称` : ''}`
-    : '';
-  const vars = t
-    ? t.parsed.indices.map((idx) => `
-        <label class="template-var">
-          <span>变量 ${idx}</span>
-          <input class="input" type="text" data-template-var="${idx}" value="${esc(t.values[idx] || '')}" placeholder="填写第 ${idx} 个空" autocomplete="off" spellcheck="false">
-        </label>`).join('')
-    : '';
-  return `
-    <div class="path-template ${t ? '' : 'hidden'}" id="path-template">
-      <div class="path-template-head">
-        <strong id="path-template-name">${name}</strong>
-        <span class="spacer"></span>
-        <button class="btn btn-sm btn-ghost" type="button" data-action="path-template-custom">改为自定义</button>
-      </div>
-      <div class="field-hint" id="path-template-raw">${raw}</div>
-      <div class="template-vars" id="path-template-vars">${vars}</div>
-    </div>`;
-}
-
 function qbStateText(state) {
   const map = {
     downloading: '下载中',
@@ -101,8 +77,9 @@ function extraCardHTML(x) {
   const details = [
     ['来源', x.source === 'file' ? '种子文件' : '磁力链接'],
     ['添加时间', relTime(x.createdAt)],
-    ['下载目录', x.savePath || 'qB 默认路径'],
-    ['入库目录', h && (h.destResolved || h.dest)],
+    ['下载目录', qb?.savePath || x.savePath || 'qB 默认路径'],
+    [h?.lastDest ? '计划入库到' : '入库目录', h && h.destResolved !== h.lastDest && (h.destResolved || h.dest)],
+    ['上次入库目录', h?.lastDest],
     ['分类', x.category],
     ['标签', x.tags],
     ['文件大小', qb?.size ? fmtBytes(qb.size) : ''],
@@ -174,17 +151,8 @@ export function viewExtras(d, form) {
     </section>`;
 }
 
-function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
+function extraControlsHTML(paths, hl, { libraryState, series }) {
   const libraries = libraryOptions(paths);
-  const legacy = paths.filter((entry) => !entry.root);
-  const presetOptions = [
-    '<option value="">自定义 / qBittorrent 默认路径</option>',
-    ...legacy.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(p.path)}</option>`),
-  ].join('');
-  const hardlinkPresetOptions = [
-    '<option value="">自定义 / 不选预设</option>',
-    ...legacy.map((p) => `<option value="${esc(p.id)}" data-path="${esc(p.path)}">${esc(p.name)} — ${esc(p.path)}</option>`),
-  ].join('');
   return `
     <div class="card extra-compose">
       <div class="card-head">
@@ -202,29 +170,22 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
               <input class="input" id="x-files" type="file" accept=".torrent,application/x-bittorrent" multiple>
             </div>
             <div class="field">
-              <label class="field-label" for="f-name">名称</label>
+              <label class="field-label" for="f-name">任务名称</label>
               <input class="input" id="f-name" placeholder="留空自动用磁力或种子文件名" maxlength="120">
               <div class="field-hint" id="f-name-hint"></div>
             </div>
-            ${libraries ? `<div class="field">
-              <label class="field-label" for="x-library">媒体库</label>
-              <select class="select" id="x-library"><option value="">自定义目录</option>${libraries}</select>
-            </div>` : ''}
           </div>
-          ${libraries ? '<div class="library-path-preview" id="x-library-preview" hidden></div>' : ''}
           <details class="extra-disclosure" id="extra-download-options">
             <summary><span class="extra-summary-label">${icon('nav-downloads', 17)}下载选项</span>${icon('chevron-down', 16)}</summary>
             <div class="extra-disclosure-body form-grid">
-              <div class="field" data-legacy-library-preset>
-                <label class="field-label" for="f-path-preset">媒体库预设</label>
-                <select class="select" id="f-path-preset">${presetOptions}</select>
-              </div>
               <div class="field">
                 <label class="field-label" for="f-savepath">下载目录</label>
-                <input class="input mono" id="f-savepath" placeholder="留空 = qBittorrent 默认路径" spellcheck="false">
-                <div class="field-hint">支持 <code>${'${name}'}</code> 自动填入补番名称</div>
+                <input class="input mono" id="f-savepath" placeholder="留空使用 qBittorrent 默认目录" spellcheck="false">
               </div>
-              ${pathTemplatePanelHTML(pathTemplate)}
+              <div class="field">
+                <label class="field-label" for="x-download-folder">下载子目录名</label>
+                <input class="input" id="x-download-folder" placeholder="可选，追加到上方下载目录" maxlength="160">
+              </div>
               <div class="field">
                 <label class="field-label" for="x-category">分类</label>
                 <input class="input" id="x-category" placeholder="例如 anime">
@@ -242,19 +203,30 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
               <div class="field full">
                 <label class="check"><input type="checkbox" id="h-enabled" checked><span>下载完成后自动入库</span></label>
               </div>
-              <div class="field" data-legacy-library-preset>
-                <label class="field-label" for="h-path-preset">媒体库预设</label>
-                <select class="select" id="h-path-preset">${hardlinkPresetOptions}</select>
+              ${libraries ? `<div class="field full">
+                <label class="field-label" for="x-library">媒体库预设</label>
+                <select class="select" id="x-library"><option value="">自定义入库目录</option>${libraries}</select>
+              </div>` : ''}
+              <div class="field">
+                <label class="field-label" for="x-series">系列目录名</label>
+                <input class="input" id="x-series" list="x-series-options" placeholder="留空使用任务名称" maxlength="160">
+                <datalist id="x-series-options">${series}</datalist>
               </div>
               <div class="field">
-                <label class="field-label" for="h-season">季号</label>
+                <label class="field-label" for="h-season" id="x-season-label">季号</label>
                 <input class="input" id="h-season" type="number" min="0" max="999" step="1" value="1">
               </div>
+              <div class="field full" id="x-batch-seasons" hidden></div>
+              <details class="extra-disclosure full" id="extra-custom-intake">
+                <summary>自定义入库目录 ${icon('chevron-down', 16)}</summary>
+                <div class="extra-disclosure-body field">
+                  <label class="field-label" for="h-dest">目标目录</label>
+                  <input class="input mono" id="h-dest" placeholder="例如 /media/动画/${'${series}'}/Season ${'${season}'}" spellcheck="false">
+                </div>
+              </details>
               <div class="field full">
-                <label class="field-label" for="h-dest">入库目录</label>
-                <input class="input mono" id="h-dest" placeholder="例如 /media/动画/${'${name}'}/Season ${'${season}'}" spellcheck="false">
-                <div class="field-hint${preview.bad ? ' bad' : ''}" id="h-dest-preview">${esc(preview.text)}</div>
-                <button class="btn btn-ghost btn-sm extra-probe" type="button" data-action="hardlink-probe">${icon('search', 12)}检查目录权限</button>
+                <button class="btn btn-ghost btn-sm extra-probe" type="button" data-action="hardlink-probe">${icon('search', 12)}检查入库目录权限</button>
+                <div class="field-hint" id="h-dest-probe" aria-live="polite"></div>
               </div>
               <details class="extra-disclosure full" id="extra-episode-options" ${hl.mode === 'mirror' ? 'hidden' : ''}>
                 <summary>集数与命名 ${icon('chevron-down', 16)}</summary>
@@ -274,6 +246,7 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
               </details>
             </div>
           </details>
+          <div class="library-path-preview" id="x-library-preview" aria-live="polite"></div>
           <div class="btn-row extra-submit">
             <button class="btn btn-primary" type="submit">${icon('plus')}添加下载</button>
           </div>
@@ -296,7 +269,7 @@ function extraControlsHTML(paths, hl, { preview, pathTemplate, libraryState }) {
             </div>
             <div class="field">
               <label class="field-label" for="hl-default-dest">默认目标模板</label>
-              <input class="input mono" id="hl-default-dest" value="${esc(hl.defaultDest)}" placeholder="/pathb/动画/${'${name}'}/Season ${'${season}'}" spellcheck="false">
+              <input class="input mono" id="hl-default-dest" value="${esc(hl.defaultDest)}" placeholder="/pathb/动画/${'${series}'}/Season ${'${season}'}" spellcheck="false">
             </div>
             <div class="field">
               <label class="field-label" for="hl-video-exts">视频扩展名</label>

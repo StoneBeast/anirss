@@ -21,7 +21,7 @@ const subtitleExts = parseExtensions(DEFAULT_SUB_EXTENSIONS);
 async function openTarget(body, library) {
   if (!library) return openRoot(body.target, '操作目录');
   const base = await openRoot(library.root, '媒体库根目录');
-  const { folders } = resolveLibraryPath(library, 'import', body);
+  const { folders } = resolveLibraryPath(library, body);
   const target = await openRoot(path.join(base.location, ...folders), '番剧目录');
   if (!inside(base.location, target.location)) throw badRequest('番剧目录超出所选媒体库');
   return target;

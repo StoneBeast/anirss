@@ -504,7 +504,7 @@ async function mediaLibraryChecks() {
   assert.deepStrictEqual(supplement.rows.filter((row) => row.status === 'linked').map((row) => row.target), ['测试_番剧 - 13.en.srt']);
 
   const { path: savedLibrary } = await api('/api/paths', {
-    method: 'POST', body: { name: '动画媒体库', root: library, layout: '归档/${name}/S${season}', downloadDir: '/incoming/${name}' },
+    method: 'POST', body: { name: '动画媒体库', root: library, layout: '归档/${series}/S${season}' },
   });
   const libraryFields = { ...body, library: '', libraryId: savedLibrary.id };
   const configured = await preview(libraryFields);
@@ -783,9 +783,9 @@ async function main() {
 
     const pathRes = await api('/api/paths', {
       method: 'POST',
-      body: { name: '番剧', path: '/downloads/anime', isDefault: true },
+      body: { name: '番剧', root: '/downloads/anime', layout: '' },
     });
-    assert.strictEqual(pathRes.path.isDefault, true);
+    assert.deepStrictEqual(Object.keys(pathRes.path).sort(), ['createdAt', 'id', 'layout', 'name', 'root']);
     console.log('✓ 媒体库预设');
 
     const baseRes = await api('/api/bases', {
@@ -1443,26 +1443,78 @@ async function main() {
     const libraryRoot = path.join(DATA_DIR, 'routing-library');
     fs.mkdirSync(libraryRoot);
     const { path: routingLibrary } = await api('/api/paths', {
-      method: 'POST', body: { name: '路由测试库', root: libraryRoot, layout: '${name}/S${season}', downloadDir: '/incoming/S${season}/${name}' },
+      method: 'POST', body: { name: '路由测试库', root: libraryRoot, layout: '${series}/S${season}' },
     });
     const libraryId = routingLibrary.id;
     const resolve = (season) => api('/api/media-library/resolve', { method: 'POST', body: { libraryId, name: '测试:番剧', season } });
-    assert.strictEqual((await resolve(2)).download.path, '/incoming/S2/测试_番剧');
     assert.strictEqual((await resolve(2)).import.path, path.join(libraryRoot, '测试_番剧', 'S2'));
     assert.match((await resolve('')).import.error, /季号/);
     const routed = await api('/api/extras', { method: 'POST', body: { libraryId, season: 2, name: '测试:番剧', magnet: `magnet:?xt=urn:btih:${'f0'.repeat(20)}&dn=Routing` } });
-    assert.strictEqual(routed.extra.savePath, '/incoming/S2/测试_番剧');
+    assert.strictEqual(routed.extra.savePath, '');
     assert.strictEqual(routed.extra.hardlink.dest, path.join(libraryRoot, '测试_番剧', 'S2'));
     const subBinding = await api(`/api/subs/${subId}`, { method: 'PUT', body: { libraryId, librarySeason: 2, savePath: '' } });
     assert.strictEqual(subBinding.sub.libraryId, libraryId);
     await expectError(() => api(`/api/paths/${libraryId}`, { method: 'DELETE' }), 409, '正在使用');
-    await api(`/api/paths/${libraryId}`, { method: 'PUT', body: { layout: '${name}/Season ${season}', downloadDir: '/new-downloads/${name}' } });
+    await api(`/api/paths/${libraryId}`, { method: 'PUT', body: { layout: '${series}/Season ${season}' } });
     const rerouted = await api(`/api/subs/${subId}/download`, { method: 'POST', body: { key: forceTarget.itemKey, force: true } });
-    assert.match(rerouted.record.savePath, /^\/new-downloads\//);
+    assert.strictEqual(path.dirname(path.dirname(rerouted.record.savePath)), libraryRoot);
+    assert.strictEqual(path.basename(rerouted.record.savePath), 'Season 2');
     const oldExtra = (await api('/api/extras')).extras.find((entry) => entry.id === routed.extra.id);
     assert.strictEqual(oldExtra.hardlink.dest, routed.extra.hardlink.dest);
     assert.strictEqual(oldExtra.savePath, routed.extra.savePath);
     console.log('✓ 媒体库引用：共用变量、追番采用最新目录、补番保留提交时的目录');
+
+    const downloadRoot = path.join(DATA_DIR, 'extra-downloads');
+    const sharedDownload = path.join(downloadRoot, '别名');
+    const pathSettings = { libraryId, seriesName: 'abcd', savePath: downloadRoot, downloadFolder: '别名' };
+    const season2 = path.join(libraryRoot, 'abcd', 'Season 2');
+    const season3 = path.join(libraryRoot, 'abcd', 'Season 3');
+    const seasonEntries = [2, 3].map((season) => ({
+      magnet: `magnet:?xt=urn:btih:${String(season).repeat(38)}a9&dn=Release+S${season}`, season,
+    }));
+    const { entries: extraPaths } = await api('/api/extras/preview-paths', {
+      method: 'POST', body: { ...pathSettings, entries: seasonEntries },
+    });
+    assert.deepStrictEqual(extraPaths, [
+      { name: 'Release S2', savePath: sharedDownload, destResolved: season2 },
+      { name: 'Release S3', savePath: sharedDownload, destResolved: season3 },
+    ]);
+    const { entries: customPaths } = await api('/api/extras/preview-paths', {
+      method: 'POST',
+      body: { libraryId, seriesName: 'abcd', hardlinkDest: path.join(libraryRoot, 'Specials'), entries: [seasonEntries[0]] },
+    });
+    assert.deepStrictEqual(customPaths, [{ name: 'Release S2', savePath: '', destResolved: path.join(libraryRoot, 'Specials') }]);
+    const { extra: extraS2 } = await api('/api/extras', { method: 'POST', body: { ...pathSettings, ...seasonEntries[0] } });
+    const { extra: extraS3 } = await api('/api/extras', { method: 'POST', body: { ...pathSettings, ...seasonEntries[1] } });
+    assert.strictEqual(extraS2.savePath, sharedDownload);
+    assert.strictEqual(extraS3.savePath, sharedDownload);
+    assert.strictEqual(extraS3.hardlink.destResolved, season3);
+    fs.mkdirSync(sharedDownload, { recursive: true });
+    const sourceFile = 'Release S2 - 01.mkv';
+    fs.writeFileSync(path.join(sharedDownload, sourceFile), 'video');
+    qbTorrents.set(extraS2.hash, { name: extraS2.name, progress: 1, state: 'stalledUP', save_path: sharedDownload });
+    qbFiles.set(extraS2.hash, [{ name: sourceFile, size: 5, progress: 1 }]);
+    const runExtraS2 = await api(`/api/extras/${extraS2.id}/hardlink`, { method: 'POST', body: {} });
+    assert.strictEqual(runExtraS2.ok, true, JSON.stringify(runExtraS2));
+    assert.strictEqual(runExtraS2.extra.hardlink.lastDest, season2);
+    assert.strictEqual(fs.statSync(path.join(season2, sourceFile)).ino, fs.statSync(path.join(sharedDownload, sourceFile)).ino);
+    const updatedSeason = await api(`/api/extras/${extraS2.id}/hardlink`, { method: 'PUT', body: { season: 4 } });
+    assert.strictEqual(updatedSeason.extra.hardlink.destResolved, path.join(libraryRoot, 'abcd', 'Season 4'));
+    assert.strictEqual(updatedSeason.extra.hardlink.lastDest, season2);
+
+    const routeInput = { libraryId, name: 'abcd:efg', seriesName: 'abcd', librarySeason: 2, savePath: '' };
+    const directPreview = await api('/api/media-library/resolve', { method: 'POST', body: { ...routeInput, season: 2 } });
+    assert.strictEqual(directPreview.import.path, season2);
+    await api(`/api/subs/${subId}`, { method: 'PUT', body: routeInput });
+    const { sub: renamedSub } = await api(`/api/subs/${subId}`, { method: 'PUT', body: { name: 'abbr:renamed' } });
+    assert.strictEqual(renamedSub.seriesName, 'abcd');
+    const downloadS2 = await api(`/api/subs/${subId}/download`, { method: 'POST', body: { key: forceTarget.itemKey, force: true } });
+    assert.strictEqual(downloadS2.record.savePath, season2);
+    const { entries: unresolvedPaths } = await api('/api/extras/preview-paths', {
+      method: 'POST', body: { ...pathSettings, savePath: '', entries: [seasonEntries[0]] },
+    });
+    assert.match(unresolvedPaths[0].error, /下载目录/);
+    console.log('✓ 路径预览与实际提交：续作沿用系列，补番共用下载目录并分季入库');
 
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');

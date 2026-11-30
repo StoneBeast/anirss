@@ -12,7 +12,7 @@ const { Engine } = require('./engine');
 const { destroyAll: destroyAgents } = require('./agents');
 const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('./media-library');
 const { runMediaTool } = require('./media-tools');
-const { getLibrary, normalizeLibraryPath, previewLibraryPaths, resolveLibraryPath } = require('./library-paths');
+const { getLibrary, normalizeLibraryPath, migrateLibraryPath, previewLibraryPaths, resolveSubscriptionDownload } = require('./library-paths');
 const {
   APP_NAME, APP_VERSION, uid, nowMs, httpError, badRequest,
   normalizeBaseUrl, composeUrl, ALLOW_CUSTOM_BASES,
@@ -288,13 +288,12 @@ function normalizeBaseBody(body, existing) {
 function normalizePathBody(body, existing) {
   const src = body || {};
   const name = String(src.name !== undefined ? src.name : existing ? existing.name : '').trim();
-  const p = String(src.path !== undefined ? src.path : existing ? existing.path : '').trim().slice(0, 800);
   if (!name) throw badRequest('请填写媒体库预设名称', 'EMPTY_PATH_NAME');
   if (name.length > 60) throw badRequest('媒体库预设名称不能超过 60 个字符', 'PATH_NAME_TOO_LONG');
-  const isDefault = src.isDefault !== undefined ? !!src.isDefault : !!existing?.isDefault;
-  if (src.root !== undefined || existing?.root) return { name, isDefault, ...normalizeLibraryPath(src, existing) };
-  if (!p) throw badRequest('请填写媒体库目录', 'EMPTY_SAVE_PATH');
-  return { name, path: p, isDefault };
+  const directory = src.root === undefined && src.path !== undefined
+    ? migrateLibraryPath(src)
+    : normalizeLibraryPath(src, existing);
+  return { name, ...directory };
 }
 
 async function handleApi(req, res, pathname, query) {
@@ -383,6 +382,10 @@ async function handleApi(req, res, pathname, query) {
     const body = await readJson(req, 12 * 1024 * 1024);
     const extra = await engine.extras.addExtraFile(body);
     return sendJson(res, 201, { ok: true, extra });
+  }
+
+  if (pathname === '/api/extras/preview-paths' && method === 'POST') {
+    return sendJson(res, 200, engine.extras.previewPaths(await readJson(req)));
   }
 
   if (pathname === '/api/extras/status' && method === 'POST') {
@@ -529,11 +532,10 @@ async function handleApi(req, res, pathname, query) {
   if (pathname === '/api/paths' && method === 'POST') {
     const body = await readJson(req);
     const norm = normalizePathBody(body, null);
-    if (norm.isDefault) engine.data.paths.forEach((p) => { p.isDefault = false; });
     const item = { id: uid('p_'), ...norm, createdAt: nowMs() };
     engine.data.paths.push(item);
     store.save();
-    engine.log('info', `新增媒体库预设「${item.name}」：${item.path}`);
+    engine.log('info', `新增媒体库预设「${item.name}」：${item.root}`);
     return sendJson(res, 201, { ok: true, path: item });
   }
 
@@ -545,17 +547,17 @@ async function handleApi(req, res, pathname, query) {
     if (method === 'PUT') {
       const body = await readJson(req);
       const norm = normalizePathBody(body, item);
-      if (norm.root && norm.downloadDir !== item.downloadDir) {
+      if (norm.layout !== item.layout || norm.root !== item.root) {
         for (const sub of engine.data.subs.filter((s) => s.libraryId === id && !s.savePath)) {
           try {
-            resolveLibraryPath(norm, 'download', { name: sub.name, season: sub.librarySeason });
+            resolveSubscriptionDownload(norm, sub);
           } catch (error) {
             throw badRequest(`追番「${sub.name}」无法使用修改后的下载目录。${error.message}`);
           }
         }
       }
-      if (norm.isDefault) engine.data.paths.forEach((p) => { p.isDefault = false; });
       Object.assign(item, norm);
+      delete item.path;
       store.save();
       return sendJson(res, 200, { ok: true, path: item });
     }

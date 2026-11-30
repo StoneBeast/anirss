@@ -35,7 +35,6 @@ function treeHTML(fields, report, layout, selected) {
 }
 
 function viewHTML(fields, paths) {
-  const presets = paths.filter((item) => !item.root && item.path && !/[{}]/.test(item.path));
   const libraries = libraryOptions(paths, fields.libraryId);
   return `
     <div id="media-intake" class="media-library">
@@ -56,12 +55,11 @@ function viewHTML(fields, paths) {
             <div class="media-field" id="media-library-custom">
               <label for="media-library-root">${directoryLabels.library}</label>
               <div class="media-directory-controls">
-                <input class="input mono" id="media-library-root" name="library" value="${esc(fields.library)}" placeholder="/vol1/media/动画" required maxlength="4096" spellcheck="false"${presets.length ? ' list="media-library-presets"' : ''} aria-describedby="media-dest-help">
+                <input class="input mono" id="media-library-root" name="library" value="${esc(fields.library)}" placeholder="/vol1/media/动画" required maxlength="4096" spellcheck="false" aria-describedby="media-dest-help">
                 <button class="btn" type="button" data-media-browse="library" aria-haspopup="dialog" aria-label="浏览媒体库根目录">${icon('folder', 16)}浏览目录</button>
               </div>
               <small id="media-dest-help">选择或粘贴已存在的目录，也可使用固定的媒体库预设。</small>
             </div>
-            ${presets.length ? `<datalist id="media-library-presets">${presets.map((item) => `<option value="${esc(item.path)}" label="${esc(item.name)}"></option>`).join('')}</datalist>` : ''}
             <div class="media-name-season">
               <label class="media-field"><span>番剧名称</span><input class="input" name="name" value="${esc(fields.name)}" placeholder="例如 葬送的芙莉莲" maxlength="120" required></label>
               <label class="media-field"><span>季号</span><input class="input" type="number" name="season" value="${esc(fields.season)}" min="1" max="999" step="1" required></label>
@@ -137,7 +135,7 @@ function reviewHTML(report, page, busy) {
 export function createMediaLibrary(api, modal) {
   const mountTools = createMediaTools(api, modal);
   let active = 'intake';
-  let fields = { source: '', library: '', libraryId: null, name: '', season: '1', offset: '0', rename: true };
+  let fields = { source: '', library: '', libraryId: '', name: '', season: '1', offset: '0', rename: true };
   let report = null;
   let layout = null;
   let busy = false;
@@ -197,7 +195,6 @@ export function createMediaLibrary(api, modal) {
 
   function mountIntake(root, paths) {
     libraries = paths.filter((entry) => entry.root);
-    if (fields.libraryId === null) fields.libraryId = libraries.find((entry) => entry.isDefault)?.id || '';
     if (fields.libraryId && !libraries.some((entry) => entry.id === fields.libraryId)) {
       fields.libraryId = '';
       report = null;
