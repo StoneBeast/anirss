@@ -303,8 +303,12 @@ async function runContract(spec) {
       assert.strictEqual(module.status, 200, `${name} 应随包发布`);
       assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
     }
-    const css = await rawGet(`${handle.url}/style.css`);
-    assert.strictEqual(css.status, 200, '静态样式应随包发布');
+    for (const name of ['style.css', 'style-classic.css']) {
+      const css = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
+      assert.strictEqual(css.status, 200, `${name} 应随包发布`);
+      assert.match(css.headers['content-type'] || '', /text\/css/, `${name} 应以 CSS MIME 类型提供`);
+      assert.strictEqual(css.headers['content-encoding'], 'gzip', `${name} 应支持 gzip 传输`);
+    }
     ok('静态资源 · ETag 304 · gzip');
 
     const state = (await getJson(`${handle.url}/api/state`)).body;

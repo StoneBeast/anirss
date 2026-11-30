@@ -141,6 +141,19 @@ async function main() {
   await waitEvent('Page.loadEventFired', 15000).catch(() => {});
   await sleep(1800);
   errors.length = 0;
+  const appearanceState = () => ev(`(() => {
+    const root = document.documentElement;
+    const name = (url) => new URL(url).pathname.split('/').pop();
+    return {
+      appearance: root.dataset.appearance, theme: root.dataset.theme,
+      background: getComputedStyle(root).getPropertyValue('--bg').trim(),
+      active: [...document.querySelectorAll('link[rel="stylesheet"]')].filter((link) => !link.media).map((link) => name(link.href)),
+      loaded: performance.getEntriesByType('resource').map((entry) => name(entry.name)).filter((file) => /^style(?:-classic)?\\.css$/.test(file)),
+    };
+  })()`);
+  const initialAppearance = await appearanceState();
+  ok('首次打开只加载漫画样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'style.css'
+    && initialAppearance.loaded.join() === 'style.css', JSON.stringify(initialAppearance));
 
   // 1. 正则校验
   await click('[data-action="open-sub"]', 600);
@@ -773,6 +786,34 @@ async function main() {
     await click('#extra-form [data-action="close-modal"]', 250);
     await click('#nav a[data-nav="library"]', 250);
   }
+
+  await click('#nav a[data-nav="connection"]', 350);
+  const classicButton = '[data-action="set-appearance"][data-appearance="classic"]';
+  const mangaButton = '[data-action="set-appearance"][data-appearance="manga"]';
+  await send('Network.setBlockedURLs', { urls: [`${APP}/style-classic.css`] });
+  await click(classicButton, 400);
+  const failedAppearance = await appearanceState();
+  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'style.css'
+    && await ev("document.querySelector('.toast.error')?.innerText.includes('界面样式加载失败')"));
+  await send('Network.setBlockedURLs', { urls: [] });
+  await setValue('#qb-user', '未保存的编辑');
+  await click(classicButton, 450);
+  const classicAppearance = await appearanceState();
+  ok('可在设置切换到经典浅色且表单草稿保留', classicAppearance.appearance === 'classic' && classicAppearance.background === '#f4f7fb'
+    && classicAppearance.active.join() === 'style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
+  await click('#theme-toggle', 450);
+  const classicDark = await appearanceState();
+  ok('经典版可独立切换深色', classicDark.appearance === 'classic' && classicDark.theme === 'dark' && classicDark.background === '#070b11', JSON.stringify(classicDark));
+  await send('Page.reload');
+  await sleep(1000);
+  const savedAppearance = await appearanceState();
+  ok('刷新后恢复已选风格和深色，只加载经典样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
+    && savedAppearance.active.join() === 'style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
+  await click(mangaButton, 450);
+  const mangaDark = await appearanceState();
+  ok('可切回漫画且保留深色', mangaDark.appearance === 'manga' && mangaDark.theme === 'dark' && mangaDark.background === '#18132b'
+    && mangaDark.active.join() === 'style.css', JSON.stringify(mangaDark));
+  await click('#theme-toggle', 450);
 
   console.log(`\n交互测试全部通过：${pass.length} 项`);
   console.log('console errors:', errors.length ? errors : 'none');

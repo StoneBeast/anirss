@@ -239,8 +239,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (persist) {
       try { localStorage.setItem('anirss-theme', next); } catch { /* ignore */ }
     }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', next === 'light' ? '#fff4e7' : '#18132b');
+    window.anirssAppearance.syncThemeColor();
     const btn = $('#theme-toggle');
     if (btn) {
       btn.innerHTML = icon(next === 'light' ? 'moon' : 'sun', 17);
@@ -2129,6 +2128,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function viewConnection() {
     const d = S.data;
     const qb = d.qb;
+    const appearance = document.documentElement.dataset.appearance;
     const proxy = d.proxy || { enabled: false, type: 'http', host: '', port: 0, username: '', hasPassword: false, noProxy: '', skipTlsVerify: false };
     const resultHTML = connResultHTML();
     const proxyResultHTML = proxyResultBlock();
@@ -2136,6 +2136,16 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       ${pageHeader({ title: '连接设置', iconName: 'nav-connection', description: '验证 qBittorrent WebUI 连接后即可提交下载任务。' })}
 
       <div class="stack">
+        <section class="card" aria-labelledby="appearance-title">
+          <div class="card-head"><h2 class="card-title" id="appearance-title">界面外观</h2></div>
+          <div class="card-body">
+            <div class="seg" role="group" aria-label="界面风格">
+              ${[['classic', '经典'], ['manga', '漫画']].map(([key, label]) => `<button class="seg-btn${appearance === key ? ' active' : ''}" type="button" data-action="set-appearance" data-appearance="${key}" aria-pressed="${appearance === key}">${label}</button>`).join('')}
+            </div>
+            <p class="field-hint">选择保存在当前浏览器，浅色和深色可用顶栏按钮单独切换。</p>
+          </div>
+        </section>
+
         <div class="card conn-card">
           <div class="card-head">
             <div>
@@ -2516,6 +2526,17 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         else update();
         break;
       }
+
+      case 'set-appearance':
+        await withBusy(el, async () => {
+          await window.anirssAppearance.setAppearance(el.dataset.appearance);
+          $$('[data-action="set-appearance"]').forEach((button) => {
+            const active = button.dataset.appearance === document.documentElement.dataset.appearance;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+          });
+        });
+        break;
 
       case 'toast-close':
         dismissToast(el.closest('.toast'));
