@@ -31,6 +31,7 @@ function torrentFileName(value) {
 function downloadOptions(src) {
   return {
     savePath: String(src.savePath || '').trim(),
+    downloadLibraryId: String(src.downloadLibraryId || ''),
     libraryId: String(src.libraryId || ''),
     seriesName: truncate(String(src.seriesName || '').trim(), 160),
     downloadFolder: truncate(String(src.downloadFolder || '').trim(), 160),
@@ -506,7 +507,11 @@ class ExtrasService {
     const dest = payload.hardlinkDest || (fromLibrary ? resolveLibraryPath(library, context).path : '');
     const destResolved = dest ? this.resolveHardlinkDest(dest, name, season, seriesName) : '';
     const layout = fromLibrary ? libraryImportTemplate(library) : '';
-    const savePath = payload.qbDefaultPath ? '' : resolveExtraDownloadDirectory(payload.savePath || '', downloadFolder);
+    let savePath = '';
+    if (!payload.qbDefaultPath) {
+      const directory = payload.downloadLibraryId ? getLibrary(this.data.paths, payload.downloadLibraryId).root : payload.savePath;
+      savePath = resolveExtraDownloadDirectory(directory, downloadFolder);
+    }
     return { libraryId: library?.id || '', season, dest, destResolved, layout, savePath };
   }
 

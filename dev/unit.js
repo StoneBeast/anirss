@@ -65,7 +65,8 @@ test('媒体库迁移：保留预设身份和已有任务的下载位置', () =>
     assert.strictEqual(data.paths[0].id, 'old');
     assert.strictEqual(data.paths[0].root, library);
     assert.strictEqual(data.paths[0].layout.replaceAll('\\', '/'), '${series}/Season ${season}');
-    assert.deepStrictEqual(Object.keys(data.paths[1]).sort(), ['createdAt', 'id', 'layout', 'name', 'root']);
+    assert.deepStrictEqual(Object.keys(data.paths[1]).sort(), ['createdAt', 'id', 'isDefault', 'layout', 'name', 'root']);
+    assert.deepStrictEqual(data.paths.filter((entry) => entry.isDefault).map((entry) => entry.id), ['old']);
     assert.strictEqual(data.paths[1].layout, '${series}/S${season}');
     assert.strictEqual(data.subs[0].libraryId, '');
     assert.strictEqual(data.subs[0].savePath, '/downloads/Show/S2');
@@ -74,6 +75,7 @@ test('媒体库迁移：保留预设身份和已有任务的下载位置', () =>
     assert.strictEqual(data.extras[0].savePath, '/downloads/alias');
     assert.strictEqual(data.extras[0].hardlink.dest, '/library/Show/S2');
     const reloaded = new Store(configFile).data;
+    assert.strictEqual(reloaded.paths[0].isDefault, true);
     assert.strictEqual(reloaded.subs[1].libraryId, 'structured');
     assert.strictEqual(reloaded.subs[0].savePath, '/downloads/Show/S2');
   } finally {

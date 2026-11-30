@@ -321,6 +321,7 @@ async function main() {
   const uiHlDest = path.join(DEMO_DATA, 'library-ui');
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${extraHash}&dn=UI+Extra+Test`);
   await setValue('#f-name', 'UI 补番测试');
+  await setValue('#x-download-library', '');
   await setValue('#f-savepath', '/volume1/media/anime');
   await setValue('#h-dest', uiHlDest);
   await click('#extra-episode-options > summary');
@@ -369,6 +370,7 @@ async function main() {
   await click('#extra-download-options > summary');
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${'d'.repeat(40)}&dn=draft-keep`);
   await setValue('#f-name', '草稿保留测试');
+  await setValue('#x-download-library', '');
   await setValue('#f-savepath', '/volume1/media/anime');
   await setValue('#x-category', 'anime');
   await setValue('#x-tags', 'tag1');
@@ -617,12 +619,21 @@ async function main() {
       name: '下载与入库测试', root: routeRoot, layout: '${series}/Season ${season}',
     }),
   }).then((response) => response.json());
+  const downloadPreset = await fetch(`${APP}/api/paths`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' }),
+  }).then((response) => response.json());
   await send('Page.reload');
   await sleep(900);
+  await click('#nav a[data-nav="media-library"]', 350);
+  await setValue('#media-default-download', route.path.id);
+  await click('#default-download-form button[type="submit"]', 350);
+  ok('管理媒体库可以保存默认下载目录', (await state()).paths.find((entry) => entry.isDefault)?.id === route.path.id);
   await click('#nav a[data-nav="subs"]', 350);
   await click('[data-action="open-sub"]', 350);
+  ok('新增追番默认选择已保存的下载预设', await ev("document.querySelector('#sub-form #f-path-preset').value") === route.path.id);
   await setValue('#f-name', 'abcd:efg');
-  await setValue('#sub-form #f-path-preset', route.path.id);
   await setValue('#sub-series', 'abcd');
   await setValue('#sub-library-season', '2');
   await sleep(400);
@@ -630,9 +641,11 @@ async function main() {
   ok('改名的续作仍能下载到已有系列', trackPreview === path.join(routeRoot, 'abcd', 'Season 2'), trackPreview);
   await click('[data-action="close-modal"]', 250);
   await click('#nav a[data-nav="extras"]', 350);
+  ok('新增补番默认选择下载预设，入库预设可独立设置', await ev(`
+    document.querySelector('#x-download-library').value === ${JSON.stringify(route.path.id)} && !document.querySelector('#x-library').value`));
   await setValue('#x-library', route.path.id);
   await click('#extra-download-options > summary', 200);
-  await setValue('#f-savepath', downloads);
+  await setValue('#x-download-library', downloadPreset.path.id);
   await setValue('#x-download-folder', '简称');
   await click('#extra-library-options > summary', 200);
   await setValue('#x-series', 'abcd');
@@ -651,6 +664,8 @@ async function main() {
     entry.savePath === path.join(downloads, '简称')
     && entry.hardlink.destResolved === path.join(routeRoot, 'abcd', `Season ${entry.name.at(-1)}`)), JSON.stringify(routed));
   await click('#nav a[data-nav="library"]', 350);
+  await click('[data-action="set-default-download"][data-id=""]', 350);
+  ok('取消默认下载预设后恢复 qBittorrent 默认目录', !(await state()).paths.some((entry) => entry.isDefault));
 
   for (const width of [320, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });

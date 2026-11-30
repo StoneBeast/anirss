@@ -6,6 +6,10 @@ export function libraryOptions(paths, selected) {
   ).join('');
 }
 
+export function defaultDownloadId(paths) {
+  return paths.find((entry) => entry.root && entry.isDefault)?.id || '';
+}
+
 export function seriesOptions(data) {
   const names = new Set([
     ...data.subs.map((sub) => sub.seriesName || sub.name),

@@ -2242,6 +2242,8 @@ html[data-theme="light"] .field-hint.bad { color: #b52d43; }
 /* ---------------- Media library ---------------- */
 .media-library { display: grid; gap: 18px; }
 .media-heading .page-title { font-size: clamp(24px, 3vw, 34px); }
+#default-download-form .select { flex: 1 1 180px; min-width: 0; }
+#extra-form #f-savepath[hidden] { display: none; }
 
 .media-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 

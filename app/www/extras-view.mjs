@@ -1,5 +1,5 @@
 import { esc, fmtBytes, fmtSpeed, icon, relTime } from './ui.mjs';
-import { libraryOptions } from './library-fields.mjs';
+import { defaultDownloadId, libraryOptions } from './library-fields.mjs';
 
 function qbStateText(state) {
   const map = {
@@ -153,6 +153,7 @@ export function viewExtras(d, form) {
 
 function extraControlsHTML(paths, hl, { libraryState, series }) {
   const libraries = libraryOptions(paths);
+  const downloadLibraries = libraryOptions(paths, defaultDownloadId(paths));
   return `
     <div class="card extra-compose">
       <div class="card-head">
@@ -179,7 +180,8 @@ function extraControlsHTML(paths, hl, { libraryState, series }) {
             <summary><span class="extra-summary-label">${icon('nav-downloads', 17)}下载选项</span>${icon('chevron-down', 16)}</summary>
             <div class="extra-disclosure-body form-grid">
               <div class="field">
-                <label class="field-label" for="f-savepath">下载目录</label>
+                <label class="field-label" for="${downloadLibraries ? 'x-download-library' : 'f-savepath'}">下载目录</label>
+                ${downloadLibraries ? `<select class="select" id="x-download-library"><option value="">自定义 / qBittorrent 默认</option>${downloadLibraries}</select>` : ''}
                 <input class="input mono" id="f-savepath" placeholder="留空使用 qBittorrent 默认目录" spellcheck="false">
               </div>
               <div class="field">

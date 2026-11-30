@@ -171,8 +171,15 @@ class Store {
       } catch {
         directory = { path: String(entry.root || entry.path || entry.template || ''), layout: String(entry.layout || '') };
       }
-      return { id: String(entry.id || uid('p_')), name: String(entry.name || '未命名媒体库'), ...directory, createdAt: entry.createdAt };
+      return {
+        id: String(entry.id || uid('p_')),
+        name: String(entry.name || '未命名媒体库'),
+        ...directory,
+        isDefault: !!directory.root && entry.isDefault === true,
+        createdAt: entry.createdAt,
+      };
     });
+    merged.paths.filter((entry) => entry.isDefault).slice(1).forEach((entry) => { entry.isDefault = false; });
 
     for (const s of merged.subs) {
       s.id = String(s.id || uid('s_'));

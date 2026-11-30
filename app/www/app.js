@@ -1,7 +1,7 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
 import { viewExtras } from './extras-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
-import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
+import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
 (function () {
   /* ============================================================
@@ -685,7 +685,7 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
     if (S.view === 'media-library') {
       if (S.renderedView !== S.view || !el.querySelector('#media-library')) {
         el.dataset.view = S.view;
-        mediaLibrary.mount(el, S.data.paths || []);
+        mediaLibrary.mount(el, () => S.data.paths);
         S.renderedView = S.view;
       }
       return;
@@ -1199,6 +1199,7 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
       name,
       seriesName: $('#x-series', form).value.trim(),
       downloadFolder: $('#x-download-folder', form).value.trim(),
+      downloadLibraryId: $('#x-download-library', form)?.value || '',
       savePath: substituteNameInPath($('#f-savepath', form).value.trim(), name),
       hardlinkDest: $('#h-dest', form).value.trim(),
       hardlinkEnabled: $('#h-enabled', form).checked,
@@ -1230,13 +1231,16 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
     const form = $('#extra-form');
     if (!form) return;
     $('#extra-library-state', form).textContent = extraLibraryState();
-    $('#f-savepath', form).required = !!$('#x-download-folder', form).value.trim();
+    const downloadLibrary = selectedLibrary($('#x-download-library', form)?.value);
+    const downloadInput = $('#f-savepath', form);
+    downloadInput.hidden = !!downloadLibrary;
+    downloadInput.required = !downloadLibrary && !!$('#x-download-folder', form).value.trim();
     const library = selectedLibrary($('#x-library', form)?.value);
     const sources = extraSources(form);
     updateExtraBatch(form, sources, $('#h-enabled', form).checked && !!(library || $('#h-dest', form).value.trim()));
     const output = $('#x-library-preview', form);
     const input = extraPathInput(form, sources);
-    const key = JSON.stringify([input, library]);
+    const key = JSON.stringify([input, library, downloadLibrary]);
     if (key === form.dataset.pathPreview) return;
     form.dataset.pathPreview = key;
     output.textContent = '正在展开目录…';
@@ -2108,12 +2112,13 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
                 <div class="preset-item">
                   <span class="preset-icon green">${icon('folder', 15)}</span>
                   <div class="preset-main">
-                    <div class="preset-name">${esc(p.name)} ${used ? `<span class="chip green">${used} 个追番</span>` : ''}</div>
+                    <div class="preset-name">${esc(p.name)} ${p.isDefault ? '<span class="chip green">默认下载</span>' : ''} ${used ? `<span class="chip green">${used} 个追番</span>` : ''}</div>
                     <div class="preset-value" title="${esc(directory)}">${esc(directory)}</div>
                     <div class="preset-meta">存放布局 <code>${esc(p.layout || '直接使用目录')}</code></div>
                     <div class="preset-meta" data-library-check>${esc(p.root ? S.libraryChecks.get(p.root) || '' : '请编辑并修正旧目录')}</div>
                   </div>
                   <div class="preset-actions">
+                    ${p.root ? `<button class="icon-btn" data-action="set-default-download" data-id="${esc(p.isDefault ? '' : p.id)}" title="${p.isDefault ? '取消默认下载目录' : '设为默认下载目录'}">${icon('bookmark')}</button>` : ''}
                     ${p.root ? `<button class="icon-btn" data-action="probe-library" data-id="${esc(p.id)}" title="检查媒体库目录">${icon('search')}</button>` : ''}
                     <button class="icon-btn" data-action="edit-path" data-id="${esc(p.id)}" title="编辑">${icon('edit')}</button>
                     <button class="icon-btn danger" data-action="delete-path" data-id="${esc(p.id)}" title="删除">${icon('trash')}</button>
@@ -2746,6 +2751,9 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
         break;
       case 'add-default-path':
         openPathModal({ name: 'qB 默认', root: el.dataset.path || '', layout: '' });
+        break;
+      case 'set-default-download':
+        await withBusy(el, () => saveDefaultDownload(id));
         break;
       case 'delete-path': {
         const p = S.data.paths.find((x) => x.id === id);
@@ -3420,7 +3428,7 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
       exclude: '',
       ignoreCase: true,
       savePath: '',
-      libraryId: '',
+      libraryId: defaultDownloadId(d.paths),
       librarySeason: 1,
       category: '',
       tags: '',
@@ -3849,6 +3857,17 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
     } else if (form.id === 'path-form') {
       e.preventDefault();
       savePath(form);
+    } else if (form.id === 'default-download-form') {
+      e.preventDefault();
+      const select = $('#media-default-download', form);
+      withBusy(form.querySelector('button[type="submit"]'), async () => {
+        select.disabled = true;
+        try {
+          await saveDefaultDownload(select.value);
+        } finally {
+          select.disabled = false;
+        }
+      });
     }
   });
 
@@ -3918,6 +3937,13 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
       await refresh();
       await loadQbStatus(true);
     });
+  }
+
+  async function saveDefaultDownload(libraryId) {
+    const saved = await api('paths/default-download', { method: 'PUT', body: { libraryId } });
+    for (const preset of S.data.paths) preset.isDefault = preset.id === saved.libraryId;
+    toast(saved.libraryId ? '默认下载目录已保存' : '已恢复使用 qBittorrent 默认目录', 'success');
+    await refresh();
   }
 
   async function savePath(form) {
@@ -4036,7 +4062,7 @@ import { downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFie
     if (t.closest('#conn-form')) S.formDirty = true;
     if (t.closest('#proxy-form')) S.formDirty = true;
     if (t.id === 'f-base') updateSubUrlPreview();
-    if (['h-enabled', 'x-files'].includes(t.id)) updateHardlinkPreview();
+    if (['h-enabled', 'x-files', 'x-download-library'].includes(t.id)) updateHardlinkPreview();
     if (t.id === 'x-library') {
       const target = $('#h-dest', t.form);
       if (t.value && target.value.trim() === S.data.hardlink?.defaultDest) target.value = '';

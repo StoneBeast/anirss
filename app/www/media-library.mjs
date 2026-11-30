@@ -1,6 +1,6 @@
 import { esc, icon } from './ui.mjs';
 import { openMediaDirectoryPicker } from './media-directory-picker.mjs';
-import { libraryOptions, previewLibraryFields } from './library-fields.mjs';
+import { defaultDownloadId, libraryOptions, previewLibraryFields } from './library-fields.mjs';
 import { createMediaTools } from './media-tools.mjs';
 
 const tools = {
@@ -253,9 +253,18 @@ export function createMediaLibrary(api, modal) {
     updateLayout(form);
   }
 
-  function mount(root, paths) {
+  function mount(root, getPaths) {
+    const paths = getPaths();
+    const downloadOptions = libraryOptions(paths, defaultDownloadId(paths));
     root.innerHTML = `<div id="media-library" class="media-library">
       <header class="media-heading"><h1 class="page-title">管理媒体库</h1><p class="page-sub">${tools[active][1]}</p></header>
+      <form class="media-panel field" id="default-download-form">
+        <label class="field-label" for="media-default-download">默认下载目录</label>
+        <div class="input-group">
+          <select class="select" id="media-default-download"><option value="">qBittorrent 默认目录</option>${downloadOptions}</select>
+          <button class="btn" type="submit"${downloadOptions ? '' : ' disabled'}>保存</button>
+        </div>
+      </form>
       <div class="seg media-tool-tabs" role="group" aria-label="媒体库工具">
         ${Object.entries(tools).map(([key, [label]]) => `<button class="seg-btn${key === active ? ' active' : ''}" type="button" data-library-tool="${key}" aria-pressed="${key === active}">${label}</button>`).join('')}
       </div>
@@ -268,7 +277,7 @@ export function createMediaLibrary(api, modal) {
       const next = event.target.closest('[data-library-tool]')?.dataset.libraryTool;
       if (!next || next === active) return;
       active = next;
-      mount(root, paths);
+      mount(root, getPaths);
       root.querySelector(`[data-library-tool="${active}"]`).focus({ preventScroll: true });
     });
   }

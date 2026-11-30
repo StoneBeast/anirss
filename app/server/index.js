@@ -529,10 +529,19 @@ async function handleApi(req, res, pathname, query) {
     return sendJson(res, 200, { paths: engine.data.paths });
   }
 
+  if (pathname === '/api/paths/default-download' && method === 'PUT') {
+    const { libraryId } = (await readJson(req)) || {};
+    if (typeof libraryId !== 'string') throw badRequest('请选择默认下载目录');
+    if (libraryId) getLibrary(engine.data.paths, libraryId);
+    for (const preset of engine.data.paths) preset.isDefault = preset.id === libraryId;
+    store.save();
+    return sendJson(res, 200, { libraryId });
+  }
+
   if (pathname === '/api/paths' && method === 'POST') {
     const body = await readJson(req);
     const norm = normalizePathBody(body, null);
-    const item = { id: uid('p_'), ...norm, createdAt: nowMs() };
+    const item = { id: uid('p_'), ...norm, isDefault: false, createdAt: nowMs() };
     engine.data.paths.push(item);
     store.save();
     engine.log('info', `新增媒体库预设「${item.name}」：${item.root}`);
