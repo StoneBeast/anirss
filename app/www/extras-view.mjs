@@ -117,13 +117,9 @@ function extraCardHTML(x) {
     </article>`;
 }
 
-export function viewExtras(d, form) {
+export function viewExtras(d) {
   const extras = d.extras || [];
   const qbOk = !!(d.qb && d.qb.lastTest && d.qb.lastTest.ok);
-  const hl = d.hardlink || {
-    mode: 'season', videoExts: '', subExts: '', excludeDirs: '', excludeTags: '',
-    includeFonts: false, stripRoot: false, renamePattern: '${name} - ${episode2}', defaultDest: '',
-  };
   return `
     <header class="extra-heading">
       <div class="page-head extra-page-head">
@@ -132,13 +128,13 @@ export function viewExtras(d, form) {
           <h1 class="page-title">补番</h1>
         </div>
         <div class="page-actions">
-          <button class="btn" data-action="extras-status">${icon('refresh')}刷新状态</button>
+          <button class="btn btn-primary" type="button" data-action="extra-create" aria-haspopup="dialog">${icon('plus')}新增补番</button>
+          <button class="btn extra-refresh" type="button" data-action="extras-status" aria-label="刷新状态" title="刷新状态">${icon('refresh')}<span>刷新状态</span></button>
+          <button class="btn btn-ghost" type="button" data-action="extra-global-settings" aria-haspopup="dialog">${icon('nav-connection')}<span>全局入库设置</span></button>
         </div>
       </div>
       ${qbOk ? '' : `<div class="notice amber">${icon('alert')}<div>还没有成功连接 qBittorrent，<a href="#/connection">前往连接设置</a>。</div></div>`}
     </header>
-
-    <div class="extra-controls">${extraControlsHTML(d.paths, hl, form)}</div>
 
     <section class="extra-records" aria-labelledby="extra-records-title">
       <div class="section-head">
@@ -151,16 +147,17 @@ export function viewExtras(d, form) {
     </section>`;
 }
 
-function extraControlsHTML(paths, hl, { libraryState, series }) {
+export function extraFormHTML(paths, series, hl = {}) {
   const libraries = libraryOptions(paths);
   const downloadLibraries = libraryOptions(paths, defaultDownloadId(paths));
   return `
-    <div class="card extra-compose">
-      <div class="card-head">
-        <h2 class="card-title">新增补番</h2>
-      </div>
-      <div class="card-body">
-        <form id="extra-form" class="form" autocomplete="off">
+    <div class="modal-backdrop extra-backdrop" data-backdrop="modal">
+      <form class="modal extra-modal extra-compose" id="extra-form" role="dialog" aria-modal="true" aria-labelledby="extra-compose-title" autocomplete="off">
+        <div class="modal-head">
+          <h2 class="modal-title" id="extra-compose-title">新增补番</h2>
+          <button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon('x')}</button>
+        </div>
+        <div class="modal-body form">
           <div class="form-grid">
             <div class="field full">
               <label class="field-label" for="x-magnets">磁力链接</label>
@@ -200,7 +197,7 @@ function extraControlsHTML(paths, hl, { libraryState, series }) {
             </div>
           </details>
           <details class="extra-disclosure" id="extra-library-options">
-            <summary><span class="extra-summary-label">${icon('nav-library', 17)}<span>媒体库入库 <small id="extra-library-state">${esc(libraryState)}</small></span></span>${icon('chevron-down', 16)}</summary>
+            <summary><span class="extra-summary-label">${icon('nav-library', 17)}<span>媒体库入库 <small id="extra-library-state"></small></span></span>${icon('chevron-down', 16)}</summary>
             <div class="extra-disclosure-body form-grid">
               <div class="field full">
                 <label class="check"><input type="checkbox" id="h-enabled" checked><span>下载完成后自动入库</span></label>
@@ -249,17 +246,24 @@ function extraControlsHTML(paths, hl, { libraryState, series }) {
             </div>
           </details>
           <div class="library-path-preview" id="x-library-preview" aria-live="polite"></div>
-          <div class="btn-row extra-submit">
-            <button class="btn btn-primary" type="submit">${icon('plus')}添加下载</button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" type="button" data-action="close-modal">取消</button>
+          <button class="btn btn-primary" type="submit">${icon('plus')}添加下载</button>
+        </div>
+      </form>
+    </div>`;
+}
 
-    <details class="card extra-disclosure extra-global-settings" id="extra-global-settings">
-      <summary><span class="extra-summary-label">${icon('nav-connection', 17)}全局入库设置</span>${icon('chevron-down', 16)}</summary>
-      <div class="extra-disclosure-body">
-        <form id="hardlink-form" class="form" autocomplete="off">
+export function extraSettingsHTML(hl = {}) {
+  return `
+    <div class="modal-backdrop extra-backdrop" data-backdrop="modal">
+      <form class="modal extra-modal" id="hardlink-form" role="dialog" aria-modal="true" aria-labelledby="extra-settings-title" autocomplete="off">
+        <div class="modal-head">
+          <h2 class="modal-title" id="extra-settings-title">全局入库设置</h2>
+          <button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon('x')}</button>
+        </div>
+        <div class="modal-body">
           <div class="form-grid">
             <div class="field">
               <label class="field-label" for="hl-mode">链接内容</label>
@@ -305,10 +309,11 @@ function extraControlsHTML(paths, hl, { libraryState, series }) {
               <div class="field-hint">首次使用请到 fnOS「应用设置 → 访问权限」把 qBittorrent 的下载目录和这里的硬链接目录都加进来（选「读写」），两个目录要在同一存储空间，否则会提示没有权限或无法跨分区。</div>
             </div>
           </div>
-          <div class="btn-row">
-            <button class="btn" type="submit">${icon('check')}保存全局入库设置</button>
-          </div>
-        </form>
-      </div>
-    </details>`;
+        </div>
+        <div class="modal-foot">
+          <button class="btn" type="button" data-action="close-modal">取消</button>
+          <button class="btn btn-primary" type="submit">${icon('check')}保存设置</button>
+        </div>
+      </form>
+    </div>`;
 }

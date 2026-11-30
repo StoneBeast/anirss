@@ -1,5 +1,5 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
-import { viewExtras } from './extras-view.mjs';
+import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
@@ -32,6 +32,9 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     modal: null,
     libraryChecks: new Map(),
     extraSeasons: new Map(),
+    extraDraft: null,
+    extraOpenRecords: [],
+    extraSubmitting: false,
     nameTouched: false,
     nameTimer: null,
     nameToken: 0,
@@ -326,6 +329,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function onRoute() {
     const next = readRoute();
     if (next !== S.view) {
+      if (S.view === 'extras') S.extraOpenRecords = openExtraRecords($('#view'));
       // 离开当前页前保存未提交的草稿（页面内表单 + 追番弹窗）
       if (S.viewDirty) {
         const el = $('#view');
@@ -494,7 +498,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       const el = byId.get(item.id);
       if (!el) return;
       if (item.kind === 'file') {
-        if (!item.files || !item.files.length) return;
+        if (!item.files) return;
         try {
           const dt = new DataTransfer();
           item.files.forEach((file) => dt.items.add(file));
@@ -563,10 +567,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const fn = {
       overview: viewOverview,
       subs: viewSubs,
-      extras: () => viewExtras(S.data, {
-        libraryState: extraLibraryState(S.data.hardlink?.defaultDest),
-        series: seriesOptions(S.data),
-      }),
+      extras: () => viewExtras(S.data),
       downloads: viewDownloads,
       library: viewLibrary,
       connection: viewConnection,
@@ -595,7 +596,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const active = document.activeElement;
     if (active && node.contains(active)) return; // 正在编辑/聚焦的子树保持原样
     if (FORM_TAGS.has(node.tagName)) return; // 表单控件不碰，避免清掉未提交内容
-    if (node.id === 'x-library-preview' || node.id === 'x-batch-seasons') return;
     for (const attr of Array.from(src.attributes)) {
       if (node.getAttribute(attr.name) !== attr.value) node.setAttribute(attr.name, attr.value);
     }
@@ -674,6 +674,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (S.view === 'extras') updateHardlinkPreview();
   }
 
+  function openExtraRecords(view) {
+    return $$('details.extra-card-details[open]', view).map((section) => section.id);
+  }
+
   function renderView() {
     if (!S.data) {
       if (S.loadError) renderFatal();
@@ -693,7 +697,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     // 同页重绘时暂存；跨页返回时用离开前保存的草稿
     const changedPage = S.renderedView !== S.view;
     const draft = changedPage ? S.drafts[S.view] : (S.viewDirty ? captureViewDraft(el) : null);
-    const openSections = !changedPage && !draft && S.view === 'extras' ? $$('details[id][open]', el).map((section) => section.id) : [];
+    const openSections = S.view === 'extras' ? (changedPage ? S.extraOpenRecords : openExtraRecords(el)) : [];
     el.dataset.view = S.view;
     el.innerHTML = viewHTML(S.view);
     if (changedPage && el.animate && !reducedMotion.matches) {
@@ -706,7 +710,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         });
       });
     }
-    if (S.view === 'extras' && !draft) initExtrasForm();
     if (draft) {
       restoreViewDraft(el, draft);
       S.viewDirty = true;
@@ -716,7 +719,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       const section = document.getElementById(id);
       if (section) section.open = true;
     }
-    if (S.view === 'extras') updateHardlinkPreview();
     S.renderedView = S.view;
   }
 
@@ -1146,10 +1148,9 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     return Math.max(-999, Math.min(999, Math.trunc(Number(raw) || 0)));
   }
 
-  function extraLibraryState(defaultDest) {
-    const form = $('#extra-form');
-    const dest = $('#h-dest', form)?.value.trim() ?? defaultDest;
-    return $('#h-enabled', form)?.checked === false || !($('#x-library', form)?.value || dest) ? '未启用' : '下载后自动入库';
+  function extraLibraryState(form) {
+    const dest = $('#h-dest', form).value.trim();
+    return !$('#h-enabled', form).checked || !($('#x-library', form)?.value || dest) ? '未启用' : '下载后自动入库';
   }
 
   function selectedLibrary(id) {
@@ -1230,7 +1231,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function updateHardlinkPreview() {
     const form = $('#extra-form');
     if (!form) return;
-    $('#extra-library-state', form).textContent = extraLibraryState();
+    $('#extra-library-state', form).textContent = extraLibraryState(form);
     const downloadLibrary = selectedLibrary($('#x-download-library', form)?.value);
     const downloadInput = $('#f-savepath', form);
     downloadInput.hidden = !!downloadLibrary;
@@ -1285,9 +1286,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
   }
 
-  function initExtrasForm() {
-    const form = $('#extra-form');
-    if (form) $('#h-dest', form).value = S.data.hardlink?.defaultDest || '';
+  function openExtraForm(trigger) {
+    if (S.extraSubmitting) {
+      toast('补番任务正在提交', 'info');
+      return;
+    }
+    const layer = openModal(extraFormHTML(S.data.paths, seriesOptions(S.data), S.data.hardlink), 'extra-compose', { returnFocus: trigger });
+    const form = $('#extra-form', layer);
+    $('#h-dest', form).value = S.data.hardlink?.defaultDest || '';
+    if (S.extraDraft) {
+      restoreViewDraft(form, S.extraDraft);
+      S.modalEdited = true;
+    }
+    updateHardlinkPreview();
   }
 
   function readFileBase64(file) {
@@ -1300,7 +1311,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   }
 
   async function submitExtras(form) {
+    if (S.extraSubmitting) return;
+    S.extraSubmitting = true;
     const btn = form.querySelector('button[type="submit"]');
+    const body = $('.modal-body', form);
+    body.inert = true;
     await withBusy(btn, async () => {
       const sources = extraSources(form);
       if (!sources.length) {
@@ -1338,27 +1353,35 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         }
       }
       const ok = sources.length - failed.length;
+      const open = $('#extra-form') === form;
       if (ok) toast(`已提交 ${ok} 个补番任务`, 'success');
       if (errors.length) toast(errors.slice(0, 2).join('；'), 'error', `有 ${errors.length} 个失败`);
       if (!errors.length) {
         S.extraSeasons.clear();
-        S.viewDirty = false;
-        delete S.drafts.extras;
-      } else if (ok && form.isConnected) {
-        const files = new DataTransfer();
-        failed.filter((source) => source.file).forEach((source) => files.items.add(source.file));
-        $('#x-files', form).files = files.files;
-        $('#x-magnets', form).value = failed.filter((source) => source.magnet).map((source) => source.magnet).join('\n');
+        S.extraDraft = null;
+        if (open) closeModal({ discardExtraDraft: true });
+      } else if (ok) {
+        const draft = open ? captureViewDraft(form) : S.extraDraft;
+        const files = failed.filter((source) => source.file).map((source) => source.file);
+        const magnets = failed.filter((source) => source.magnet).map((source) => source.magnet).join('\n');
         S.extraSeasons = new Map(failed.map(({ key, season }) => [key, season]));
-        if (failed.length === 1) {
-          $('#h-season', form).value = failed[0].season;
-          $('#f-name', form).value = '';
+        for (const field of draft?.fields || []) {
+          if (field.id === 'x-files') field.files = files;
+          if (field.id === 'x-magnets') field.value = magnets;
+          if (failed.length === 1 && field.id === 'h-season') field.value = String(failed[0].season);
+          if (failed.length === 1 && field.id === 'f-name') field.value = '';
         }
-        updateHardlinkPreview();
+        if (open && draft) {
+          restoreViewDraft(form, draft);
+          S.modalEdited = true;
+          updateHardlinkPreview();
+        }
       }
-      await refresh();
+      await refresh({ soft: true });
       if (ok) await refreshExtrasStatus(null, true);
     });
+    body.inert = false;
+    S.extraSubmitting = false;
   }
 
   async function refreshExtrasStatus(btn, silent) {
@@ -1420,15 +1443,17 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       try {
         const r = await api('hardlink', { method: 'PUT', body: payload });
         if (r && r.hardlink) {
-          const target = $('#h-dest');
-          if (target && !$('#x-library')?.value && target.value.trim() === (S.data.hardlink?.defaultDest || '')) {
+          const draft = S.extraDraft?.fields;
+          const target = draft?.find((field) => field.id === 'h-dest');
+          if (target && !draft.find((field) => field.id === 'x-library')?.value
+            && target.value.trim() === (S.data.hardlink?.defaultDest || '')) {
             target.value = r.hardlink.defaultDest;
-            updateHardlinkPreview();
           }
           S.data.hardlink = r.hardlink;
         }
         toast('全局入库设置已保存', 'success');
-        await refresh();
+        if ($('#hardlink-form') === form) closeModal();
+        await refresh({ soft: true });
       } catch (e) {
         toast(e.message, 'error');
       }
@@ -2065,38 +2090,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         </div>
       </div>
 
-      <div class="notice" style="margin-bottom:16px">
-        ${icon('info')}
-        <div>
-          追番地址 = <strong>内置站点</strong> + <strong>路径</strong>。例如
-          <code>https://mikanime.tv</code> + <code>RSS/Bangumi?bangumiId=3870&amp;subgroupid=203</code>
-          <button class="btn btn-sm" style="margin-left:8px" data-action="copy" data-copy="https://mikanime.tv/RSS/Bangumi?bangumiId=3870&amp;subgroupid=203">${icon('copy')}复制示例</button>
-        </div>
-      </div>
-
-      <div class="library-grid">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">内置站点</div>
-            </div>
-          </div>
-          <div class="card-body" style="padding-top:12px">
-            <div class="preset-list">${d.bases.map((b) => {
-    const used = d.subs.filter((s) => s.baseId === b.id).length;
-    return `
-                <div class="preset-item">
-                  <span class="preset-icon">${icon('server', 15)}</span>
-                  <div class="preset-main">
-                    <div class="preset-name">${esc(b.name)} ${used ? `<span class="chip accent">${used} 个追番</span>` : ''}</div>
-                    <div class="preset-value" title="${esc(b.url)}">${esc(b.url)}</div>
-                    ${b.note ? `<div class="preset-meta">${esc(b.note)}</div>` : ''}
-                  </div>
-                </div>`;
-  }).join('')}</div>
-          </div>
-        </div>
-
+      <div class="stack">
         <div class="card">
           <div class="card-head">
             <div>
@@ -2126,7 +2120,36 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
                 </div>`;
   }).join('')}</div>` : `
               <div class="qb-empty">还没有媒体库预设<br><button class="btn btn-sm" style="margin-top:10px" data-action="open-path">${icon('plus')}添加第一个</button></div>`}
-            <div class="field-hint" style="margin-top:12px">媒体库的根目录用于浏览，入库布局随番剧和季号展开。下载目录也可单独关联。</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">内置站点</div>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:12px">
+            <div class="preset-list">${d.bases.map((b) => {
+    const used = d.subs.filter((s) => s.baseId === b.id).length;
+    return `
+                <div class="preset-item">
+                  <span class="preset-icon">${icon('server', 15)}</span>
+                  <div class="preset-main">
+                    <div class="preset-name">${esc(b.name)} ${used ? `<span class="chip accent">${used} 个追番</span>` : ''}</div>
+                    <div class="preset-value" title="${esc(b.url)}">${esc(b.url)}</div>
+                    ${b.note ? `<div class="preset-meta">${esc(b.note)}</div>` : ''}
+                  </div>
+                </div>`;
+  }).join('')}</div>
+            <div class="notice" style="margin-top:14px">
+              ${icon('info')}
+              <div>
+                追番地址 = <strong>内置站点</strong> + <strong>路径</strong>。例如
+                <code>https://mikanime.tv</code> + <code>RSS/Bangumi?bangumiId=3870&amp;subgroupid=203</code>
+                <button class="btn btn-sm" style="margin-left:8px" data-action="copy" data-copy="https://mikanime.tv/RSS/Bangumi?bangumiId=3870&amp;subgroupid=203">${icon('copy')}复制示例</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>`;
@@ -2149,7 +2172,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         </div>
       </div>
 
-      <div class="conn-grid">
+      <div class="stack">
         <div class="card conn-card">
           <div class="card-head">
             <div>
@@ -2566,6 +2589,12 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       case 'extras-status':
         await refreshExtrasStatus(el);
         break;
+      case 'extra-create':
+        openExtraForm(el);
+        break;
+      case 'extra-global-settings':
+        openModal(extraSettingsHTML(S.data.hardlink), 'extra-settings', { returnFocus: el });
+        break;
       case 'extra-delete':
         await deleteExtra(id, false);
         break;
@@ -2932,6 +2961,8 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function syncLock() {
     const locked = !!($('#modal-root')?.children.length || $('#drawer-root')?.children.length);
     document.body.classList.toggle('locked', locked);
+    const shell = $('.shell');
+    if (shell) shell.inert = !!$('#modal-root .extra-modal');
   }
 
   /* 弹层的历史占位记录。
@@ -3039,7 +3070,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (isRefresh) layer?.classList.add('layer-present');
     syncLock();
     setTimeout(() => {
-      if (root.firstElementChild !== layer) return;
+      if (root.firstElementChild !== layer || layer?.contains(document.activeElement)) return;
       const focus = root.querySelector('input:not([type=checkbox]), textarea');
       if (focus) focus.focus();
     }, 40);
@@ -3081,6 +3112,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   function closeModal(opts) {
     const returnFocus = S.modal?.returnFocus;
+    if (S.modal?.type === 'extra-compose' && S.modalEdited && !opts?.discardExtraDraft) {
+      const form = $('#extra-form');
+      if (form) S.extraDraft = captureViewDraft(form);
+    }
     const wasOpen = removeLayer($('#modal-root'), opts?.animate !== false);
     S.modal = null;
     S.modalEdited = false;
