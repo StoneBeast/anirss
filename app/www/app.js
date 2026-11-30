@@ -240,7 +240,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       try { localStorage.setItem('anirss-theme', next); } catch { /* ignore */ }
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', next === 'light' ? '#f4f7fb' : '#070b11');
+    if (meta) meta.setAttribute('content', next === 'light' ? '#fff4e7' : '#18132b');
     const btn = $('#theme-toggle');
     if (btn) {
       btn.innerHTML = icon(next === 'light' ? 'moon' : 'sun', 17);

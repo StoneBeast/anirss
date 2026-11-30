@@ -4,7 +4,7 @@
     const theme = saved === 'dark' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f7fb' : '#070b11');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#fff4e7' : '#18132b');
   } catch (e) {
     document.documentElement.setAttribute('data-theme', 'light');
   }
