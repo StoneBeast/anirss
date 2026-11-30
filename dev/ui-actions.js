@@ -725,18 +725,23 @@ async function main() {
         const title = header.querySelector('h1');
         const bounds = header.getBoundingClientRect();
         const actions = [...header.querySelectorAll('.page-actions > *')].map((action) => action.getBoundingClientRect());
+        const settingsCards = [...document.querySelectorAll('#view:is([data-view="library"], [data-view="connection"]) > .stack > .card')];
         return {
           title: title.textContent, top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height,
           font: getComputedStyle(title).fontSize, icon: header.querySelector('.page-icon').offsetWidth,
           actionsFit: actions.every((action) => action.left >= bounds.left && action.right <= bounds.right && action.bottom <= bounds.bottom),
           actionRows: new Set(actions.map((action) => action.top)).size,
+          settingsAligned: settingsCards.every((card) => {
+            const { left, width } = card.getBoundingClientRect();
+            return left === bounds.left && width === bounds.width;
+          }),
         };
       })()`));
     }
     const [first] = headers;
     ok(`${width}px 七个页面的页头对齐且操作区完整`, headers.every((header, i) =>
       header.title === [...pageTitles.values()][i] && header.top === first.top && header.left === first.left && header.width === first.width
-      && header.font === first.font && header.icon === first.icon && header.actionsFit && header.actionRows <= 1
+      && header.font === first.font && header.icon === first.icon && header.actionsFit && header.actionRows <= 1 && header.settingsAligned
       && (width < 600 || header.height === first.height)), JSON.stringify(headers));
   }
   await click('#nav a[data-nav="library"]', 350);

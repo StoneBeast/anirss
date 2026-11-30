@@ -1270,7 +1270,6 @@ svg { display: block; }
 
 /* ---------------- Connection / library ---------------- */
 
-.view:is([data-view='library'], [data-view='connection']) > .stack { max-inline-size: 1040px; margin-inline: auto; }
 .conn-card .card-body { padding-top: 14px; }
 .conn-result { margin-top: 14px; border: 1px solid var(--line-soft); border-radius: 11px; padding: 13px 14px; background: rgb(0, 0, 0, 0.14); }
 .conn-result.ok { border-color: rgb(60, 224, 161, 0.22); background: rgb(60, 224, 161, 0.045); }
