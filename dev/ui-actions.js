@@ -711,6 +711,36 @@ async function main() {
   await click('[data-action="set-default-download"][data-id=""]', 350);
   ok('取消默认下载预设后恢复 qBittorrent 默认目录', !(await state()).paths.some((entry) => entry.isDefault));
 
+  const pageTitles = new Map([
+    ['overview', '总览'], ['subs', '追番'], ['extras', '补番'], ['downloads', '下载记录'],
+    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '连接设置'],
+  ]);
+  for (const width of [1440, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 });
+    const headers = [];
+    for (const route of pageTitles.keys()) {
+      await click(`#nav a[data-nav="${route}"]`, 350);
+      headers.push(await ev(`(() => {
+        const header = document.querySelector('#view > header.page-head');
+        const title = header.querySelector('h1');
+        const bounds = header.getBoundingClientRect();
+        const actions = [...header.querySelectorAll('.page-actions > *')].map((action) => action.getBoundingClientRect());
+        return {
+          title: title.textContent, top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height,
+          font: getComputedStyle(title).fontSize, icon: header.querySelector('.page-icon').offsetWidth,
+          actionsFit: actions.every((action) => action.left >= bounds.left && action.right <= bounds.right && action.bottom <= bounds.bottom),
+          actionRows: new Set(actions.map((action) => action.top)).size,
+        };
+      })()`));
+    }
+    const [first] = headers;
+    ok(`${width}px 七个页面的页头对齐且操作区完整`, headers.every((header, i) =>
+      header.title === [...pageTitles.values()][i] && header.top === first.top && header.left === first.left && header.width === first.width
+      && header.font === first.font && header.icon === first.icon && header.actionsFit && header.actionRows <= 1
+      && (width < 600 || header.height === first.height)), JSON.stringify(headers));
+  }
+  await click('#nav a[data-nav="library"]', 350);
+
   for (const width of [320, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
     const navs = await ev(`Array.from(document.querySelectorAll('#nav a')).map((a) => {

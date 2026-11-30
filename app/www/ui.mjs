@@ -53,6 +53,19 @@ export function icon(name, size, cls) {
   return `<svg class="${cls || ''}" width="${size || 18}" height="${size || 18}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
+export function pageHeader({ title, iconName, description, actions }) {
+  return `<header class="page-head">
+    <div class="page-heading">
+      <span class="page-icon">${icon(iconName, 21)}</span>
+      <div>
+        <h1 class="page-title">${esc(title)}</h1>
+        ${description ? `<p class="page-sub">${esc(description)}</p>` : ''}
+      </div>
+    </div>
+    ${actions ? `<div class="page-actions">${actions}</div>` : ''}
+  </header>`;
+}
+
 export function esc(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

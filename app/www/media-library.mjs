@@ -1,4 +1,4 @@
-import { esc, icon } from './ui.mjs';
+import { esc, icon, pageHeader } from './ui.mjs';
 import { openMediaDirectoryPicker } from './media-directory-picker.mjs';
 import { defaultDownloadId, libraryOptions, previewLibraryFields } from './library-fields.mjs';
 import { createMediaTools } from './media-tools.mjs';
@@ -256,8 +256,8 @@ export function createMediaLibrary(api, modal) {
   function mount(root, getPaths) {
     const paths = getPaths();
     const downloadOptions = libraryOptions(paths, defaultDownloadId(paths));
-    root.innerHTML = `<div id="media-library" class="media-library">
-      <header class="media-heading"><h1 class="page-title">管理媒体库</h1><p class="page-sub">${tools[active][1]}</p></header>
+    root.innerHTML = `${pageHeader({ title: '管理媒体库', iconName: 'nav-library', description: tools[active][1] })}
+    <div id="media-library" class="media-library">
       <form class="media-panel field" id="default-download-form">
         <label class="field-label" for="media-default-download">默认下载目录</label>
         <div class="input-group">

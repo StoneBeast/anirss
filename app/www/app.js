@@ -1,4 +1,4 @@
-import { esc, fmtBytes, fmtDate, fmtSpeed, icon, relTime, untilTime } from './ui.mjs';
+import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
 import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
@@ -743,12 +743,9 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const d = S.data;
     const st = d.stats;
     const verified = !!((d.qb.lastTest && d.qb.lastTest.ok) || d.qb.verifiedAt);
-    const heroTitle = st.subs > 0
-      ? `${st.enabled || st.subs} 个追番正在自动守候`
-      : '把 RSS 追番变成 qBittorrent 下载任务';
-    const heroSub = st.subs > 0
-      ? '新条目出现后按正则筛选，自动提交到 qBittorrent。下载目录、分类和标签可按追番单独配置。'
-      : '选内置站点（蜜柑计划 / 境外），填入追番路径，用正则筛选标题，并按媒体库预设下载。';
+    const summary = st.subs
+      ? st.enabled ? `${fmtCount(st.enabled)} 个追番已启用自动检查` : '当前没有启用的追番。'
+      : '添加第一个追番，开始自动检查 RSS。';
     const recent = (d.downloads || []).slice(0, 6);
     const upcoming = d.subs
       .filter((s) => s.enabled)
@@ -756,27 +753,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       .slice(0, 5);
 
     return `
-      <section class="hero">
-        <div class="hero-main">
-          <div class="hero-kicker"><span class="dot green"></span> RSS · FILTER · QBITTORRENT</div>
-          <h1 class="hero-title">${esc(heroTitle)}</h1>
-          <p class="hero-sub">${esc(heroSub)}</p>
-          <div class="hero-actions">
-            <button class="btn btn-primary btn-lg" data-action="open-sub">${icon('plus')}新增追番</button>
-            <a class="btn btn-lg" href="#/library">${icon('folder')}站点与媒体库</a>
-          </div>
-        </div>
-        <div class="hero-side">
-          <div class="hero-metric">
-            <strong>${fmtCount(st.downloadsToday)}</strong>
-            <small>今日已提交</small>
-          </div>
-          <div class="hero-metric">
-            <strong>${fmtCount(st.enabled)}</strong>
-            <small>启用追番</small>
-          </div>
-        </div>
-      </section>
+      ${pageHeader({
+    title: '总览', iconName: 'nav-overview', description: summary,
+    actions: `<button class="btn btn-primary" type="button" data-action="open-sub">${icon('plus')}新增追番</button>
+      <a class="btn" href="#/library">${icon('folder')}站点与媒体库</a>`,
+  })}
 
       ${renderSetup(verified)}
 
@@ -988,15 +969,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     else if (S.subFilter === 'error') list = list.filter((s) => s.lastCheck && !s.lastCheck.ok);
 
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">追番</h1>
-        </div>
-        <div class="page-actions">
-          <button class="btn" data-action="open-search">${icon('search')}搜索番剧</button>
-          <button class="btn btn-primary" data-action="open-sub">${icon('plus')}新增追番</button>
-        </div>
-      </div>
+      ${pageHeader({
+    title: '追番', iconName: 'nav-subs', description: `共 ${fmtCount(d.subs.length)} 个追番 · ${fmtCount(d.stats.due)} 个等待检查`,
+    actions: `<button class="btn btn-primary" type="button" data-action="open-sub">${icon('plus')}新增追番</button>
+      <button class="btn" type="button" data-action="open-search">${icon('search')}搜索番剧</button>`,
+  })}
 
       <div class="toolbar">
         <div class="filters">
@@ -1007,7 +984,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
             <button class="view-btn ${S.subView === 'grid' ? '' : 'active'}" type="button" data-action="sub-view" data-view="list" title="列表视图">${icon('list', 15)}</button>
             <button class="view-btn ${S.subView === 'grid' ? 'active' : ''}" type="button" data-action="sub-view" data-view="grid" title="封面视图">${icon('grid', 15)}</button>
           </div>
-          <div class="small faint">共 ${d.subs.length} 个追番 · ${d.stats.due} 个等待检查</div>
         </div>
       </div>
 
@@ -1995,15 +1971,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const failed = all.filter((x) => x.status === 'failed').length;
 
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">下载记录</h1>
-          <p class="page-sub">「已提交」表示 qBittorrent 已接受任务，实际下载进度请在 qBittorrent 查看</p>
-        </div>
-        <div class="page-actions">
-          ${all.length ? `<button class="btn btn-danger" data-action="clear-downloads">${icon('trash')}清空记录</button>` : ''}
-        </div>
-      </div>
+      ${pageHeader({
+    title: '下载记录', iconName: 'nav-downloads', description: '「已提交」表示 qBittorrent 已接收任务。下载进度请在 qBittorrent 查看。',
+    actions: all.length ? `<button class="btn btn-danger" type="button" data-action="clear-downloads">${icon('trash')}清空记录</button>` : '',
+  })}
 
       <div class="toolbar">
         <div class="filters">
@@ -2084,11 +2055,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   function viewLibrary() {
     const d = S.data;
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">站点与媒体库</h1>
-        </div>
-      </div>
+      ${pageHeader({ title: '站点与媒体库', iconName: 'folder', description: '媒体库预设可用于下载和入库。' })}
 
       <div class="stack">
         <div class="card">
@@ -2166,11 +2133,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const resultHTML = connResultHTML();
     const proxyResultHTML = proxyResultBlock();
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">连接设置</h1>
-        </div>
-      </div>
+      ${pageHeader({ title: '连接设置', iconName: 'nav-connection', description: '验证 qBittorrent WebUI 连接后即可提交下载任务。' })}
 
       <div class="stack">
         <div class="card conn-card">
