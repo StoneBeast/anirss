@@ -248,11 +248,17 @@ async function main() {
   await sleep(900);
   const extrasTitle = await ev("document.querySelector('.page-title')?.textContent || ''");
   ok('补番页面可打开', extrasTitle.trim() === '补番', extrasTitle);
-  ok('补番默认收起可选设置和卡片详情', await ev("!document.querySelector('#view details[open]')"));
+  const recordsBefore = await ev("document.querySelector('.extra-records').getBoundingClientRect().toJSON()");
+  ok('补番默认显示记录，添加与设置从页面操作打开', await ev("!document.querySelector('#extra-form, #hardlink-form') && !!document.querySelector('.extra-records')"));
+  await click('[data-action="extra-create"]');
+  ok('新增补番在弹窗中打开，选项默认收起', await ev("!!document.querySelector('#modal-root #extra-form') && !document.querySelector('#extra-form details[open]')"));
   await click('#extra-library-options > summary');
+  await click('#extra-download-options > summary');
+  const recordsAfter = await ev("document.querySelector('.extra-records').getBoundingClientRect().toJSON()");
+  ok('展开表单时记录区域位置与宽度保持一致',
+    recordsBefore.left === recordsAfter.left && recordsBefore.top === recordsAfter.top && recordsBefore.width === recordsAfter.width);
 
   // 8a. 硬链接：设置保存 + 下载完成后自动生成 + 手动重跑
-  ok('补番页有硬链接设置', await ev("!!document.querySelector('#hardlink-form')") === true);
   ok('入库目录可复用媒体库预设', await ev(`(() => {
     const sel = document.querySelector('#x-library');
     return !!sel && Array.from(sel.options).some((o) => o.textContent.includes('番剧季度模板'));
@@ -268,7 +274,9 @@ async function main() {
   })()`);
   ok('媒体库预设按名称和季号预览', /动画/.test(presetPreview) && /Season 1/.test(presetPreview), presetPreview);
   const frierenId = ((await state()).extras || []).find((x) => x.hash === 'e2'.padEnd(40, '1')).id;
-  await click('#extra-global-settings > summary');
+  await click('#extra-form [data-action="close-modal"]');
+  await click('[data-action="extra-global-settings"]');
+  ok('全局入库设置单独打开', await ev("!!document.querySelector('#modal-root #hardlink-form') && !document.querySelector('#extra-form')"));
   await setValue('#hl-video-exts', 'mkv,mp4');
   await setValue('#hl-sub-exts', 'ass,srt');
   await setValue('#hl-rename-pattern', '${name} - E${episode2}');
@@ -315,8 +323,7 @@ async function main() {
   ok('改目录后重新硬链接成功', fs.existsSync(path.join(movedRoot, '葬送的芙莉莲', 'Season 2', FRIEREN_FILE)),
     path.join(movedRoot, '葬送的芙莉莲', 'Season 2', FRIEREN_FILE));
 
-  const firstExtraCardTitle = await ev("document.querySelector('#view .card-title')?.textContent.trim()");
-  ok('补番页首张卡片为新增补番', firstExtraCardTitle === '新增补番', firstExtraCardTitle);
+  await click('[data-action="extra-create"]');
   const extraHash = 'f'.repeat(40);
   const uiHlDest = path.join(DEMO_DATA, 'library-ui');
   await setValue('#x-magnets', `magnet:?xt=urn:btih:${extraHash}&dn=UI+Extra+Test`);
@@ -329,6 +336,7 @@ async function main() {
   await setValue('#h-voffset', '12');
   await setValue('#h-soffset', '0');
   await click('#extra-form button[type="submit"]', 1600);
+  ok('提交成功后关闭弹窗并返回记录', await ev("!document.querySelector('#extra-form') && !!document.querySelector('.extra-records')"));
   st = await state();
   const extraRec = (st.extras || []).find((x) => x.name === 'UI 补番测试');
   ok('补番记录已创建', !!extraRec && extraRec.ok === true, JSON.stringify(extraRec));
@@ -360,6 +368,7 @@ async function main() {
   ok('重新开启硬链接生效', !!offRec && offRec.hardlink.enabled === true, JSON.stringify(offRec && offRec.hardlink));
 
   // 8b. 提交成功后表单清空，避免重复提交
+  await click('[data-action="extra-create"]');
   const clearedAfterSubmit = await ev(`(() => ({
     magnets: document.querySelector('#x-magnets') ? document.querySelector('#x-magnets').value : '',
     name: document.querySelector('#f-name') ? document.querySelector('#f-name').value : '',
@@ -416,6 +425,7 @@ async function main() {
   await sleep(700);
   await ev("location.hash = '#/extras'");
   await sleep(1200);
+  await click('[data-action="extra-create"]');
   const keptDraft = await ev(`(() => ({
     magnets: document.querySelector('#x-magnets') ? document.querySelector('#x-magnets').value : '',
     name: document.querySelector('#f-name') ? document.querySelector('#f-name').value : '',
@@ -436,6 +446,7 @@ async function main() {
   await sleep(700);
   await ev("location.hash = '#/extras'");
   await sleep(1200);
+  await click('[data-action="extra-create"]');
   const freshForm = await ev(`(() => ({
     magnets: document.querySelector('#x-magnets') ? document.querySelector('#x-magnets').value : '',
     name: document.querySelector('#f-name') ? document.querySelector('#f-name').value : '',
@@ -485,8 +496,9 @@ async function main() {
   ok('后台轮询不清空未提交输入', afterPoll.magnets.includes('c'.repeat(40)), afterPoll.magnets);
   await ev('(() => { const el = document.querySelector(\'#x-magnets\'); if (el) { el.value=\'\'; el.dispatchEvent(new Event(\'input\',{bubbles:true})); } return true; })()');
 
+  await click('#extra-form [data-action="close-modal"]');
   await click('[data-action="extras-status"]', 1200);
-  ok('补番状态刷新后保留展开的详情', await ev(`document.querySelector('#extra-details-${extraRec.id}')?.open === true`));
+  ok('切页和刷新状态后保留展开的补番详情', await ev(`document.querySelector('#extra-details-${extraRec.id}')?.open === true`));
   await click(`[data-action="extra-delete"][data-id="${extraRec.id}"]`, 400);
   await click('[data-action="confirm-yes"]', 900);
   st = await state();
@@ -641,6 +653,7 @@ async function main() {
   ok('改名的续作仍能下载到已有系列', trackPreview === path.join(routeRoot, 'abcd', 'Season 2'), trackPreview);
   await click('[data-action="close-modal"]', 250);
   await click('#nav a[data-nav="extras"]', 350);
+  await click('[data-action="extra-create"]');
   ok('新增补番默认选择下载预设，入库预设可独立设置', await ev(`
     document.querySelector('#x-download-library').value === ${JSON.stringify(route.path.id)} && !document.querySelector('#x-library').value`));
   await setValue('#x-library', route.path.id);
@@ -677,6 +690,22 @@ async function main() {
     ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
       navs.every((n) => n.right <= width && n.left >= 0 && n.labelVisible), JSON.stringify(navs));
     ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
+    await click('#nav a[data-nav="extras"]', 250);
+    await click('[data-action="extra-create"]', 300);
+    const modalLayout = await ev(`(async () => {
+      const form = document.querySelector('#extra-form');
+      for (const section of form.querySelectorAll('details')) section.open = true;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const body = form.querySelector('.modal-body');
+      const footer = form.querySelector('.modal-foot').getBoundingClientRect();
+      return { left: form.getBoundingClientRect().left, right: form.getBoundingClientRect().right,
+        bottom: footer.bottom, clientHeight: body.clientHeight, scrollHeight: body.scrollHeight };
+    })()`);
+    ok(`${width}px 全部选项展开时表单可滚动且提交按钮仍可见`,
+      modalLayout.left >= 0 && modalLayout.right <= width && modalLayout.bottom <= 844
+      && modalLayout.scrollHeight > modalLayout.clientHeight, JSON.stringify(modalLayout));
+    await click('#extra-form [data-action="close-modal"]', 250);
+    await click('#nav a[data-nav="library"]', 250);
   }
 
   console.log(`\n交互测试全部通过：${pass.length} 项`);
