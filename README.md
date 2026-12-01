@@ -1,8 +1,6 @@
 # AniRSS · 追番台
 
-AniRSS 是一个自托管的 RSS 追番工具：选内置站点、填追番路径拼出 RSS，用正则筛出想要的标题，把新出现的条目交给 qBittorrent 下载；下载完还能挑出正片和字幕，整理进媒体库。
-
-只用 Node.js 内置模块，没有 npm 依赖，Node 18 以上就能跑。
+AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内置蜜柑计划站点搜索与正则筛选，自动将新剧集提交给 qBittorrent 下载，并提供磁力/种子补番、外挂字幕库、硬链接自动入库与独立的本地媒体库整理。
 
 ![version](https://img.shields.io/badge/version-1.15.0-2f81f7)
 ![node](https://img.shields.io/badge/node-%E2%89%A518-3c873a)
@@ -10,16 +8,43 @@ AniRSS 是一个自托管的 RSS 追番工具：选内置站点、填追番路�
 ![platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-6f42c1)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 
+[功能](#功能) · [界面预览](#界面预览) · [前置条件与限制](#前置条件与限制) · [安装](#安装) · [使用](#使用) · [数据与安全](#数据与安全) · [开发](#开发) · [问题反馈与贡献](#问题反馈与贡献)
+
 ![总览](docs/overview.png)
 
 ## 功能
 
-- 自动追番：定时抓取 RSS / Atom，按包含、排除正则筛选，只提交新条目
-- 站点搜索：在内置的蜜柑计划站点里搜番剧，选好番剧和字幕组后自动填上追番地址
-- 补番：磁力链接或 `.torrent` 单次下载，和追番共用媒体库预设
-- 硬链接整理：下载完成后挑出正片和字幕，按季平铺到媒体库，源文件继续做种
-- 外挂字幕：批量上传字幕或压缩包，也可以贴直链让应用自己抓
-- 媒体库目录模板、集数识别、HTTP / SOCKS5 代理、列表与封面两种视图
+- **自动追番与逐条控制**：定时抓取 RSS / Atom，按包含、排除正则筛选并自动提交新条目；预览抽屉内可逐条下载、跳过此条、恢复下载或重新下载，也支持补下现有匹配
+- **站点搜索**：内置蜜柑计划（境内 / 境外）站点，两段式快速返回搜索结果，展示发布组真实集数、单集体积范围与合集合计大小，选中后自动填好追番地址
+- **补番与硬链接入库**：支持磁力链接或 `.torrent` 批量/单次下载，独立设置下载目录与入库预设（可逐条指定季号）；下载完成后自动挑出正片和字幕按季平铺硬链接到媒体库，支持集数偏移与按集数重命名，源文件继续做种
+- **外挂字幕库**：批量上传字幕/字体文件或 zip / tar / tar.gz 压缩包（兼容 GBK 中文文件名），也支持贴直链自动抓取，按集数配对并随剧集自动重命名
+- **管理媒体库**：独立的本地整理页，支持无下载器直接扫描本地目录硬链接入库、导入外挂字幕，以及按集数或正则表达式（实时预览 + 捕获组）批量重命名
+- **统一媒体库预设**：在「站点与媒体库」维护根目录与存放布局（如 `${series}/Season ${season}`），追番、补番与本地整理共用，支持设置默认下载目录与 fnOS 授权目录浏览
+- **界面与体验**：支持**漫画 / 经典**双界面风格与浅色 / 深色主题独立切换，追番支持列表与封面两种视图；支持 HTTP / SOCKS5 网络代理及配置导入导出（不含明文密码）
+
+## 界面预览
+
+| 追番（封面视图） | 预览抽屉与逐条控制 |
+| --- | --- |
+| ![追番封面视图](docs/sub-grid.png) | ![预览抽屉](docs/drawer.png) |
+| **站点搜索** | **补番与自动入库** |
+| ![站点搜索](docs/search.png) | ![补番](docs/extras.png) |
+| **管理媒体库** | **漫画深色主题** |
+| ![管理媒体库](docs/media-library.png) | ![漫画深色](docs/overview-dark.png) |
+
+<details>
+<summary>查看经典界面风格</summary>
+
+![经典风格总览](docs/overview-classic.png)
+
+</details>
+
+## 前置条件与限制
+
+- **运行前提**：需要已部署并开启 WebUI 的 **qBittorrent**；本机运行需 **Node.js ≥ 18**（fnOS 由应用中心自动安装 `nodejs_v24`，Docker 镜像已内置运行环境）。
+- **下载器范围**：目前仅支持 qBittorrent，暂不支持 Transmission、Aria2 等其他下载器。
+- **站点搜索范围**：内置站点搜索仅支持蜜柑计划（`mikanime.tv` / `mikanani.me`）；其他 RSS / Atom 源可手动切换「完整 URL」直接订阅。
+- **硬链接与安全边界**：硬链接要求下载目录与媒体库位于同一文件系统（不支持跨盘或 SMB/CIFS 挂载）；应用无内置登录鉴权，请仅在可信内网使用或通过反向代理加认证。
 
 ## 安装
 
@@ -31,9 +56,11 @@ AniRSS 是一个自托管的 RSS 追番工具：选内置站点、填追番路�
 
 ### 本机运行
 
-需要 Node.js 18 或更新版本。
+需要 Node.js 18 或更新版本。先克隆仓库（或从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载发布包并解压）：
 
 ```bash
+git clone https://github.com/StoneBeast/anirss.git && cd anirss
+
 # Windows：双击 start.cmd，或
 node app/server/index.js
 
@@ -85,7 +112,7 @@ docker run -d --name anirss \
 
 打开 `http://<NAS-IP>:8777/`。
 
-要用补番硬链接 / 字幕入库，再把 qBittorrent 的下载目录和媒体库挂进来。**容器内路径必须和 qB 里看到的保存路径逐字符一致**（下面按 qB 用宿主机路径举例；qB 容器内是 `/downloads` 就把冒号右边换成 `/downloads`，详见第 5 节）：
+要用补番硬链接、字幕入库或管理媒体库，再把 qBittorrent 的下载目录和媒体库挂进来。**容器内路径必须和 qB 里看到的保存路径逐字符一致**（下面按 qB 用宿主机路径举例；qB 容器内是 `/downloads` 就把冒号右边换成 `/downloads`，详见第 5 节）：
 
 ```bash
 docker run -d --name anirss \
@@ -105,7 +132,7 @@ docker run -d --name anirss \
 
 #### 4. docker compose
 
-仓库根目录的 [docker-compose.yml](docker-compose.yml) 与上面的完整命令等价：
+仓库根目录的 [docker-compose.yml](docker-compose.yml) 默认只挂载 `./data:/data`（与上面的基础命令等价）；需要补番硬链接或连接宿主机 qB 时，取消文件内对应的卷挂载与 `extra_hosts` 注释即可（未克隆仓库可直接下载该文件）：
 
 ```bash
 docker compose pull
@@ -119,6 +146,9 @@ docker compose down          # 停服务；./data 里的配置和历史保留
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+<details>
+<summary>展开 Docker 进阶配置：目录映射规则、连接 qBittorrent、权限备份与自行构建</summary>
 
 #### 5. 目录映射：除了 `/data` 还要挂什么
 
@@ -161,27 +191,28 @@ docker compose pull && docker compose up -d
 - 升级：`docker compose pull && docker compose up -d`（或 `docker rm -f anirss` 后重新 `docker run`）。`/data` 是 bind mount，删容器不丢数据。
 - 卸载：`docker rm -f anirss` 只删容器，数据目录要自己删。
 
-#### 8. 自己构建 
+#### 8. 自己构建
 
 ```bash
 git clone https://github.com/StoneBeast/anirss.git && cd anirss
 docker build -t anirss:local .
 docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
-
 ```
 
 镜像内的 `ANIRSS_HOST=0.0.0.0`、`ANIRSS_PORT=8777`、`ANIRSS_DATA=/data` 已经设好；只改宿主机端口时动 `-p` 左侧即可，右侧容器端口和 `ANIRSS_PORT` 要保持一致。
 
+</details>
+
 ## 使用
 
-1. 「连接设置」里填 qBittorrent 的 WebUI 地址，保存并测试。
-2. 在「站点与媒体库」查看内置站点并维护媒体库预设。内置站点为蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`。
-3. 在「追番 → 新增追番」选择内置站点并填写追番路径，或切到「完整 URL」粘贴整条地址。也可设置包含 / 排除正则、下载目录和检查间隔。
-4. 之后应用按间隔自动检查并提交。卡片上可以暂停、立即检查、编辑，点开能看每条 RSS 为什么匹配、是否已提交。
+1. 在「连接设置」填好 qBittorrent 的 WebUI 地址，保存并测试；也可在此切换**漫画 / 经典**界面风格（顶栏按钮可单独切换浅色 / 深色主题）。
+2. 在「站点与媒体库」查看内置站点（蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`）并维护媒体库预设，可将常用预设设为默认下载目录。
+3. 在「追番」点「搜索番剧」选定番剧与字幕组自动填表，或点「新增追番」选择内置站点并填写路径（也可切到「完整 URL」粘贴整条地址），按需配置包含 / 排除正则、媒体库预设和检查间隔。
+4. 之后应用按间隔自动检查并提交。卡片上可暂停 / 启用、立即检查、编辑或「补下现有」；点开预览抽屉可查看每条 RSS 的匹配状态，并逐条「下载」「跳过此条」「恢复下载」或「重新下载」。
 
-默认只记录现有条目不补下历史；想补下时勾选「立即下载当前匹配的现有条目」，或在卡片上点「补下现有」。补番页粘贴磁力、上传种子即可单次下载。
+创建追番默认只记录现有条目、不补下历史；需要补下时可勾选「立即下载当前匹配的现有条目」，或在预览抽屉点「立即检查并下载」/ 卡片上点「补下现有」。在「补番」页点「新增补番」粘贴磁力链接或上传 `.torrent` 即可批量/单次下载并按需自动入库。
 
-可从「管理媒体库」直接整理已有的正片和外挂字幕。媒体库模板、正则写法、硬链接与字幕整理、旧版升级和常见问题见 [docs/USAGE.md](docs/USAGE.md)。
+如需整理已有本地文件，可直接进入「管理媒体库」执行本地入库、导入字幕或批量重命名。媒体库预设、正则写法、硬链接与字幕整理、旧版升级和常见问题见 [docs/USAGE.md](docs/USAGE.md)。
 
 ## 数据与安全
 
@@ -192,16 +223,18 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 ## 开发
 
 ```bash
-npm run verify          # 单元 + 烟测 + 性能 + 部署矩阵（真的打 FPK、解包、起服务）
+npm run verify          # 单元 + 烟测 + 性能 + 部署矩阵（零 npm 依赖，真的打 FPK、解包、起服务）
 npm run verify:all      # 再加浏览器交互（自动起演示实例与 headless Chrome）
-npm run lint            # 代码风格检查（ESLint + Stylelint，Node ≥ 20.19）
-node dev/demo.js        # 只想要一份演示数据时
+npm install && npm run lint  # 代码风格检查（仅 lint 需要 devDependencies，Node ≥ 20.19）
+node dev/demo.js        # 启动假 qB / 假 RSS 并生成演示配置（需按提示另起 app/server/index.js）
 ```
 
-部署矩阵覆盖 release / docker / FPK / 旧数据迁移四种形态，细节见
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+部署矩阵（覆盖 release / docker / FPK / 旧数据迁移）、打包流程、目录结构和后端接口清单见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
-打包、目录结构和接口清单见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+## 问题反馈与贡献
+
+- 遇到问题或有功能建议，请在 [GitHub Issues](https://github.com/StoneBeast/anirss/issues) 提交，附带运行形态（fnOS / Docker / 本机）、版本号与相关日志。
+- 欢迎提交 Pull Request：修改代码后请至少通过 `npm run verify`（涉及界面改动请额外运行 `npm run verify:all`），并确保符合 `npm run lint` 风格规范。
 
 ## License
 

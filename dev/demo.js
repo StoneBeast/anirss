@@ -13,6 +13,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, '..', 'work', 'anirss-demo-data');
+const COVER_DIR = path.join(ROOT, '..', 'work', 'demo-covers');
 const DOWNLOAD_DIR = path.join(DATA_DIR, 'downloads');
 const LIBRARY_DIR = path.join(DATA_DIR, 'library');
 const QB_PORT = 18080;
@@ -222,6 +223,18 @@ function coverSvg(label, color) {
   </svg>`;
 }
 
+function serveCover(res, key, label, color) {
+  const localFile = path.join(COVER_DIR, `${key}.jpg`);
+  if (fs.existsSync(localFile)) {
+    const buf = fs.readFileSync(localFile);
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length });
+    return res.end(buf);
+  }
+  const svg = coverSvg(label, color);
+  res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Content-Length': Buffer.byteLength(svg) });
+  return res.end(svg);
+}
+
 async function startRss() {
   return startServer((req, res) => {
     const u = new URL(req.url, `http://127.0.0.1:${RSS_PORT}`);
@@ -310,14 +323,16 @@ async function startRss() {
       </body></html>`, 200, { 'Content-Type': 'text/html; charset=utf-8' });
     }
     if (u.pathname === '/cover/frieren.svg') {
-      const svg = coverSvg('芙莉莲', '#5b7cfa');
-      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Content-Length': Buffer.byteLength(svg) });
-      return res.end(svg);
+      return serveCover(res, 'frieren', '芙莉莲', '#5b7cfa');
     }
     if (u.pathname === '/cover/kusuriya.svg') {
-      const svg = coverSvg('药屋少女', '#2fa8a0');
-      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Content-Length': Buffer.byteLength(svg) });
-      return res.end(svg);
+      return serveCover(res, 'kusuriya', '药屋少女', '#2fa8a0');
+    }
+    if (u.pathname === '/cover/movie.svg') {
+      return serveCover(res, 'movie', '剧场版', '#7c5cfa');
+    }
+    if (u.pathname === '/cover/dungeon.svg') {
+      return serveCover(res, 'dungeon', '迷宫饭', '#d97706');
     }
     if (/^\/torrents\/.+\.torrent$/.test(u.pathname)) {
       const buf = Buffer.from('d8:announce26:http://127.0.0.1/announce4:infod4:name4:demo6:lengthi1024eee');
@@ -439,8 +454,8 @@ function writeConfig() {
           homeUrl: 'https://mikanime.tv/Home/Bangumi/4014',
           cover: `http://127.0.0.1:${RSS_PORT}/cover/kusuriya.svg`,
           title: '药屋少女的呢喃',
-          bgmUrl: 'https://bgm.tv/subject/382179',
-          bgmId: '382179',
+          bgmUrl: 'https://bgm.tv/subject/420628',
+          bgmId: '420628',
           airWeekday: '星期六',
           episodes: '24',
           startDate: '10/22/2023',
@@ -472,6 +487,19 @@ function writeConfig() {
         lastDownloadAt: NOW - 26 * 3600_000,
         lastCheck: { at: NOW - 2 * 3600_000, ok: true, feedTitle: 'Mikan · 剧场版', total: MOVIE_ITEMS.length, newCount: 0, downloaded: 0, failed: 0, seedOnly: false, error: '', durationMs: 480 },
         lastRunAt: NOW - 2 * 3600_000,
+        meta: {
+          homeUrl: '',
+          cover: `http://127.0.0.1:${RSS_PORT}/cover/movie.svg`,
+          title: '剧场版 / OVA 收藏',
+          bgmUrl: 'https://bgm.tv/subject/362577',
+          bgmId: '362577',
+          airWeekday: '',
+          episodes: '',
+          startDate: '',
+          officialSite: '',
+          fetchedAt: NOW - 7200_000,
+          error: '',
+        },
         createdAt: NOW - 18 * 86400_000,
         updatedAt: NOW - 2 * 3600_000,
       },
@@ -496,6 +524,19 @@ function writeConfig() {
         lastDownloadAt: 0,
         lastCheck: { at: NOW - 3 * 60_000, ok: false, feedTitle: '', total: 0, newCount: 0, downloaded: 0, failed: 0, seedOnly: false, error: '请求失败（HTTP 503）127.0.0.1：演示：RSS 源暂时不可用', durationMs: 180 },
         lastRunAt: NOW - 3 * 60_000,
+        meta: {
+          homeUrl: '',
+          cover: `http://127.0.0.1:${RSS_PORT}/cover/dungeon.svg`,
+          title: '迷宫饭 · 第二季',
+          bgmUrl: 'https://bgm.tv/subject/499073',
+          bgmId: '499073',
+          airWeekday: '星期四',
+          episodes: '24',
+          startDate: '',
+          officialSite: '',
+          fetchedAt: NOW - 7200_000,
+          error: '',
+        },
         createdAt: NOW - 15 * 86400_000,
         updatedAt: NOW - 3 * 60_000,
       },
