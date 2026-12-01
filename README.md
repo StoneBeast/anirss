@@ -1,14 +1,14 @@
 # AniRSS · 追番台
 
-AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具：内置蜜柑计划站点、支持站点搜索与正则筛选，自动将新条目提交给 qBittorrent 下载；支持磁力/种子补番、外挂字幕库与硬链接自动入库，也提供独立的本地媒体库管理（本地入库、导入字幕、批量正则重命名）。
-
-只用 Node.js 内置模块，没有 npm 依赖，Node 18 以上就能跑。
+AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内置蜜柑计划站点搜索与正则筛选，自动将新剧集提交给 qBittorrent 下载，并提供磁力/种子补番、外挂字幕库、硬链接自动入库与独立的本地媒体库整理。
 
 ![version](https://img.shields.io/badge/version-1.15.0-2f81f7)
 ![node](https://img.shields.io/badge/node-%E2%89%A518-3c873a)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-6f42c1)
 ![license](https://img.shields.io/badge/license-MIT-blue)
+
+[功能](#功能) · [界面预览](#界面预览) · [前置条件与限制](#前置条件与限制) · [安装](#安装) · [使用](#使用) · [数据与安全](#数据与安全) · [开发](#开发) · [问题反馈与贡献](#问题反馈与贡献)
 
 ![总览](docs/overview.png)
 
@@ -39,6 +39,13 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具：内置�
 
 </details>
 
+## 前置条件与限制
+
+- **运行前提**：需要已部署并开启 WebUI 的 **qBittorrent**；本机运行需 **Node.js ≥ 18**（fnOS 由应用中心自动安装 `nodejs_v24`，Docker 镜像已内置运行环境）。
+- **下载器范围**：目前仅支持 qBittorrent，暂不支持 Transmission、Aria2 等其他下载器。
+- **站点搜索范围**：内置站点搜索仅支持蜜柑计划（`mikanime.tv` / `mikanani.me`）；其他 RSS / Atom 源可手动切换「完整 URL」直接订阅。
+- **硬链接与安全边界**：硬链接要求下载目录与媒体库位于同一文件系统（不支持跨盘或 SMB/CIFS 挂载）；应用无内置登录鉴权，请仅在可信内网使用或通过反向代理加认证。
+
 ## 安装
 
 ### fnOS
@@ -49,9 +56,11 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具：内置�
 
 ### 本机运行
 
-需要 Node.js 18 或更新版本。
+需要 Node.js 18 或更新版本。先克隆仓库（或从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载发布包并解压）：
 
 ```bash
+git clone https://github.com/StoneBeast/anirss.git && cd anirss
+
 # Windows：双击 start.cmd，或
 node app/server/index.js
 
@@ -123,7 +132,7 @@ docker run -d --name anirss \
 
 #### 4. docker compose
 
-仓库根目录的 [docker-compose.yml](docker-compose.yml) 与上面的完整命令等价：
+仓库根目录的 [docker-compose.yml](docker-compose.yml) 默认只挂载 `./data:/data`（与上面的基础命令等价）；需要补番硬链接或连接宿主机 qB 时，取消文件内对应的卷挂载与 `extra_hosts` 注释即可（未克隆仓库可直接下载该文件）：
 
 ```bash
 docker compose pull
@@ -137,6 +146,9 @@ docker compose down          # 停服务；./data 里的配置和历史保留
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+<details>
+<summary>展开 Docker 进阶配置：目录映射规则、连接 qBittorrent、权限备份与自行构建</summary>
 
 #### 5. 目录映射：除了 `/data` 还要挂什么
 
@@ -189,6 +201,8 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 
 镜像内的 `ANIRSS_HOST=0.0.0.0`、`ANIRSS_PORT=8777`、`ANIRSS_DATA=/data` 已经设好；只改宿主机端口时动 `-p` 左侧即可，右侧容器端口和 `ANIRSS_PORT` 要保持一致。
 
+</details>
+
 ## 使用
 
 1. 在「连接设置」填好 qBittorrent 的 WebUI 地址，保存并测试；也可在此切换**漫画 / 经典**界面风格（顶栏按钮可单独切换浅色 / 深色主题）。
@@ -209,13 +223,18 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 ## 开发
 
 ```bash
-npm run verify          # 单元 + 烟测 + 性能 + 部署矩阵（真的打 FPK、解包、起服务）
+npm run verify          # 单元 + 烟测 + 性能 + 部署矩阵（零 npm 依赖，真的打 FPK、解包、起服务）
 npm run verify:all      # 再加浏览器交互（自动起演示实例与 headless Chrome）
-npm run lint            # 代码风格检查（ESLint + Stylelint，Node ≥ 20.19）
-node dev/demo.js        # 只想要一份演示数据时
+npm install && npm run lint  # 代码风格检查（仅 lint 需要 devDependencies，Node ≥ 20.19）
+node dev/demo.js        # 启动假 qB / 假 RSS 并生成演示配置（需按提示另起 app/server/index.js）
 ```
 
 部署矩阵（覆盖 release / docker / FPK / 旧数据迁移）、打包流程、目录结构和后端接口清单见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
+## 问题反馈与贡献
+
+- 遇到问题或有功能建议，请在 [GitHub Issues](https://github.com/StoneBeast/anirss/issues) 提交，附带运行形态（fnOS / Docker / 本机）、版本号与相关日志。
+- 欢迎提交 Pull Request：修改代码后请至少通过 `npm run verify`（涉及界面改动请额外运行 `npm run verify:all`），并确保符合 `npm run lint` 风格规范。
 
 ## License
 
