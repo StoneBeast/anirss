@@ -880,6 +880,31 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  test('安全：损坏配置和丢失的已初始化配置禁止重新初始化', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-config-unit-'));
+    try {
+      const configFile = path.join(dir, 'config.json');
+      for (const invalid of ['{"auth":', '[]']) {
+        fs.writeFileSync(configFile, invalid);
+        assert.throws(() => new Store(configFile), /配置文件损坏/);
+        assert.strictEqual(fs.readFileSync(configFile, 'utf8'), invalid);
+      }
+      fs.unlinkSync(configFile);
+      fs.writeFileSync(path.join(dir, 'sessions.json'), JSON.stringify({ sessionVersion: 2, sessions: [] }));
+      assert.throws(() => new Store(configFile), /无法读取配置文件/);
+      assert.strictEqual(fs.existsSync(configFile), false);
+
+      const { AuthManager } = require('../app/server/auth');
+      fs.writeFileSync(configFile, JSON.stringify({ auth: null }));
+      assert.strictEqual(new AuthManager(new Store(configFile)).isCorrupt(), true);
+      fs.writeFileSync(configFile, '{}');
+      assert.strictEqual(new AuthManager(new Store(configFile)).isCorrupt(), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('安全：scrypt 密码哈希、持久化会话、空闲超时与吊销', async () => {
     const { Store } = require('../app/server/store');
     const { AuthManager, hashPassword, verifyPassword, parsePasswordHash, HashLimiter } = require('../app/server/auth');
@@ -933,6 +958,36 @@ test('硬链接：正片/字幕识别与规划', () => {
       auth2.logout(ok2.idHash, ok2.session, ctx);
       const auth3 = new AuthManager(new Store(path.join(dir, 'config.json')));
       assert.strictEqual(auth3.authenticateRequest({ headers: { cookie: cookie2 } }, ctx).ok, false, '退出后重启会话仍须失效');
+
+      const hashLimiter = new HashLimiter();
+      let releaseLogin;
+      let markHashComplete;
+      const loginMayFinish = new Promise((resolve) => { releaseLogin = resolve; });
+      const loginHashComplete = new Promise((resolve) => { markHashComplete = resolve; });
+      auth3.hashLimiter = {
+        async run(derive) {
+          const delayCompletion = !!markHashComplete;
+          const markComplete = markHashComplete;
+          markHashComplete = null;
+          const result = await hashLimiter.run(derive);
+          if (delayCompletion) {
+            markComplete();
+            await loginMayFinish;
+          }
+          return result;
+        },
+      };
+      const verifyLogin = auth3.login({ username: 'admin', password: 'password123' }, ctx);
+      const rejectedLogin = assert.rejects(verifyLogin, (err) => err.code === 'AUTH_CHANGED');
+      try {
+        await Promise.race([loginHashComplete, verifyLogin]);
+        await auth3.changePassword({ currentPassword: 'password123', newPassword: 'new-password123' }, ctx);
+      } finally {
+        releaseLogin();
+      }
+      await rejectedLogin;
+      const nextLogin = await auth3.login({ username: 'admin', password: 'new-password123' }, ctx);
+      assert.ok(nextLogin.rawToken);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -981,6 +1036,14 @@ test('硬链接：正片/字幕识别与规划', () => {
     const ctxTrusted = resolveRequestContext(proxyReq, trustedList, { gatewayPrefix: '/app/anirss' });
     assert.strictEqual(ctxTrusted.trustedProxy, true);
     assert.strictEqual(ctxTrusted.clientIp, '198.51.100.9', '多级代理应取最右非可信 IP');
+    for (const forwardedFor of [undefined, 'unknown', '10.0.0.1']) {
+      const unresolved = resolveRequestContext({
+        ...proxyReq,
+        headers: { ...proxyReq.headers, 'x-forwarded-for': forwardedFor },
+      }, trustedList);
+      assert.strictEqual(unresolved.peerIp, '10.0.0.2');
+      assert.strictEqual(unresolved.clientIp, '', '无可确认的客户端时，代理地址不能用作免密来源');
+    }
     assert.strictEqual(ctxTrusted.proto, 'https');
     assert.strictEqual(ctxTrusted.host, 'anirss.example.com');
     assert.strictEqual(ctxTrusted.secure, true);
@@ -1016,12 +1079,28 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.strictEqual(rl.recordFailure('ip1', t0 + 200_020).retryAfter, 600);
     rl.recordSuccess('ip1');
     assert.strictEqual(rl.check('ip1', t0 + 200_030).allowed, true);
+    const singleRequestBudget = new AuthRateLimiter({ globalLimit: 1 });
+    for (let i = 0; i < 5; i++) singleRequestBudget.recordFailure('locked', t0 + i);
+    assert.strictEqual(singleRequestBudget.check('locked', t0 + 5).scope, 'ip');
+    assert.strictEqual(singleRequestBudget.check('another-source', t0 + 6).allowed, true);
+    assert.strictEqual(singleRequestBudget.check('another-source', t0 + 7).scope, 'global');
   });
 
   await testAsync('安全：出站 SSRF 分层校验与 HTTP 解压大小上限', async () => {
     const zlib = require('zlib');
     const { isPublicUnicastIp, isDisallowedHostname, validateOutboundTarget } = require('../app/server/outbound');
     const { decompress } = require('../app/server/http');
+    const { agentFor } = require('../app/server/agents');
+
+    for (const protocol of ['http:', 'https:']) {
+      const unrestricted = agentFor(protocol, true);
+      const publicAgent = agentFor(protocol, true, true);
+      assert.notStrictEqual(publicAgent, unrestricted);
+      assert.strictEqual(publicAgent, agentFor(protocol, true, true));
+      const firstTarget = { host: 'example.com', port: 443, validatedAddressKey: '1.1.1.1' };
+      const secondTarget = { ...firstTarget, validatedAddressKey: '8.8.8.8' };
+      assert.notStrictEqual(publicAgent.getName(firstTarget), publicAgent.getName(secondTarget));
+    }
 
     // IP 分类（含 IPv4/IPv6/映射/Fake-IP）
     assert.strictEqual(isPublicUnicastIp('1.1.1.1'), true);

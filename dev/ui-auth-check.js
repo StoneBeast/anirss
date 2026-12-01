@@ -5,7 +5,7 @@
  * 1. 未初始化直接展示首次设密页，兼容漫画/经典与浅/深色主题
  * 2. 首次设密后进入应用并拉取业务数据
  * 3. 退出登录：隐藏应用壳、清空业务 DOM、停止后台轮询，进入登录页
- * 4. 登录后在「连接设置 → 安全与访问控制」启用 127.0.0.1 免密白名单
+ * 4. 登录后在「设置 → 安全与访问控制」启用 127.0.0.1 免密白名单
  * 5. 免密进入后退出：刷新页面仍停留在登录页，可手动点击「使用当前网络免密进入」重新进入
  * 6. 恢复密码登录会话，供后续 UI 脚本共享同一 Chrome 会话继续验收
  */
@@ -133,7 +133,14 @@ async function main() {
   await waitFor('#view .page-head');
   assertOk('首次设密后自动登录并加载总览页', await ev("document.querySelector('#view').innerText.includes('总览')"));
 
-  // 3. 退出登录：清空业务视图并回到登录页
+  // 3. 退出失败保留业务页。服务端确认退出后再清空视图。
+  await send('Network.setBlockedURLs', { urls: [`${APP}/api/auth/logout`] });
+  try {
+    await click('#logout-btn', 800);
+    assertOk('退出请求失败时保留应用并提示', await ev("!document.querySelector('#app-shell').classList.contains('hidden') && document.querySelector('#toast-root').textContent.includes('退出登录失败')"));
+  } finally {
+    await send('Network.setBlockedURLs', { urls: [] });
+  }
   await click('#logout-btn', 800);
   await waitFor('#auth-login-form');
   assertOk('退出登录后清空业务 DOM 并隐藏应用壳', await ev("document.querySelector('#app-shell').classList.contains('hidden') && document.querySelector('#view').innerHTML.trim() === ''"));

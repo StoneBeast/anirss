@@ -331,7 +331,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     'media-library': '管理媒体库',
     downloads: '下载记录',
     library: '站点与媒体库',
-    connection: '连接设置',
+    connection: '设置',
   };
 
   function readRoute() {
@@ -926,7 +926,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
               <div><div class="qb-name">qBittorrent</div><div class="qb-ver">尚未配置</div></div>
             </div>
             <div class="qb-empty">配置 WebUI 地址后即可自动提交种子。</div>
-            <div style="text-align:center;margin-top:12px"><a class="btn btn-sm" href="#/connection">${icon('plug')}连接设置</a></div>
+            <div style="text-align:center;margin-top:12px"><a class="btn btn-sm" href="#/connection">${icon('plug')}配置 qBittorrent</a></div>
           </div>
         </div>`;
     }
@@ -2181,7 +2181,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   }
 
   /* ============================================================
-   * 连接设置
+   * 设置
    * ============================================================ */
 
   function viewConnection() {
@@ -2192,7 +2192,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const resultHTML = connResultHTML();
     const proxyResultHTML = proxyResultBlock();
     return `
-      ${pageHeader({ title: '连接设置', iconName: 'nav-connection', description: '验证 qBittorrent WebUI 连接后即可提交下载任务。' })}
+      ${pageHeader({ title: '设置', iconName: 'nav-settings', description: '管理界面外观、下载连接、网络代理、访问安全和配置备份。' })}
 
       <div class="stack">
         <section class="card" aria-labelledby="appearance-title">
@@ -2772,7 +2772,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         break;
 
       case 'logout':
-        await doLogout();
+        await withBusy(el, doLogout);
         break;
 
       case 'logout-all':
@@ -4553,7 +4553,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   async function doLogout() {
     try {
       await api('auth/logout', { method: 'POST', body: {} });
-    } catch { /* 即使服务端已过期也清理本地 */ }
+    } catch (e) {
+      if (!e.authHandled) toast(e.message, 'error', '退出登录失败');
+      return;
+    }
     clearBusinessState();
     S.auth.authenticated = false;
     S.auth.error = '';

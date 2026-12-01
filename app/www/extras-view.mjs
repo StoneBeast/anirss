@@ -125,9 +125,9 @@ export function viewExtras(d) {
       title: '补番', iconName: 'nav-extras', description: '支持磁力链接和种子文件，可在下载完成后自动入库。',
       actions: `<button class="btn btn-primary" type="button" data-action="extra-create" aria-haspopup="dialog">${icon('plus')}新增补番</button>
       <button class="btn extra-refresh" type="button" data-action="extras-status" aria-label="刷新状态" title="刷新状态">${icon('refresh')}<span>刷新状态</span></button>
-      <button class="btn" type="button" data-action="extra-global-settings" aria-haspopup="dialog">${icon('nav-connection')}全局入库设置</button>`,
+      <button class="btn" type="button" data-action="extra-global-settings" aria-haspopup="dialog">${icon('nav-settings')}全局入库设置</button>`,
     })}
-    ${qbOk ? '' : `<div class="notice amber extra-notice">${icon('alert')}<div>还没有成功连接 qBittorrent，<a href="#/connection">前往连接设置</a>。</div></div>`}
+    ${qbOk ? '' : `<div class="notice amber extra-notice">${icon('alert')}<div>还没有成功连接 qBittorrent，<a href="#/connection">前往设置</a>。</div></div>`}
 
     <section class="extra-records" aria-labelledby="extra-records-title">
       <div class="section-head">

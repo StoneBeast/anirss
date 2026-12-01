@@ -147,9 +147,13 @@ function fetchBuffer(inputUrl, opts) {
         timeout,
         rejectUnauthorized: options.rejectUnauthorized !== false,
       };
-      if (outbound.lookup && !plan) reqOptions.lookup = outbound.lookup;
+      const publicOutbound = !plan && !!outbound.lookup;
+      if (publicOutbound) {
+        reqOptions.lookup = outbound.lookup;
+        reqOptions.validatedAddressKey = [...new Set(outbound.addresses.map(({ address }) => address))].sort().join(',');
+      }
       if (plan && plan.agent !== undefined) reqOptions.agent = plan.agent;
-      else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false);
+      else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false, publicOutbound);
       const onResponse = (res) => {
         const status = res.statusCode || 0;
         if (status >= 300 && status < 400 && res.headers.location) {
@@ -241,7 +245,7 @@ function fetchBuffer(inputUrl, opts) {
         else if (code === 'ECONNREFUSED') msg = `连接被拒绝：${u.host}`;
         else if (code === 'ECONNRESET') msg = `连接被重置：${u.host}`;
         else if (code === 'CERT_HAS_EXPIRED' || code === 'DEPTH_ZERO_SELF_SIGNED_CERT' || code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE') {
-          msg = `TLS 证书校验失败：${code}（可在连接设置中启用「忽略证书校验」）`;
+          msg = `TLS 证书校验失败：${code}（可在设置中启用「忽略证书校验」）`;
         } else msg = `网络错误${code ? `（${code}）` : ''}：${e.message}`;
         fail(httpError(502, msg, 'NETWORK'));
       });

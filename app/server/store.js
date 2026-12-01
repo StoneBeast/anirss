@@ -81,21 +81,19 @@ class Store {
   }
 
   _load() {
-    if (!fs.existsSync(this.file)) return defaultData();
+    let raw;
     try {
-      const raw = fs.readFileSync(this.file, 'utf8');
+      raw = fs.readFileSync(this.file, 'utf8');
+    } catch (err) {
+      if (err.code === 'ENOENT' && !fs.existsSync(path.join(this.dir, 'sessions.json'))) return defaultData();
+      throw new Error(`无法读取配置文件 ${this.file}，请检查访问权限或恢复配置备份（${err.code || '读取失败'}）`, { cause: err });
+    }
+    try {
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') throw new Error('empty config');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid config object');
       return parsed;
-    } catch (e) {
-      const backup = `${this.file}.corrupt-${Date.now()}`;
-      try {
-        fs.renameSync(this.file, backup);
-        console.error(`[store] 配置文件损坏，已备份到 ${backup}：${e.message}`);
-      } catch {
-        /* ignore */
-      }
-      return defaultData();
+    } catch (err) {
+      throw new Error(`配置文件损坏：${this.file}。请恢复有效配置后再启动 AniRSS。`, { cause: err });
     }
   }
 
@@ -120,10 +118,12 @@ class Store {
     merged.proxy = normalizeProxy(this.data.proxy, base.proxy);
 
     // 保留鉴权状态原貌：已初始化或带密码哈希时不得静默清空，交由 AuthManager 校验完整性
-    const rawAuth = this.data.auth && typeof this.data.auth === 'object' ? this.data.auth : {};
+    const rawAuth = this.data.auth || {};
+    const invalidAuth = Object.hasOwn(this.data, 'auth') &&
+      (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
     const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
     merged.auth = {
-      initialized: !!rawAuth.initialized || !!rawAuth.passwordHash,
+      initialized: invalidAuth || !!rawAuth.initialized || !!rawAuth.passwordHash || Number(rawAuth.sessionVersion) > 1,
       username: String(rawAuth.username || 'admin').trim().slice(0, 64) || 'admin',
       passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
       sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),

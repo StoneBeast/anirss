@@ -2245,7 +2245,7 @@ class Engine {
         extras: this.data.extras.length,
       },
       note: clearedList.length
-        ? `出于安全考虑，导入不会读取连接密码；${clearedList.join('、')}目标已变化，已清除旧密码，请前往「连接设置」重新填写。`
+        ? `出于安全考虑，导入不会读取连接密码；${clearedList.join('、')}目标已变化，已清除旧密码，请前往「设置」重新填写。`
         : '出于安全考虑，导入不会读取 qBittorrent 与代理的密码；目标未变化，已保留本机原有的密码。',
     };
   }

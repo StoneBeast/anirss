@@ -731,7 +731,7 @@ async function main() {
 
   const pageTitles = new Map([
     ['overview', '总览'], ['subs', '追番'], ['extras', '补番'], ['downloads', '下载记录'],
-    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '连接设置'],
+    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '设置'],
   ]);
   for (const width of [1440, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 });
@@ -775,7 +775,7 @@ async function main() {
     })`);
     ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
       navs.every((n) => n.right <= width && n.left >= 0 && n.contentFits), JSON.stringify(navs));
-    ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
+    ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,设置', navs.map((n) => n.text).join(','));
     await click('#nav a[data-nav="extras"]', 250);
     await click('[data-action="extra-create"]', 300);
     const modalLayout = await ev(`(async () => {

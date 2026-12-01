@@ -206,7 +206,7 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 ## 使用
 
 1. 首次打开页面先设置管理员用户名与密码（至少 8 位）；Docker / 自动化部署也可在首次启动时通过环境变量 `ANIRSS_AUTH_USER`、`ANIRSS_AUTH_PASS` 预置。登录默认记住 30 天，重启服务不掉线。
-2. 在「连接设置」填好 qBittorrent 的 WebUI 地址，保存并测试；也可在此修改管理员密码、按需配置局域网免密白名单与可信反代，或切换**漫画 / 经典**界面风格（顶栏按钮可单独切换浅色 / 深色主题）。
+2. 在「设置」填好 qBittorrent 的 WebUI 地址，保存并测试；也可在此修改管理员密码、按需配置局域网免密白名单与可信反代，或切换**漫画 / 经典**界面风格（顶栏按钮可单独切换浅色 / 深色主题）。
 3. 在「站点与媒体库」查看内置站点（蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`）并维护媒体库预设，可将常用预设设为默认下载目录。
 4. 在「追番」点「搜索番剧」选定番剧与字幕组自动填表，或点「新增追番」选择内置站点并填写路径（也可切到「完整 URL」粘贴整条地址），按需配置包含 / 排除正则、媒体库预设和检查间隔。
 5. 之后应用按间隔自动检查并提交。卡片上可暂停 / 启用、立即检查、编辑或「补下现有」；点开预览抽屉可查看每条 RSS 的匹配状态，并逐条「下载」「跳过此条」「恢复下载」或「重新下载」。
@@ -218,7 +218,7 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 ## 数据与安全
 
 - 配置与持久化会话存放在 `$TRIM_PKGVAR`（fnOS）、`$ANIRSS_DATA`（独立运行）或 `/data`（Docker），文件权限 `0600`（`config.json` 与 `sessions.json`）；管理员密码以带独立随机盐的 `scrypt` 哈希保存，不存明文。
-- **强制访问鉴权**：首次部署或旧版升级后打开网页设定管理员密码（映射公网前建议先在内网完成初始化，或通过 `ANIRSS_AUTH_USER` / `ANIRSS_AUTH_PASS` 预置）。支持在「连接设置 → 安全与访问控制」修改密码、注销全部设备、按需配置指定 IP/CIDR 免密白名单与可信反代（`ANIRSS_TRUST_PROXIES`）。
+- **强制访问鉴权**：首次部署或旧版升级后打开网页设定管理员密码（映射公网前建议先在内网完成初始化，或通过 `ANIRSS_AUTH_USER` / `ANIRSS_AUTH_PASS` 预置）。支持在「设置 → 安全与访问控制」修改密码、注销全部设备、按需配置指定 IP/CIDR 免密白名单与可信反代（`ANIRSS_TRUST_PROXIES`）。
 - **忘记密码无损找回**：停服后运行 `node app/server/index.js --reset-auth`（Docker 下可 `docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`）重设管理员密码并吊销全部旧会话，**完整保留所有追番、补番与媒体库数据**。
 - **公网反代与升级兼容**：独立运行默认监听 `127.0.0.1`，fnOS 独立端口 18181 为 HTTP 入口；公网访问请经由反向代理启用 HTTPS（并建议对 `/api/cover/`、`/api/image` 关闭共享缓存）。当 qBittorrent 或代理连接目标变化时，保存/导入不会沿用旧密码；公网直连抓取会校验目标为公网地址。详情见 [docs/USAGE.md](docs/USAGE.md#安全忘记密码与反向代理)。
 - qBittorrent 和代理的密码当前仍存于本机配置文件中，「导出配置」不会带出任何密码、鉴权配置或会话。

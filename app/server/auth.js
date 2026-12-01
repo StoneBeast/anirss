@@ -399,6 +399,12 @@ class AuthRateLimiter {
   }
 
   check(key, now = nowMs()) {
+    const entry = this._getEntry(key, now);
+    if (entry && entry.lockedUntil > now) {
+      const retryAfter = Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000));
+      return { allowed: false, retryAfter, scope: 'ip', failures: entry.failures.length };
+    }
+
     this._pruneGlobal(now);
     if (this.globalHits.length >= this.globalLimit) {
       const oldest = this.globalHits[0];
@@ -406,12 +412,6 @@ class AuthRateLimiter {
       return { allowed: false, retryAfter, scope: 'global' };
     }
     this.globalHits.push(now);
-
-    const entry = this._getEntry(key, now);
-    if (entry && entry.lockedUntil > now) {
-      const retryAfter = Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000));
-      return { allowed: false, retryAfter, scope: 'ip', failures: entry.failures.length };
-    }
     return { allowed: true, retryAfter: 0 };
   }
 
@@ -485,7 +485,7 @@ function resolveRequestContext(req, trustedProxiesParsed, opts) {
   const trustedProxy = isSocketGateway || (!!peerIp && ipMatchesParsed(peerIp, trustedProxiesParsed));
   const socketEncrypted = !!(req.socket && req.socket.encrypted);
 
-  let clientIp = peerIp;
+  let clientIp = trustedProxy ? '' : peerIp;
   let proto = socketEncrypted ? 'https' : 'http';
   let host = String(req.headers.host || '').trim();
   let prefix = gatewayPrefix || '/';
@@ -493,17 +493,10 @@ function resolveRequestContext(req, trustedProxiesParsed, opts) {
   if (trustedProxy) {
     const xff = String(req.headers['x-forwarded-for'] || '').trim();
     if (xff) {
-      const chain = xff.split(',').map((s) => normalizeIp(s)).filter((ip) => net.isIP(ip) === 4 || net.isIP(ip) === 6);
-      if (chain.length) {
-        // 多级代理从右向左剥离可信代理，取第一个非可信客户端 IP
-        let picked = chain[0];
-        for (let i = chain.length - 1; i >= 0; i--) {
-          if (!ipMatchesParsed(chain[i], trustedProxiesParsed)) {
-            picked = chain[i];
-            break;
-          }
-        }
-        clientIp = picked;
+      const chain = xff.split(',').map((part) => normalizeIp(part));
+      // 从右向左剥离可信代理，只有可确认的客户端地址才能参与免密判断
+      if (chain.every((ip) => net.isIP(ip))) {
+        clientIp = chain.reverse().find((ip) => !ipMatchesParsed(ip, trustedProxiesParsed)) || '';
       }
     }
     const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -620,7 +613,7 @@ class AuthManager {
       this._corruptError = '鉴权配置缺失或已损坏';
       return;
     }
-    if (a.initialized || a.passwordHash) {
+    if (a.initialized || a.passwordHash || fs.existsSync(this.sessionsFile)) {
       if (!parsePasswordHash(a.passwordHash)) {
         this._corruptError = '管理员鉴权状态已损坏，已拒绝降级为匿名访问，请运行离线重置命令恢复';
         return;
@@ -1021,8 +1014,10 @@ class AuthManager {
     }
 
     // 无论用户名是否正确都跑完 scrypt，避免通过响应时间区分用户名是否存在
-    const passOk = await verifyPassword(password, this.auth.passwordHash, this.hashLimiter);
-    const userOk = safeEqualText(username, this.auth.username);
+    const { passwordHash, username: adminUsername, sessionVersion } = this.auth;
+    const passOk = await verifyPassword(password, passwordHash, this.hashLimiter);
+    this.requireCurrentSessionVersion(sessionVersion);
+    const userOk = safeEqualText(username, adminUsername);
     if (!passOk || !userOk) {
       const failInfo = this.limiter.recordFailure(rateKey);
       if (failInfo.shouldLog) {
@@ -1056,20 +1051,33 @@ class AuthManager {
     return { pauseBypass };
   }
 
+  requireCurrentSessionVersion(sessionVersion) {
+    if (this.auth.sessionVersion !== sessionVersion) {
+      throw httpError(409, '登录状态或管理员密码已变更，请重试', 'AUTH_CHANGED');
+    }
+  }
+
+  async confirmCurrentPassword(password) {
+    const { passwordHash, sessionVersion } = this.auth;
+    const valid = await verifyPassword(password, passwordHash, this.hashLimiter);
+    if (!valid) throw httpError(403, '当前密码不正确', 'INVALID_CURRENT_PASSWORD');
+    return sessionVersion;
+  }
+
   async changePassword(input, ctx) {
     if (this.isCorrupt()) throw httpError(503, this.corruptMessage(), 'AUTH_CORRUPT');
     if (!this.isInitialized()) throw httpError(401, '尚未初始化管理员账号', 'AUTH_SETUP_REQUIRED');
     const src = input || {};
     const currentPassword = typeof src.currentPassword === 'string' ? src.currentPassword : '';
     if (!currentPassword) throw badRequest('请输入当前密码', 'EMPTY_CURRENT_PASSWORD');
-    const valid = await verifyPassword(currentPassword, this.auth.passwordHash, this.hashLimiter);
-    if (!valid) throw httpError(403, '当前密码不正确', 'INVALID_CURRENT_PASSWORD');
+    const sessionVersion = await this.confirmCurrentPassword(currentPassword);
 
     const nextUsername = src.username !== undefined && String(src.username).trim()
       ? validateUsername(src.username)
       : this.auth.username;
     const nextPassword = validatePassword(src.newPassword, '新密码');
     const hash = await hashPassword(nextPassword, this.hashLimiter);
+    this.requireCurrentSessionVersion(sessionVersion);
 
     this.auth.username = nextUsername;
     this.auth.passwordHash = hash;
@@ -1090,9 +1098,9 @@ class AuthManager {
     const src = input || {};
     const currentPassword = typeof src.currentPassword === 'string' ? src.currentPassword : '';
     if (!currentPassword) throw badRequest('请输入当前密码以确认注销全部设备', 'EMPTY_CURRENT_PASSWORD');
-    const valid = await verifyPassword(currentPassword, this.auth.passwordHash, this.hashLimiter);
-    if (!valid) throw httpError(403, '当前密码不正确', 'INVALID_CURRENT_PASSWORD');
+    const sessionVersion = await this.confirmCurrentPassword(currentPassword);
 
+    this.requireCurrentSessionVersion(sessionVersion);
     const count = this.sessions.size;
     this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
     this.auth.updatedAt = nowMs();
@@ -1108,9 +1116,9 @@ class AuthManager {
     const src = input || {};
     const currentPassword = typeof src.currentPassword === 'string' ? src.currentPassword : '';
     if (!currentPassword) throw badRequest('修改安全设置需要验证当前密码', 'EMPTY_CURRENT_PASSWORD');
-    const valid = await verifyPassword(currentPassword, this.auth.passwordHash, this.hashLimiter);
-    if (!valid) throw httpError(403, '当前密码不正确', 'INVALID_CURRENT_PASSWORD');
+    const sessionVersion = await this.confirmCurrentPassword(currentPassword);
 
+    this.requireCurrentSessionVersion(sessionVersion);
     const nextBypassEnabled = src.bypassEnabled !== undefined ? !!src.bypassEnabled : !!this.auth.bypass.enabled;
     const nextAllowlist = src.bypassAllowlist !== undefined
       ? parseIpList(src.bypassAllowlist, { strict: true, label: '免密白名单' }).map((e) => e.raw)

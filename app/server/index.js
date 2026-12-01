@@ -37,7 +37,7 @@ const BODY_LIMIT = 2 * 1024 * 1024;
 
 /** 1.7.0 起应用 id 由 qbrss 改为 anirss；首次启动时把旧目录的数据搬过来 */
 function migrateLegacyData(dir) {
-  if (fs.existsSync(path.join(dir, 'config.json'))) return;
+  if (fs.existsSync(path.join(dir, 'config.json')) || fs.existsSync(path.join(dir, 'sessions.json'))) return;
   const candidates = [
     process.env.QBRSS_DATA || '',
     '/var/apps/qbrss/var',
@@ -56,13 +56,9 @@ function migrateLegacyData(dir) {
   }
 }
 
-migrateLegacyData(DATA_DIR);
-
-const store = new Store(path.join(DATA_DIR, 'config.json'));
-const engine = new Engine(store);
-const auth = new AuthManager(store, {
-  logger: (level, msg) => engine.log(level, msg),
-});
+let store;
+let engine;
+let auth;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -997,6 +993,11 @@ function createHttpServer(handler) {
 }
 
 async function start() {
+  migrateLegacyData(DATA_DIR);
+  store = new Store(path.join(DATA_DIR, 'config.json'));
+  engine = new Engine(store);
+  auth = new AuthManager(store, { logger: (level, msg) => engine.log(level, msg) });
+
   if (process.argv.includes('--reset-auth')) {
     await runOfflineResetAuth(process.argv.slice(2));
     return;
@@ -1049,7 +1050,7 @@ async function start() {
 
   console.log(`[anirss] version ${APP_VERSION}`);
   console.log(`[anirss] data dir ${DATA_DIR}`);
-  if (!auth.isInitialized()) {
+  if (!auth.isCorrupt() && !auth.isInitialized()) {
     console.log('[anirss] 尚未设置管理员密码，请首次打开页面完成初始化（或使用 ANIRSS_AUTH_PASS 预置）。');
   }
   engine.start();
