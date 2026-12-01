@@ -147,8 +147,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .ci-data && chmod 777 .ci-data
-          docker run -d --name anirss-ci -p 18777:8777 -v "$PWD/.ci-data:/data" anirss:ci
-          trap 'docker rm -f anirss-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name anirss-ci -p 18777:8777 \
+            -e ANIRSS_AUTH_USER=admin \
+            -e ANIRSS_AUTH_PASS=ci-docker-pass-123 \
+            -v "$PWD/.ci-data:/data" anirss:ci
+          trap 'docker rm -f anirss-ci >/dev/null 2>&1 || true; rm -f .ci-cookies' EXIT
 
           wait_ready() {
             for _ in $(seq 1 80); do
@@ -164,11 +167,18 @@ jobs:
           curl -fsS http://127.0.0.1:18777/api/health
           curl -fsS http://127.0.0.1:18777/api/health | grep -q '"app":"anirss"'
 
-          # 写一份配置，重启容器后必须仍在（验证 /data 挂载与退出落盘）
-          curl -fsS -X PUT http://127.0.0.1:18777/api/qb/config \
+          # 先通过登录拿持久化会话 Cookie 与 CSRF 令牌，再写配置并验证重启后会话与配置均保持
+          PRE_CSRF=$(curl -fsS -c .ci-cookies http://127.0.0.1:18777/api/auth/status | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
+          CSRF=$(curl -fsS -b .ci-cookies -c .ci-cookies -X POST http://127.0.0.1:18777/api/auth/login \
             -H 'Content-Type: application/json' \
+            -H "X-CSRF-Token: $PRE_CSRF" \
+            -d '{"username":"admin","password":"ci-docker-pass-123","remember":true}' | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
+
+          curl -fsS -b .ci-cookies -X PUT http://127.0.0.1:18777/api/qb/config \
+            -H 'Content-Type: application/json' \
+            -H "X-CSRF-Token: $CSRF" \
             -d '{"baseUrl":"http://127.0.0.1:18099","username":"docker-check","password":"secret"}' >/dev/null
           docker restart anirss-ci >/dev/null
           wait_ready
-          curl -fsS http://127.0.0.1:18777/api/state | grep -q '"username":"docker-check"'
-          echo "容器启动、健康检查、配置持久化均通过"
+          curl -fsS -b .ci-cookies http://127.0.0.1:18777/api/state | grep -q '"username":"docker-check"'
+          echo "容器启动、健康检查、登录与配置持久化均通过"

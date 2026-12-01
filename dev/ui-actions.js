@@ -7,9 +7,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { AuthClient } = require('./auth-helper');
 
 const CDP = 'http://127.0.0.1:9222';
 const APP = 'http://127.0.0.1:8777';
+const DEMO_PASS = process.env.ANIRSS_DEMO_PASS || 'demo-pass-1234';
+const apiClient = new AuthClient(APP);
 const DEMO_DATA = path.resolve(__dirname, '..', '..', 'work', 'anirss-demo-data');
 const FRIEREN_FILE = '[ANi] 葬送的芙莉莲 - 28 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4].mkv';
 
@@ -119,8 +122,8 @@ async function setChecked(selector, value) {
 }
 
 async function state() {
-  const res = await fetch(`${APP}/api/state`);
-  return res.json();
+  await apiClient.ensureAuthenticated({ username: 'admin', password: DEMO_PASS });
+  return (await apiClient.json('/api/state')).body;
 }
 
 function ok(name, condition, detail) {
@@ -671,18 +674,17 @@ async function main() {
 
   const routeRoot = path.join(DEMO_DATA, 'routes');
   const downloads = path.join(DEMO_DATA, 'downloads');
-  const route = await fetch(`${APP}/api/paths`, {
+  await apiClient.ensureAuthenticated({ username: 'admin', password: DEMO_PASS });
+  const route = (await apiClient.json('/api/paths', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: {
       name: '下载与入库测试', root: routeRoot, layout: '${series}/Season ${season}',
-    }),
-  }).then((response) => response.json());
-  const downloadPreset = await fetch(`${APP}/api/paths`, {
+    },
+  })).body;
+  const downloadPreset = (await apiClient.json('/api/paths', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' }),
-  }).then((response) => response.json());
+    body: { name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' },
+  })).body;
   await send('Page.reload');
   await sleep(900);
   await click('#nav a[data-nav="media-library"]', 350);

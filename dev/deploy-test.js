@@ -34,6 +34,7 @@ const http = require('http');
 const crypto = require('crypto');
 const assert = require('assert');
 const { spawn, spawnSync } = require('child_process');
+const { AuthClient } = require('./auth-helper');
 
 const ROOT = path.resolve(__dirname, '..');
 const NODE = process.execPath;
@@ -298,7 +299,7 @@ async function runContract(spec) {
     const asset = await rawGet(`${handle.url}/app.js`, { 'Accept-Encoding': 'gzip' });
     assert.strictEqual(asset.status, 200);
     assert.strictEqual(asset.headers['content-encoding'], 'gzip', 'app.js 应 gzip 传输');
-    for (const name of ['ui.mjs', 'extras-view.mjs']) {
+    for (const name of ['ui.mjs', 'extras-view.mjs', 'auth-view.mjs']) {
       const module = await rawGet(`${handle.url}/${name}`);
       assert.strictEqual(module.status, 200, `${name} 应随包发布`);
       assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
@@ -311,21 +312,27 @@ async function runContract(spec) {
     }
     ok('静态资源 · ETag 304 · gzip');
 
-    const state = (await getJson(`${handle.url}/api/state`)).body;
+    // 未认证时 /api/state 必须返回 401，完成后获得持久化会话
+    const anon = await getJson(`${handle.url}/api/state`);
+    assert.strictEqual(anon.status, 401, '未初始化/未登录访问 /api/state 应返回 401');
+    const authClient = new AuthClient(handle.url);
+    await authClient.ensureAuthenticated({ username: 'admin', password: 'deploy-password-123', remember: true });
+
+    const state = (await authClient.json('/api/state')).body;
     assertStateDir(state, spec.dataDir);
     assert.ok(Array.isArray(state.subs));
     assert.ok(state.qb && typeof state.qb === 'object');
-    ok('数据目录与首启状态');
+    ok('鉴权初始化与首启状态');
 
-    const saved = await getJson(`${handle.url}/api/qb/config`, {
+    const saved = await authClient.json('/api/qb/config', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ baseUrl: 'http://127.0.0.1:18099', username: 'deploy-check', password: 'secret' }),
+      body: { baseUrl: 'http://127.0.0.1:18099', username: 'deploy-check', password: 'secret' },
     });
     assert.strictEqual(saved.status, 200);
-    const wrote = (await getJson(`${handle.url}/api/state`)).body;
+    const wrote = (await authClient.json('/api/state')).body;
     assert.strictEqual(wrote.qb.username, 'deploy-check');
     ok('配置写入');
+    spec._savedClient = authClient;
   } finally {
     await handle.stop({ graceful: true });
   }
@@ -342,13 +349,16 @@ async function runContract(spec) {
     ok('优雅退出');
   }
 
-  // 重启：同一个安装目录、同一个数据目录，配置必须还在
+  // 重启：同一个安装目录、同一个数据目录，配置与持久化会话必须还在
   handle = await spec.start();
   try {
-    const again = (await getJson(`${handle.url}/api/state`)).body;
+    spec._savedClient.baseUrl = handle.url;
+    const againRes = await spec._savedClient.json('/api/state');
+    assert.strictEqual(againRes.status, 200, '重启后持久化会话应保持有效');
+    const again = againRes.body;
     assert.strictEqual(again.qb.username, 'deploy-check', '重启后配置应保持');
     assert.strictEqual(again.app.version, VERSION);
-    ok('重启后配置保持');
+    ok('重启后配置与会话保持');
   } finally {
     await handle.stop({ graceful: true });
   }
@@ -558,7 +568,9 @@ async function runMigration() {
   try {
     const health = await waitReady(proc, url);
     assert.strictEqual(health.app, 'anirss');
-    const state = (await getJson(`${url}/api/state`)).body;
+    const migClient = new AuthClient(url);
+    await migClient.ensureAuthenticated({ username: 'admin', password: 'migration-pass-123' });
+    const state = (await migClient.json('/api/state')).body;
     assert.strictEqual(state.qb.username, 'legacy-user', '应迁移旧配置');
     const log = tailFile(proc.logPath, 8000);
     assert.match(log, /已从旧数据目录迁移/, '日志里应说明迁移来源');

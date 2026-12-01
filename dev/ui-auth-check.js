@@ -1,0 +1,197 @@
+'use strict';
+
+/**
+ * 浏览器鉴权与安全交互验收（CDP）：
+ * 1. 未初始化直接展示首次设密页，兼容漫画/经典与浅/深色主题
+ * 2. 首次设密后进入应用并拉取业务数据
+ * 3. 退出登录：隐藏应用壳、清空业务 DOM、停止后台轮询，进入登录页
+ * 4. 登录后在「连接设置 → 安全与访问控制」启用 127.0.0.1 免密白名单
+ * 5. 免密进入后退出：刷新页面仍停留在登录页，可手动点击「使用当前网络免密进入」重新进入
+ * 6. 恢复密码登录会话，供后续 UI 脚本共享同一 Chrome 会话继续验收
+ */
+
+const CDP = process.env.ANIRSS_CDP || 'http://127.0.0.1:9222';
+const APP = process.env.ANIRSS_APP || 'http://127.0.0.1:8777';
+const DEMO_PASS = process.env.ANIRSS_DEMO_PASS || 'demo-pass-1234';
+
+let ws;
+let nextId = 1;
+const pending = new Map();
+const errors = [];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function connect() {
+  const targets = await (await fetch(`${CDP}/json/list`)).json();
+  let page = targets.find((t) => t.type === 'page');
+  if (!page) {
+    const res = await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT' });
+    page = await res.json();
+  }
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id) {
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message));
+      else p.resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'Runtime.exceptionThrown') {
+      errors.push(`EXCEPTION: ${msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text}`);
+    }
+  };
+}
+
+function send(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`CDP timeout: ${method}`));
+    }, 30000);
+    pending.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
+    ws.send(JSON.stringify({ id, method, params: params || {} }));
+  });
+}
+
+async function ev(expression) {
+  const res = await send('Runtime.evaluate', {
+    expression, returnByValue: true, awaitPromise: true, userGesture: true,
+  });
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+  }
+  return res.result ? res.result.value : undefined;
+}
+
+async function waitFor(selector, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = await ev(`!!document.querySelector(${JSON.stringify(selector)})`);
+    if (found) return;
+    await sleep(150);
+  }
+  throw new Error(`等待元素超时：${selector}`);
+}
+
+async function setVal(selector, value) {
+  const ok = await ev(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  if (!ok) throw new Error(`找不到输入框：${selector}`);
+}
+
+async function click(selector, wait = 500) {
+  const ok = await ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
+  if (!ok) throw new Error(`找不到按钮：${selector}`);
+  await sleep(wait);
+}
+
+function assertOk(name, cond, detail) {
+  if (!cond) throw new Error(`断言失败：${name}${detail ? ` — ${detail}` : ''}`);
+  console.log(`✓ ${name}`);
+}
+
+async function main() {
+  await connect();
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Network.enable');
+  await send('Network.setCacheDisabled', { cacheDisabled: true });
+
+  await send('Page.navigate', { url: `${APP}/#/overview` });
+  await waitFor('#auth-setup-form');
+
+  // 1. 首次设密页切换浅/深色主题
+  const shellHidden = await ev("document.querySelector('#app-shell').classList.contains('hidden')");
+  assertOk('未初始化时隐藏主界面并显示首次设密页', shellHidden);
+  await click('#auth-root [data-action="toggle-theme"]', 300);
+  assertOk('首次设密页支持切换深色主题', await ev("document.documentElement.getAttribute('data-theme')") === 'dark');
+  await click('#auth-root [data-action="toggle-theme"]', 300);
+
+  // 2. 提交首次设密表单
+  await setVal('#auth-setup-user', 'admin');
+  await setVal('#auth-setup-pass', DEMO_PASS);
+  await setVal('#auth-setup-confirm', DEMO_PASS);
+  await click('#auth-setup-form button[type="submit"]', 1200);
+  await waitFor('#app-shell:not(.hidden)');
+  await waitFor('#view .page-head');
+  assertOk('首次设密后自动登录并加载总览页', await ev("document.querySelector('#view').innerText.includes('总览')"));
+
+  // 3. 退出登录：清空业务视图并回到登录页
+  await click('#logout-btn', 800);
+  await waitFor('#auth-login-form');
+  assertOk('退出登录后清空业务 DOM 并隐藏应用壳', await ev("document.querySelector('#app-shell').classList.contains('hidden') && document.querySelector('#view').innerHTML.trim() === ''"));
+
+  // 4. 密码登录并在设置页开启免密白名单（127.0.0.1）
+  await setVal('#auth-login-user', 'admin');
+  await setVal('#auth-login-pass', DEMO_PASS);
+  await click('#auth-login-form button[type="submit"]', 1000);
+  await waitFor('#app-shell:not(.hidden)');
+
+  await click('#nav a[data-nav="connection"]', 700);
+  await waitFor('#auth-security-form');
+  await ev(`(() => {
+    const cb = document.querySelector('#sec-bypass-enabled');
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await setVal('#sec-bypass-list', '127.0.0.1');
+  await setVal('#sec-settings-pass', DEMO_PASS);
+  await click('#auth-security-form button[type="submit"]', 900);
+  assertOk('设置页保存免密白名单成功', await ev("document.querySelector('#sec-bypass-enabled').checked === true"));
+
+  // 5. 退出后以「免密进入」拿到 bypass 会话，再退出 -> 刷新仍停留在登录页 -> 主动点免密重进
+  await click('#logout-btn', 800);
+  await waitFor('#auth-login-form');
+  await waitFor('[data-action="auth-bypass"]');
+  await click('[data-action="auth-bypass"]', 1000);
+  await waitFor('#app-shell:not(.hidden)');
+  assertOk('点击「使用当前网络免密进入」可进入应用', true);
+
+  await click('#logout-btn', 800);
+  await waitFor('#auth-login-form');
+  await send('Page.reload');
+  await sleep(900);
+  await waitFor('#auth-login-form');
+  assertOk('免密会话退出后刷新页面仍停留在登录页', await ev("!!document.querySelector('#auth-login-form') && !!document.querySelector('[data-action=\"auth-bypass\"]')"));
+
+  // 6. 关闭免密白名单并保留标准密码会话供后续 UI 测试共享
+  await setVal('#auth-login-user', 'admin');
+  await setVal('#auth-login-pass', DEMO_PASS);
+  await click('#auth-login-form button[type="submit"]', 1000);
+  await waitFor('#app-shell:not(.hidden)');
+  await click('#nav a[data-nav="connection"]', 700);
+  await waitFor('#auth-security-form');
+  await ev(`(() => {
+    const cb = document.querySelector('#sec-bypass-enabled');
+    cb.checked = false;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await setVal('#sec-settings-pass', DEMO_PASS);
+  await click('#auth-security-form button[type="submit"]', 800);
+  assertOk('恢复关闭免密白名单并保持登录态', errors.length === 0, errors.join(' | '));
+
+  ws.close();
+}
+
+main().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  try { ws.close(); } catch { /* ignore */ }
+  process.exitCode = 1;
+});

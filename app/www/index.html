@@ -14,7 +14,9 @@
 <body>
   <div class="backdrop-decor" aria-hidden="true"></div>
 
-  <div class="shell">
+  <div id="auth-root" class="auth-gate hidden" aria-live="polite"></div>
+
+  <div class="shell hidden" id="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#/overview" aria-label="AniRSS 追番台">
         <img class="brand-mark" src="favicon.png" srcset="favicon.png 64w, apple-touch-icon.png 180w"
@@ -64,6 +66,8 @@
           <span>v1.15.0</span>
           <span class="side-meta-sep"></span>
           <span>本地服务</span>
+          <span class="side-meta-sep"></span>
+          <button class="side-logout" type="button" id="logout-btn" data-action="logout" title="退出登录">退出</button>
         </div>
       </div>
     </aside>

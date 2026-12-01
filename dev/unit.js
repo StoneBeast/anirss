@@ -756,9 +756,9 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
-  test('导入配置：qB 地址规范化 / 清验证状态 / 保留本机密码（qB 与代理）', () => {
+  test('导入配置：qB 地址规范化 / 清验证状态 / 跨目标清除旧密码、同目标保留', () => {
     const { Store } = require('../app/server/store');
-    const { Engine } = require('../app/server/engine');
+    const { Engine, sameQbTarget, sameProxyTarget } = require('../app/server/engine');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-imp-'));
     const origLog = console.log;
     try {
@@ -788,38 +788,69 @@ test('硬链接：正片/字幕识别与规划', () => {
       engine.qbClient = { fake: true };
       engine.qbClientKey = 'stale';
 
-      engine.importConfig({
+      // 目标比较辅助函数：同协议/主机/端口/路径/用户名才一致
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080/', username: 'old' }, store.data.qb), true);
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080/sub', username: 'old' }, store.data.qb), false);
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080', username: 'other' }, store.data.qb), false);
+      assert.strictEqual(sameProxyTarget({ type: 'http', host: '10.0.0.1', port: 7890, username: 'u' }, store.data.proxy), true);
+      assert.strictEqual(sameProxyTarget({ type: 'socks5', host: '10.0.0.1', port: 7890, username: 'u' }, store.data.proxy), false);
+
+      // 1) 同目标导入：忽略文件密码，保留本机密码
+      const sameRes = engine.importConfig({
+        qb: { baseUrl: 'http://old.local:8080/', username: 'old', password: 'file-qb-pass', skipTlsVerify: true },
+        proxy: { enabled: false, type: 'http', host: '10.0.0.1', port: 7890, username: 'u', password: 'file-proxy-pass' },
+      });
+      assert.strictEqual(store.data.qb.password, 'qb-secret', '同目标导入应保留本机 qB 密码并忽略文件密码');
+      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '同目标导入应保留本机代理密码并忽略文件密码');
+      assert.strictEqual(sameRes.passwordsCleared.qb, false);
+      assert.strictEqual(sameRes.passwordsCleared.proxy, false);
+
+      // 2) 导出不含密码与运行态
+      const exported = engine.exportConfig();
+      assert.strictEqual(exported.qb.password, undefined, '导出不应包含 qB 密码');
+      assert.strictEqual(exported.proxy.password, undefined, '导出不应包含代理密码');
+      assert.strictEqual(exported.proxy.hasPassword, true, '导出只回传 hasPassword');
+      assert.strictEqual(exported.auth, undefined, '导出不应包含鉴权配置');
+      assert.strictEqual(exported.extras[0].qb, undefined, '导出不应包含 qB 运行快照');
+      assert.strictEqual(exported.extras[0].hardlink.done, undefined, '导出不应包含硬链接完成标记');
+      assert.strictEqual(exported.extras[0].hardlink.retryAt, undefined, '导出不应包含硬链接重试时间');
+      assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
+      assert.strictEqual(exported.extras[0].hardlink.season, 2);
+
+      // 3) 跨目标导入：更换地址或用户名后必须清除旧密码，防止凭据外泄
+      const diffRes = engine.importConfig({
         qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true },
         proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u' },
       });
 
       assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '地址应补协议并去掉尾斜杠');
       assert.strictEqual(store.data.qb.username, 'new');
-      assert.strictEqual(store.data.qb.password, 'qb-secret', '导入未带密码时保留本机 qB 密码');
+      assert.strictEqual(store.data.qb.password, '', '跨目标导入必须清除旧 qB 密码');
+      assert.strictEqual(diffRes.passwordsCleared.qb, true);
       assert.strictEqual(store.data.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
       assert.strictEqual(store.data.qb.lastTest, null, '导入后应清掉旧测试结果');
       assert.strictEqual(engine.qbClient, null, '导入后应重置 qB 客户端');
 
       assert.strictEqual(store.data.proxy.host, '10.0.0.2');
       assert.strictEqual(store.data.proxy.port, 7891);
-      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '导入未带密码时保留本机代理密码');
+      assert.strictEqual(store.data.proxy.password, '', '跨目标导入必须清除旧代理密码');
+      assert.strictEqual(diffRes.passwordsCleared.proxy, true);
 
-      // 密码既不导出，也不从导入文件读取：文件里塞密码也不能覆盖本机
-      const exported = engine.exportConfig();
-      assert.strictEqual(exported.qb.password, undefined, '导出不应包含 qB 密码');
-      assert.strictEqual(exported.proxy.password, undefined, '导出不应包含代理密码');
-      assert.strictEqual(exported.proxy.hasPassword, true, '导出只回传 hasPassword');
-      assert.strictEqual(exported.extras[0].qb, undefined, '导出不应包含 qB 运行快照');
-      assert.strictEqual(exported.extras[0].hardlink.done, undefined, '导出不应包含硬链接完成标记');
-      assert.strictEqual(exported.extras[0].hardlink.retryAt, undefined, '导出不应包含硬链接重试时间');
-      assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
-      assert.strictEqual(exported.extras[0].hardlink.season, 2);
-      engine.importConfig({
-        qb: { baseUrl: 'http://new.local:9000', password: 'file-qb-pass' },
-        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, password: 'file-proxy-pass' },
-      });
-      assert.strictEqual(store.data.qb.password, 'qb-secret', '导入文件里的 qB 密码应被忽略');
-      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '导入文件里的代理密码应被忽略');
+      // 4) saveQb / saveProxy 更换目标时不输入新密码同样清除旧密码
+      engine.saveQb({ baseUrl: 'http://new.local:9000', username: 'new', password: 'pw1' });
+      assert.strictEqual(store.data.qb.password, 'pw1');
+      const savedSameQb = engine.saveQb({ baseUrl: 'http://new.local:9000/', username: 'new', skipTlsVerify: false });
+      assert.strictEqual(store.data.qb.password, 'pw1', '同目标保存保留密码');
+      assert.strictEqual(savedSameQb.passwordCleared, false);
+      const savedDiffQb = engine.saveQb({ baseUrl: 'http://other.local:9000', username: 'new' });
+      assert.strictEqual(store.data.qb.password, '', '跨目标保存应清除旧密码');
+      assert.strictEqual(savedDiffQb.passwordCleared, true);
+
+      engine.saveProxy({ enabled: true, type: 'http', host: '10.0.0.2', port: 7891, username: 'u', password: 'pp1' });
+      assert.strictEqual(store.data.proxy.password, 'pp1');
+      const savedDiffProxy = engine.saveProxy({ enabled: true, type: 'http', host: '10.0.0.3', port: 7891, username: 'u' });
+      assert.strictEqual(store.data.proxy.password, '', '代理跨目标保存应清除旧密码');
+      assert.strictEqual(savedDiffProxy.passwordCleared, true);
 
       // 导入同样丢弃运行态，避免旧备份把「已完成 / 重试时间」带回来
       engine.importConfig({
@@ -842,11 +873,213 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.strictEqual(engine.state().extras[0].hardlink.season, 3, '补番服务应读写导入后替换的数据对象');
 
       assert.throws(() => engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
-      assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '非法地址不应改动现有配置');
+      assert.strictEqual(store.data.qb.baseUrl, 'http://other.local:9000', '非法地址不应改动现有配置');
     } finally {
       console.log = origLog;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  await testAsync('安全：scrypt 密码哈希、持久化会话、空闲超时与吊销', async () => {
+    const { Store } = require('../app/server/store');
+    const { AuthManager, hashPassword, verifyPassword, parsePasswordHash, HashLimiter } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-auth-unit-'));
+    try {
+      const h = await hashPassword('secret-pass-123');
+      assert.ok(parsePasswordHash(h), '哈希格式应包含算法版本与参数');
+      assert.strictEqual(await verifyPassword('secret-pass-123', h), true);
+      assert.strictEqual(await verifyPassword('wrong-pass-123', h), false);
+      assert.strictEqual(await verifyPassword('secret-pass-123', 'corrupt-hash'), false);
+
+      // 哈希队列并发上限
+      const tight = new HashLimiter(1, 0);
+      let releaseFirst;
+      const p1 = tight.run(() => new Promise((r) => { releaseFirst = r; }));
+      await assert.rejects(() => tight.run(async () => 'x'), (e) => e.status === 429 && e.code === 'AUTH_BUSY');
+      releaseFirst('ok');
+      assert.strictEqual(await p1, 'ok');
+
+      // 持久化会话：重启后仍有效，后台轮询不续命，退出/改密后重启仍被拒绝
+      const store = new Store(path.join(dir, 'config.json'));
+      const auth = new AuthManager(store);
+      const ctx = { clientIp: '192.168.1.50', peerIp: '192.168.1.50', trustedProxy: false, proto: 'http', host: '127.0.0.1:8777', secure: false, cookiePath: '/' };
+      const created = await auth.setup({ username: 'admin', password: 'password123', remember: true }, ctx);
+      const cookieHeader = `anirss_sid=${created.rawToken}`;
+
+      // 后台轮询不延长 lastActiveAt
+      const beforeTouch = created.record.lastActiveAt;
+      created.record.lastActiveAt -= 5000;
+      const pollAuth = auth.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx, { isPoll: true });
+      assert.strictEqual(pollAuth.ok, true);
+      assert.strictEqual(pollAuth.session.lastActiveAt, beforeTouch - 5000, '轮询不应延长空闲有效期');
+
+      // 模拟重启加载：会话仍在
+      const store2 = new Store(path.join(dir, 'config.json'));
+      const auth2 = new AuthManager(store2);
+      const afterRestart = auth2.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx);
+      assert.strictEqual(afterRestart.ok, true, '持久化会话重启后应保持有效');
+
+      // 空闲超时与绝对过期判定
+      afterRestart.session.lastActiveAt = Date.now() - afterRestart.session.idleMs - 1000;
+      const idleExpired = auth2.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx);
+      assert.strictEqual(idleExpired.ok, false);
+      assert.strictEqual(idleExpired.expired, true);
+
+      // 吊销同步落盘：logout 后立即重新加载仍被拒绝
+      const logged = await auth2.login({ username: 'admin', password: 'password123' }, ctx);
+      const cookie2 = `anirss_sid=${logged.rawToken}`;
+      const ok2 = auth2.authenticateRequest({ headers: { cookie: cookie2 } }, ctx);
+      assert.strictEqual(ok2.ok, true);
+      auth2.logout(ok2.idHash, ok2.session, ctx);
+      const auth3 = new AuthManager(new Store(path.join(dir, 'config.json')));
+      assert.strictEqual(auth3.authenticateRequest({ headers: { cookie: cookie2 } }, ctx).ok, false, '退出后重启会话仍须失效');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('安全：CIDR 白名单、多级可信代理链、限流、Cookie 路径与 Origin/CSRF', async () => {
+    const {
+      parseIpList, ipMatchesParsed, resolveRequestContext, checkOriginPolicy,
+      normalizeCookiePath, AuthRateLimiter, formatCookie,
+    } = require('../app/server/auth');
+
+    const allow = parseIpList('127.0.0.1, 192.168.1.0/24\n100.64.0.0/10\nfd00::/8', { strict: true });
+    assert.strictEqual(ipMatchesParsed('127.0.0.1', allow), true);
+    assert.strictEqual(ipMatchesParsed('::ffff:192.168.1.25', allow), true, 'IPv4-mapped IPv6 应归一化匹配');
+    assert.strictEqual(ipMatchesParsed('100.88.1.2', allow), true);
+    assert.strictEqual(ipMatchesParsed('fd12::1', allow), true);
+    assert.strictEqual(ipMatchesParsed('8.8.8.8', allow), false);
+    assert.throws(() => parseIpList('not-an-ip', { strict: true }), /无效项/);
+
+    // 不可信直连忽略 X-Forwarded-* 头
+    const untrustedReq = {
+      socket: { remoteAddress: '203.0.113.5', encrypted: false },
+      headers: {
+        host: 'nas.example.com',
+        'x-forwarded-for': '127.0.0.1',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'evil.example.com',
+      },
+    };
+    const trustedList = parseIpList('10.0.0.1, 10.0.0.2');
+    const ctxUntrusted = resolveRequestContext(untrustedReq, trustedList);
+    assert.strictEqual(ctxUntrusted.clientIp, '203.0.113.5', '不可信来源不得信任 X-Forwarded-For');
+    assert.strictEqual(ctxUntrusted.proto, 'http');
+    assert.strictEqual(ctxUntrusted.secure, false);
+
+    // 多级可信代理从右向左剥离，确认外部 HTTPS 后为预会话与登录 Cookie 设 Secure
+    const proxyReq = {
+      socket: { remoteAddress: '10.0.0.2', encrypted: false },
+      headers: {
+        host: '127.0.0.1:8777',
+        'x-forwarded-for': '1.2.3.4, 198.51.100.9, 10.0.0.1',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'anirss.example.com',
+      },
+    };
+    const ctxTrusted = resolveRequestContext(proxyReq, trustedList, { gatewayPrefix: '/app/anirss' });
+    assert.strictEqual(ctxTrusted.trustedProxy, true);
+    assert.strictEqual(ctxTrusted.clientIp, '198.51.100.9', '多级代理应取最右非可信 IP');
+    assert.strictEqual(ctxTrusted.proto, 'https');
+    assert.strictEqual(ctxTrusted.host, 'anirss.example.com');
+    assert.strictEqual(ctxTrusted.secure, true);
+    assert.strictEqual(ctxTrusted.cookiePath, '/app/anirss/');
+    assert.match(formatCookie('anirss_csrf', 'abc', { path: ctxTrusted.cookiePath, secure: ctxTrusted.secure }), /Path=\/app\/anirss\/;.*Secure/);
+    assert.strictEqual(normalizeCookiePath('/'), '/');
+    assert.strictEqual(normalizeCookiePath('/app/anirss'), '/app/anirss/');
+
+    // Origin 与零配置 TLS 终结反代兼容（仅限 CSRF，不提升 ctx.secure）
+    const tlsTermReq = {
+      headers: { host: 'anirss.home.lan', origin: 'https://anirss.home.lan' },
+    };
+    const ctxHttpDirect = { trustedProxy: false, proto: 'http', host: 'anirss.home.lan', secure: false };
+    const tlsCheck = checkOriginPolicy(tlsTermReq, ctxHttpDirect);
+    assert.strictEqual(tlsCheck.ok, true);
+    assert.strictEqual(tlsCheck.tlsTerminatedSameHost, true);
+    assert.strictEqual(ctxHttpDirect.secure, false, '零配置 TLS 终结兼容不得改变 Cookie Secure 判定');
+
+    // 拒绝 cross-site、Origin: null 与 same-site 不同端口
+    assert.strictEqual(checkOriginPolicy({ headers: { 'sec-fetch-site': 'cross-site' } }, ctxHttpDirect).ok, false);
+    assert.strictEqual(checkOriginPolicy({ headers: { origin: 'null', host: 'anirss.home.lan' } }, ctxHttpDirect).ok, false);
+    assert.strictEqual(checkOriginPolicy({ headers: { origin: 'http://anirss.home.lan:9999', host: 'anirss.home.lan:8777' } }, { ...ctxHttpDirect, host: 'anirss.home.lan:8777' }).ok, false);
+
+    // 限流：5 次失败触发 30s、8 次 2m、11 次 10m 冷却 + 全局限速
+    const rl = new AuthRateLimiter({ globalLimit: 20 });
+    const t0 = 1_700_000_000_000;
+    for (let i = 1; i <= 4; i++) assert.strictEqual(rl.recordFailure('ip1', t0 + i).retryAfter, 0);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 5).retryAfter, 30);
+    assert.strictEqual(rl.check('ip1', t0 + 6).allowed, false);
+    for (let i = 6; i <= 8; i++) rl.recordFailure('ip1', t0 + 40_000 + i);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 40_020).retryAfter, 120);
+    for (let i = 10; i <= 11; i++) rl.recordFailure('ip1', t0 + 200_000 + i);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 200_020).retryAfter, 600);
+    rl.recordSuccess('ip1');
+    assert.strictEqual(rl.check('ip1', t0 + 200_030).allowed, true);
+  });
+
+  await testAsync('安全：出站 SSRF 分层校验与 HTTP 解压大小上限', async () => {
+    const zlib = require('zlib');
+    const { isPublicUnicastIp, isDisallowedHostname, validateOutboundTarget } = require('../app/server/outbound');
+    const { decompress } = require('../app/server/http');
+
+    // IP 分类（含 IPv4/IPv6/映射/Fake-IP）
+    assert.strictEqual(isPublicUnicastIp('1.1.1.1'), true);
+    assert.strictEqual(isPublicUnicastIp('2606:4700:4700::1111'), true);
+    assert.strictEqual(isPublicUnicastIp('127.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('10.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('172.16.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('192.168.1.1'), false);
+    assert.strictEqual(isPublicUnicastIp('169.254.169.254'), false);
+    assert.strictEqual(isPublicUnicastIp('198.18.0.1'), false, 'Fake-IP 保留段直连应拦截');
+    assert.strictEqual(isPublicUnicastIp('::1'), false);
+    assert.strictEqual(isPublicUnicastIp('::ffff:127.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('fc00::1'), false);
+    assert.strictEqual(isDisallowedHostname('localhost'), true);
+    assert.strictEqual(isDisallowedHostname('nas.local'), true);
+    assert.strictEqual(isDisallowedHostname('qbittorrent'), true);
+    assert.strictEqual(isDisallowedHostname('mikanime.tv'), false);
+
+    // 直连 DNS 解析：公网放行并返回 pinned lookup，解析到私网/Fake-IP 拒绝
+    const pub = await validateOutboundTarget(new URL('https://mikanime.tv/RSS/Bangumi'), {
+      allowLocal: false,
+      viaProxy: false,
+      dnsLookup: async () => [{ address: '104.21.1.2', family: 4 }],
+    });
+    assert.strictEqual(typeof pub.lookup, 'function');
+    await assert.rejects(() => validateOutboundTarget(new URL('https://evil.example.com/a'), {
+      allowLocal: false,
+      viaProxy: false,
+      dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+
+    // 经代理模式：公网域名免本机 DNS（保障国内代理），但字面内网 IP 和 .local 仍拦截
+    const proxied = await validateOutboundTarget(new URL('https://mikanani.me/RSS/Bangumi'), {
+      allowLocal: false,
+      viaProxy: true,
+      dnsLookup: async () => { throw new Error('代理模式不应触发本机 DNS'); },
+    });
+    assert.strictEqual(proxied.lookup, null);
+    await assert.rejects(() => validateOutboundTarget(new URL('http://127.0.0.1:8080/'), {
+      allowLocal: false,
+      viaProxy: true,
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+    await assert.rejects(() => validateOutboundTarget(new URL('http://nas.local/rss'), {
+      allowLocal: false,
+      viaProxy: true,
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+
+    // HTTP 解压上限（gzip / brotli / deflate，超限不得回退 inflateRawSync）
+    const big = Buffer.alloc(64 * 1024, 0x41);
+    const gz = zlib.gzipSync(big);
+    const br = zlib.brotliCompressSync(big);
+    const def = zlib.deflateSync(big);
+    const rawDef = zlib.deflateRawSync(big);
+    assert.strictEqual(decompress(gz, 'gzip', 128 * 1024).length, big.length);
+    assert.throws(() => decompress(gz, 'gzip', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(br, 'br', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(def, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(rawDef, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
   });
 
   console.log(`\n单元测试全部通过（${passed} 项）`);

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
 const { defaultProxy, normalizeProxy } = require('./proxy');
+const { defaultAuthConfig, parseIpList } = require('./auth');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
@@ -45,6 +46,7 @@ function defaultData() {
       lastTest: null,
     },
     proxy: defaultProxy(),
+    auth: defaultAuthConfig(),
     // 补番硬链接：正片/字幕筛选、排除规则、默认目标模板
     hardlink: {
       mode: 'season',
@@ -116,6 +118,22 @@ class Store {
     merged.qb.verifiedAt = Number(merged.qb.verifiedAt) || 0;
     merged.qb.lastTest = merged.qb.lastTest && typeof merged.qb.lastTest === 'object' ? merged.qb.lastTest : null;
     merged.proxy = normalizeProxy(this.data.proxy, base.proxy);
+
+    // 保留鉴权状态原貌：已初始化或带密码哈希时不得静默清空，交由 AuthManager 校验完整性
+    const rawAuth = this.data.auth && typeof this.data.auth === 'object' ? this.data.auth : {};
+    const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
+    merged.auth = {
+      initialized: !!rawAuth.initialized || !!rawAuth.passwordHash,
+      username: String(rawAuth.username || 'admin').trim().slice(0, 64) || 'admin',
+      passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
+      sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),
+      updatedAt: Number(rawAuth.updatedAt) || 0,
+      bypass: {
+        enabled: !!rawBypass.enabled,
+        allowlist: parseIpList(rawBypass.allowlist || []).map((e) => e.raw),
+      },
+      trustedProxies: parseIpList(rawAuth.trustedProxies || []).map((e) => e.raw),
+    };
 
     if (!merged.hardlink || typeof merged.hardlink !== 'object') merged.hardlink = { ...base.hardlink };
     // 兼容 1.8.0 的 extensions 字段
@@ -300,7 +318,13 @@ class Store {
     this.data.updatedAt = nowMs();
     const json = JSON.stringify(this.data, null, 2);
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, json, { encoding: 'utf8', mode: 0o600 });
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, json, 'utf8');
+      try { fs.fsyncSync(fd); } catch { /* 部分虚拟文件系统不支持 */ }
+    } finally {
+      fs.closeSync(fd);
+    }
     try {
       fs.renameSync(tmp, this.file);
     } catch {

@@ -4,8 +4,9 @@ const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
 const { UA, httpError, looksLikeHtml, formatBytes } = require('./util');
-const { getProxy, prepareProxyRequest, proxyError } = require('./proxy');
+const { getProxy, isProxyEnabled, isNoProxy, prepareProxyRequest, proxyError } = require('./proxy');
 const { agentFor } = require('./agents');
+const { validateOutboundTarget } = require('./outbound');
 
 const MAX_REDIRECTS = 5;
 
@@ -17,20 +18,30 @@ function safeHost(rawUrl) {
   }
 }
 
-function decompress(buf, encoding) {
+function isDecompressLimitError(err) {
+  return !!(err && (err.code === 'ERR_BUFFER_TOO_LARGE' || err.code === 'Z_BUF_ERROR' && /maxOutputLength/i.test(String(err.message || ''))));
+}
+
+function decompress(buf, encoding, maxBytes) {
   const enc = String(encoding || '').toLowerCase().trim();
   if (!enc || enc === 'identity') return buf;
+  const zlibOpts = maxBytes > 0 ? { maxOutputLength: maxBytes } : {};
   try {
-    if (enc.includes('br')) return zlib.brotliDecompressSync(buf);
-    if (enc.includes('gzip')) return zlib.gunzipSync(buf);
+    if (enc.includes('br')) return zlib.brotliDecompressSync(buf, zlibOpts);
+    if (enc.includes('gzip')) return zlib.gunzipSync(buf, zlibOpts);
     if (enc.includes('deflate')) {
       try {
-        return zlib.inflateSync(buf);
-      } catch {
-        return zlib.inflateRawSync(buf);
+        return zlib.inflateSync(buf, zlibOpts);
+      } catch (e) {
+        // 解压超限错误必须立即终止，禁止触发 inflateRawSync 回退
+        if (isDecompressLimitError(e)) throw e;
+        return zlib.inflateRawSync(buf, zlibOpts);
       }
     }
   } catch (e) {
+    if (isDecompressLimitError(e)) {
+      throw httpError(413, `解压后内容超过上限 ${formatBytes(maxBytes)}`, 'TOO_LARGE');
+    }
     throw httpError(502, `响应解压失败：${e.message}`, 'DECOMPRESS_FAILED');
   }
   return buf;
@@ -102,15 +113,33 @@ function fetchBuffer(inputUrl, opts) {
       }
 
       const proxy = options.proxy === undefined ? getProxy() : options.proxy;
-      let plan = null;
+      const viaProxy = isProxyEnabled(proxy) && !isNoProxy(proxy, u.hostname);
+
+      // 首跳及每次重定向在建连前执行出站目标策略校验（直连验证 DNS 解析 IP，经代理验证字面主机名）
+      let outbound = { lookup: null };
       try {
-        plan = await prepareProxyRequest(proxy, u, {
-          timeout,
-          rejectUnauthorized: options.rejectUnauthorized !== false,
+        outbound = await validateOutboundTarget(u, {
+          viaProxy,
+          allowLocal: options.allowLocal,
+          validateUrl: options.validateUrl,
+          dnsLookup: options.dnsLookup,
         });
       } catch (e) {
-        return fail(proxyError(e));
+        return fail(e);
       }
+
+      let plan = null;
+      if (viaProxy) {
+        try {
+          plan = await prepareProxyRequest(proxy, u, {
+            timeout,
+            rejectUnauthorized: options.rejectUnauthorized !== false,
+          });
+        } catch (e) {
+          return fail(proxyError(e));
+        }
+      }
+
       const mod = plan ? plan.mod : (u.protocol === 'https:' ? https : http);
       const reqOptions = {
         method: 'GET',
@@ -118,6 +147,7 @@ function fetchBuffer(inputUrl, opts) {
         timeout,
         rejectUnauthorized: options.rejectUnauthorized !== false,
       };
+      if (outbound.lookup && !plan) reqOptions.lookup = outbound.lookup;
       if (plan && plan.agent !== undefined) reqOptions.agent = plan.agent;
       else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false);
       const onResponse = (res) => {
@@ -179,7 +209,7 @@ function fetchBuffer(inputUrl, opts) {
         res.on('end', () => {
           try {
             const raw = Buffer.concat(chunks);
-            const body = decompress(raw, res.headers['content-encoding']);
+            const body = decompress(raw, res.headers['content-encoding'], maxBytes);
             done({
               buffer: body,
               headers: res.headers,
@@ -229,4 +259,4 @@ function isHtmlResponse(res) {
   return looksLikeHtml(res.buffer);
 }
 
-module.exports = { fetchBuffer, isHtmlResponse };
+module.exports = { fetchBuffer, isHtmlResponse, decompress };

@@ -1,5 +1,6 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
 import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
+import { authGateHTML, securityCardHTML } from './auth-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
@@ -53,6 +54,23 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     loadError: '',
     offlineNotified: false,
     pollTimer: null,
+    qbPollTimer: null,
+    authEpoch: 0,
+    authInvalidating: false,
+    auth: {
+      checked: false,
+      corrupt: false,
+      initialized: true,
+      authenticated: false,
+      username: 'admin',
+      sessionType: '',
+      csrfToken: '',
+      bypassEligible: false,
+      bypassPaused: false,
+      currentClientIp: '',
+      security: null,
+      error: '',
+    },
     etags: new Map(),
     renderedView: null,
     viewDirty: false,
@@ -139,11 +157,18 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     return '';
   }
 
+  function isPublicAuthPath(pathname) {
+    const clean = String(pathname || '').replace(/^\/+/, '').split('?')[0];
+    return clean === 'auth/status' || clean === 'auth/setup' || clean === 'auth/login' || clean === 'auth/bypass';
+  }
+
   /** 带 ETag 协商的 GET：内容没变时服务端返回 304，返回 null 表示无需更新 */
-  async function apiCached(pathname) {
+  async function apiCached(pathname, options) {
+    const opts = options || {};
     const headers = {};
     const etag = S.etags.get(pathname);
     if (etag) headers['If-None-Match'] = etag;
+    if (opts.poll) headers['X-AniRSS-Poll'] = '1';
     let res;
     try {
       res = await fetch(API + String(pathname).replace(/^\/+/, ''), {
@@ -155,35 +180,55 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       throw new Error('无法连接应用服务，请确认服务仍在运行');
     }
     if (res.status === 304) return null;
-    const data = await parseJsonResponse(res);
+    const data = await parseJsonResponse(res, pathname);
     if (res.headers.get('ETag')) S.etags.set(pathname, res.headers.get('ETag'));
     return data;
   }
 
-  async function parseJsonResponse(res) {
+  async function parseJsonResponse(res, pathname) {
     const raw = await res.text();
     let data = {};
     if (raw) {
       try { data = JSON.parse(raw); } catch { throw new Error('应用服务返回了无法解析的响应'); }
     }
-    if (!res.ok) throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+    if (!res.ok) {
+      if ((res.status === 401 || (res.status === 503 && data.code === 'AUTH_CORRUPT')) && !isPublicAuthPath(pathname)) {
+        handleSessionLost(data);
+        const err = new Error(data.error || '登录状态已失效，请重新登录');
+        err.status = res.status;
+        err.code = data.code || 'AUTH_REQUIRED';
+        err.authHandled = true;
+        throw err;
+      }
+      const err = new Error(data.error || `请求失败（HTTP ${res.status}）`);
+      err.status = res.status;
+      err.code = data.code || '';
+      throw err;
+    }
     return data;
   }
 
   async function api(pathname, options) {
     const opts = options || {};
+    const method = (opts.method || 'GET').toUpperCase();
+    const headers = {};
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) && S.auth.csrfToken) {
+      headers['X-CSRF-Token'] = S.auth.csrfToken;
+    }
+    if (opts.poll) headers['X-AniRSS-Poll'] = '1';
     let res;
     try {
       res = await fetch(API + String(pathname).replace(/^\/+/, ''), {
-        method: opts.method || 'GET',
-        headers: opts.body !== undefined ? { 'Content-Type': 'application/json' } : {},
+        method,
+        headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         cache: 'no-store',
       });
     } catch {
       throw new Error('无法连接应用服务，请确认服务仍在运行');
     }
-    return parseJsonResponse(res);
+    return parseJsonResponse(res, pathname);
   }
 
   function toast(message, type, title) {
@@ -246,6 +291,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       btn.title = next === 'light' ? '切换到深色主题' : '切换到浅色主题';
       btn.setAttribute('aria-label', btn.title);
     }
+    if (!S.auth.authenticated && S.auth.checked) renderAuthGate();
   }
 
   function paintStaticIcons(root) {
@@ -351,10 +397,15 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       if (modalDraft) S.subModalDraft = modalDraft;
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
+    if (!S.auth.authenticated) {
+      lastHash = location.hash;
+      return;
+    }
     renderChrome();
     renderView();
     if (next === 'overview') loadQbStatus();
     if (next === 'extras') refreshExtrasStatus(null, true);
+    if (next === 'connection') loadAuthSecurity();
     if (next === 'subs' && S.subModalDraft) {
       const draft = S.subModalDraft;
       S.subModalDraft = null;
@@ -2251,6 +2302,8 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
           </div>
         </div>
 
+        ${securityCardHTML(S.auth)}
+
         <div class="stack">
           <div class="card">
             <div class="card-head">
@@ -2457,11 +2510,195 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
    * 数据刷新 / qB 状态
    * ============================================================ */
 
+  function stopPolling() {
+    if (S.pollTimer) {
+      clearInterval(S.pollTimer);
+      S.pollTimer = null;
+    }
+    if (S.qbPollTimer) {
+      clearInterval(S.qbPollTimer);
+      S.qbPollTimer = null;
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    S.pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && S.auth.authenticated) {
+        refresh({ soft: true, poll: true });
+      }
+    }, 12000);
+    S.qbPollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && S.auth.authenticated && S.view === 'overview' && S.data) {
+        loadQbStatus(false, { poll: true });
+      }
+    }, 30000);
+  }
+
+  function clearBusinessState() {
+    S.authEpoch++;
+    stopPolling();
+    S.data = null;
+    S.qbStatus = null;
+    S.qbLoading = false;
+    S.refreshing = false;
+    S.loadError = '';
+    S.offlineNotified = false;
+    S.etags.clear();
+    S.renderedView = null;
+    S.formDirty = false;
+    S.viewDirty = false;
+    S.drafts = {};
+    S.testResult = null;
+    S.proxyTestResult = null;
+    S.drawer = null;
+    S.modal = null;
+    S.confirmResolve = null;
+    const dr = $('#drawer-root');
+    if (dr) dr.innerHTML = '';
+    const mr = $('#modal-root');
+    if (mr) mr.innerHTML = '';
+    const view = $('#view');
+    if (view) view.innerHTML = '';
+  }
+
+  function renderAuthGate() {
+    const authRoot = $('#auth-root');
+    const shell = $('#app-shell');
+    if (!authRoot || !shell) return;
+    shell.classList.add('hidden');
+    authRoot.classList.remove('hidden');
+    authRoot.innerHTML = authGateHTML(S.auth);
+  }
+
+  function showAppShell() {
+    const authRoot = $('#auth-root');
+    const shell = $('#app-shell');
+    if (authRoot) {
+      authRoot.classList.add('hidden');
+      authRoot.innerHTML = '';
+    }
+    if (shell) shell.classList.remove('hidden');
+  }
+
+  function applyAuthStatus(st, errorText) {
+    S.auth = {
+      ...S.auth,
+      checked: true,
+      corrupt: !!st.corrupt,
+      initialized: st.initialized !== false,
+      authenticated: !!st.authenticated,
+      username: st.username || S.auth.username || 'admin',
+      sessionType: st.sessionType || '',
+      csrfToken: st.csrfToken || S.auth.csrfToken || '',
+      bypassEligible: !!st.bypassEligible,
+      bypassPaused: !!st.bypassPaused,
+      currentClientIp: st.currentClientIp || (st.security && st.security.currentClientIp) || '',
+      security: st.security || null,
+      error: errorText !== undefined ? errorText : (st.corrupt ? (st.error || '') : ''),
+    };
+  }
+
+  function handleSessionLost(errData) {
+    clearBusinessState();
+    S.auth.authenticated = false;
+    S.auth.checked = true;
+    if (errData && errData.code === 'AUTH_CORRUPT') {
+      S.auth.corrupt = true;
+      S.auth.error = errData.error || '';
+      renderAuthGate();
+      return;
+    }
+    if (errData && errData.code === 'AUTH_SETUP_REQUIRED') {
+      S.auth.initialized = false;
+      S.auth.error = '';
+    } else {
+      S.auth.error = '登录状态已失效，请重新登录';
+    }
+    renderAuthGate();
+    if (!S.authInvalidating) {
+      S.authInvalidating = true;
+      api('auth/status')
+        .then((st) => {
+          applyAuthStatus(st, S.auth.error);
+          if (!S.auth.authenticated) renderAuthGate();
+        })
+        .catch(() => {})
+        .finally(() => { S.authInvalidating = false; });
+    }
+  }
+
+  async function enterAuthenticatedApp() {
+    showAppShell();
+    renderChrome();
+    renderView();
+    await refresh();
+    if (!S.auth.authenticated) return;
+    if (S.view === 'overview') await loadQbStatus();
+    if (S.auth.authenticated) startPolling();
+  }
+
+  async function loadAuthSecurity() {
+    if (!S.auth.authenticated) return;
+    try {
+      const r = await api('auth/security');
+      if (r && r.security) {
+        S.auth.security = r.security;
+        if (S.view === 'connection' && !S.formDirty) renderView();
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function checkAuthAndBoot() {
+    try {
+      const st = await api('auth/status');
+      applyAuthStatus(st, '');
+      if (S.auth.corrupt) {
+        clearBusinessState();
+        renderAuthGate();
+        return;
+      }
+      if (!S.auth.initialized) {
+        clearBusinessState();
+        renderAuthGate();
+        return;
+      }
+      if (!S.auth.authenticated) {
+        if (S.auth.bypassEligible && !S.auth.bypassPaused) {
+          try {
+            const b = await api('auth/bypass', { method: 'POST', body: {} });
+            S.auth.authenticated = true;
+            S.auth.username = b.username || S.auth.username;
+            S.auth.sessionType = b.sessionType || 'bypass';
+            S.auth.csrfToken = b.csrfToken || S.auth.csrfToken;
+            S.auth.error = '';
+            await loadAuthSecurity();
+            await enterAuthenticatedApp();
+            return;
+          } catch {
+            // 免密进入失败时回退登录页
+          }
+        }
+        clearBusinessState();
+        renderAuthGate();
+        return;
+      }
+      await enterAuthenticatedApp();
+    } catch (e) {
+      S.auth.checked = true;
+      S.auth.authenticated = false;
+      S.auth.error = e.message || '无法连接应用服务';
+      renderAuthGate();
+    }
+  }
+
   async function refresh(options) {
-    if (S.refreshing) return;
+    if (!S.auth.authenticated || S.refreshing) return;
+    const epoch = S.authEpoch;
     S.refreshing = true;
     try {
-      const data = await apiCached('state');
+      const data = await apiCached('state', { poll: !!(options && options.poll) });
+      if (epoch !== S.authEpoch || !S.auth.authenticated) return;
       if (data === null) return; // 304：数据没变，跳过重建与重绘
       S.data = data;
       S.loadError = '';
@@ -2473,6 +2710,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       if (options && options.soft) softRenderView();
       else renderView();
     } catch (e) {
+      if (epoch !== S.authEpoch || (e && e.authHandled)) return;
       S.loadError = e.message;
       if (!S.data) {
         renderFatal();
@@ -2483,24 +2721,29 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         if (!wasOffline) toast(e.message, 'error');
       }
     } finally {
-      S.refreshing = false;
+      if (epoch === S.authEpoch) S.refreshing = false;
     }
   }
 
-  async function loadQbStatus(force) {
-    if (!S.data || !S.data.qb.baseUrl || S.qbLoading) return;
+  async function loadQbStatus(force, options) {
+    if (!S.auth.authenticated || !S.data || !S.data.qb.baseUrl || S.qbLoading) return;
     if (!S.data.qb.verifiedAt && !S.data.qb.lastTest) return;
+    const epoch = S.authEpoch;
     S.qbLoading = true;
     try {
-      const st = await api(`qb/status${force ? '?force=1' : ''}`);
+      const st = await api(`qb/status${force ? '?force=1' : ''}`, { poll: !!(options && options.poll) });
+      if (epoch !== S.authEpoch || !S.auth.authenticated) return;
       S.qbStatus = st;
       if (S.view === 'overview') softRenderView();
     } catch (e) {
+      if (epoch !== S.authEpoch || (e && e.authHandled)) return;
       S.qbStatus = { ok: false, error: e.message, at: Date.now() };
       if (S.view === 'overview') softRenderView();
     } finally {
-      S.qbLoading = false;
-      updateConnectionChrome();
+      if (epoch === S.authEpoch) {
+        S.qbLoading = false;
+        updateConnectionChrome();
+      }
     }
   }
 
@@ -2527,6 +2770,31 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         await refresh();
         await loadQbStatus(true);
         break;
+
+      case 'logout':
+        await doLogout();
+        break;
+
+      case 'logout-all':
+        await doLogoutAll();
+        break;
+
+      case 'auth-bypass':
+        await doBypassLogin(el);
+        break;
+
+      case 'append-current-ip': {
+        const ip = el.dataset.ip || '';
+        const ta = $('#sec-bypass-list');
+        if (!ip || !ta) break;
+        const lines = ta.value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+        if (!lines.includes(ip)) {
+          lines.push(ip);
+          ta.value = lines.join('\n');
+          S.formDirty = true;
+        }
+        break;
+      }
 
       case 'toggle-theme': {
         const update = () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true);
@@ -3895,7 +4163,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   document.addEventListener('submit', (e) => {
     const form = e.target;
-    if (form.id === 'conn-form') {
+    if (form.id === 'auth-setup-form') {
+      e.preventDefault();
+      submitAuthSetup(form);
+    } else if (form.id === 'auth-login-form') {
+      e.preventDefault();
+      submitAuthLogin(form);
+    } else if (form.id === 'auth-password-form') {
+      e.preventDefault();
+      submitAuthPassword(form);
+    } else if (form.id === 'auth-security-form') {
+      e.preventDefault();
+      submitAuthSecurity(form);
+    } else if (form.id === 'conn-form') {
       e.preventDefault();
       saveConnection(form);
     } else if (form.id === 'proxy-form') {
@@ -3977,11 +4257,11 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         clearPassword: values.clearPassword,
       };
       if (values.password) payload.password = values.password;
-      await api('qb/config', { method: 'PUT', body: payload });
+      const savedQb = await api('qb/config', { method: 'PUT', body: payload });
       S.formDirty = false;
       S.viewDirty = false;
       delete S.drafts.connection;
-      toast('qBittorrent 设置已保存', 'success');
+      toast(savedQb.qb && savedQb.qb.passwordCleared ? 'qBittorrent 设置已保存（目标已变更，已清除旧密码）' : 'qBittorrent 设置已保存', 'success');
       try {
         const r = await api('qb/test', {
           method: 'POST',
@@ -4078,6 +4358,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const t = e.target;
     if (t.closest('#conn-form')) S.formDirty = true;
     if (t.closest('#proxy-form')) S.formDirty = true;
+    if (t.closest('#auth-password-form') || t.closest('#auth-security-form')) S.formDirty = true;
     if (t.id === 'f-base' || t.id === 'f-path' || t.id === 'f-url') updateSubUrlPreview();
     if (t.id === 'f-name') {
       // 名称提示只属于追番表单，补番页有同 id 的输入框
@@ -4120,6 +4401,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
     if (t.closest('#conn-form')) S.formDirty = true;
     if (t.closest('#proxy-form')) S.formDirty = true;
+    if (t.closest('#auth-password-form') || t.closest('#auth-security-form')) S.formDirty = true;
     if (t.id === 'f-base') updateSubUrlPreview();
     if (['h-enabled', 'x-files', 'x-download-library'].includes(t.id)) updateHardlinkPreview();
     if (t.id === 'x-library') {
@@ -4191,6 +4473,175 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (clockEl) clockEl.textContent = fmtClock(Date.now());
   }
 
+  async function submitAuthSetup(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const username = ($('#auth-setup-user', form)?.value || '').trim() || 'admin';
+    const password = $('#auth-setup-pass', form)?.value || '';
+    const confirm = $('#auth-setup-confirm', form)?.value || '';
+    const remember = !!$('#auth-setup-remember', form)?.checked;
+    if (password.length < 8) {
+      S.auth.error = '管理员密码至少需要 8 个字符';
+      renderAuthGate();
+      return;
+    }
+    if (password !== confirm) {
+      S.auth.error = '两次输入的密码不一致';
+      renderAuthGate();
+      return;
+    }
+    await withBusy(btn, async () => {
+      try {
+        const res = await api('auth/setup', { method: 'POST', body: { username, password, remember } });
+        S.auth.initialized = true;
+        S.auth.authenticated = true;
+        S.auth.username = res.username || username;
+        S.auth.sessionType = res.sessionType || 'password';
+        S.auth.csrfToken = res.csrfToken || '';
+        S.auth.error = '';
+        await loadAuthSecurity();
+        toast('管理员密码已设置', 'success');
+        await enterAuthenticatedApp();
+      } catch (e) {
+        S.auth.error = e.message;
+        renderAuthGate();
+      }
+    });
+  }
+
+  async function submitAuthLogin(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const username = ($('#auth-login-user', form)?.value || '').trim();
+    const password = $('#auth-login-pass', form)?.value || '';
+    const remember = !!$('#auth-login-remember', form)?.checked;
+    await withBusy(btn, async () => {
+      try {
+        const res = await api('auth/login', { method: 'POST', body: { username, password, remember } });
+        S.auth.authenticated = true;
+        S.auth.username = res.username || username;
+        S.auth.sessionType = res.sessionType || 'password';
+        S.auth.csrfToken = res.csrfToken || '';
+        S.auth.bypassPaused = false;
+        S.auth.error = '';
+        await loadAuthSecurity();
+        await enterAuthenticatedApp();
+      } catch (e) {
+        S.auth.error = e.message;
+        renderAuthGate();
+      }
+    });
+  }
+
+  async function doBypassLogin(btn) {
+    await withBusy(btn, async () => {
+      try {
+        const res = await api('auth/bypass', { method: 'POST', body: {} });
+        S.auth.authenticated = true;
+        S.auth.username = res.username || S.auth.username;
+        S.auth.sessionType = res.sessionType || 'bypass';
+        S.auth.csrfToken = res.csrfToken || '';
+        S.auth.bypassPaused = false;
+        S.auth.error = '';
+        await loadAuthSecurity();
+        await enterAuthenticatedApp();
+      } catch (e) {
+        S.auth.error = e.message;
+        renderAuthGate();
+      }
+    });
+  }
+
+  async function doLogout() {
+    try {
+      await api('auth/logout', { method: 'POST', body: {} });
+    } catch { /* 即使服务端已过期也清理本地 */ }
+    clearBusinessState();
+    S.auth.authenticated = false;
+    S.auth.error = '';
+    try {
+      const st = await api('auth/status');
+      applyAuthStatus(st, '');
+    } catch { /* ignore */ }
+    renderAuthGate();
+  }
+
+  async function doLogoutAll() {
+    const curInput = $('#sec-cur-pass') || $('#sec-settings-pass');
+    const currentPassword = curInput ? curInput.value : '';
+    if (!currentPassword) {
+      toast('请先在上方「当前密码」输入框填写当前管理员密码，再点注销全部设备', 'warn');
+      if (curInput) curInput.focus();
+      return;
+    }
+    const ok = await askConfirm({
+      title: '注销全部设备',
+      message: '将立即吊销包括当前浏览器在内的全部登录会话，所有设备需要重新登录。',
+      confirmText: '确认注销全部',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api('auth/logout-all', { method: 'POST', body: { currentPassword } });
+      toast('已注销全部设备', 'success');
+      clearBusinessState();
+      S.auth.authenticated = false;
+      const st = await api('auth/status');
+      applyAuthStatus(st, '');
+      renderAuthGate();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function submitAuthPassword(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const username = ($('#sec-user', form)?.value || '').trim();
+    const currentPassword = $('#sec-cur-pass', form)?.value || '';
+    const newPassword = $('#sec-new-pass', form)?.value || '';
+    const newPassword2 = $('#sec-new-pass2', form)?.value || '';
+    if (newPassword.length < 8) { toast('新密码至少需要 8 个字符', 'warn'); return; }
+    if (newPassword !== newPassword2) { toast('两次输入的新密码不一致', 'warn'); return; }
+    await withBusy(btn, async () => {
+      try {
+        const res = await api('auth/password', {
+          method: 'PUT',
+          body: { username, currentPassword, newPassword },
+        });
+        S.auth.username = res.username || username;
+        S.auth.sessionType = res.sessionType || 'password';
+        S.auth.csrfToken = res.csrfToken || S.auth.csrfToken;
+        S.formDirty = false;
+        await loadAuthSecurity();
+        renderView();
+        toast('管理员密码已更新，其他设备会话已吊销', 'success');
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    });
+  }
+
+  async function submitAuthSecurity(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const bypassEnabled = !!$('#sec-bypass-enabled', form)?.checked;
+    const bypassAllowlist = $('#sec-bypass-list', form)?.value || '';
+    const trustedProxies = $('#sec-trusted-proxies', form)?.value || '';
+    const currentPassword = $('#sec-settings-pass', form)?.value || '';
+    if (!currentPassword) { toast('保存安全设置前请输入当前管理员密码', 'warn'); return; }
+    await withBusy(btn, async () => {
+      try {
+        const res = await api('auth/security', {
+          method: 'PUT',
+          body: { bypassEnabled, bypassAllowlist, trustedProxies, currentPassword },
+        });
+        S.auth.security = res.security;
+        S.formDirty = false;
+        renderView();
+        toast('安全访问设置已保存', 'success');
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    });
+  }
+
   async function boot() {
     applyTheme(document.documentElement.getAttribute('data-theme') || 'light', false);
     paintStaticIcons();
@@ -4199,27 +4650,18 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (!location.hash) history.replaceState(null, '', '#/overview');
     lastHash = location.hash;
     S.view = readRoute();
-    renderChrome();
-    renderView();
-    await refresh();
-    if (S.view === 'overview') await loadQbStatus();
-    S.pollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh({ soft: true });
-    }, 12000);
-    setInterval(() => {
-      if (document.visibilityState === 'visible' && S.view === 'overview' && S.data) loadQbStatus();
-    }, 30000);
     window.addEventListener('hashchange', onHashChange);
     // 弹层打开时，返回键先关弹层（见 onPopState），没有弹层才离开页面
     window.addEventListener('popstate', onPopState);
     // 导航栏、卡片里的「去设置」等站内链接统一走 replaceState
     document.addEventListener('click', onRouteLinkClick);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        refresh({ soft: true });
-        loadQbStatus();
+      if (document.visibilityState === 'visible' && S.auth.authenticated) {
+        refresh({ soft: true, poll: true });
+        loadQbStatus(false, { poll: true });
       }
     });
+    await checkAuthAndBoot();
   }
 
   boot();
