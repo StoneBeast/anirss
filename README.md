@@ -2,7 +2,7 @@
 
 AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内置蜜柑计划站点搜索与正则筛选，自动将新剧集提交给 qBittorrent 下载，并提供磁力/种子补番、外挂字幕库、硬链接自动入库与独立的本地媒体库整理。
 
-![version](https://img.shields.io/badge/version-1.15.0-2f81f7)
+![version](https://img.shields.io/badge/version-1.16.0-2f81f7)
 ![node](https://img.shields.io/badge/node-%E2%89%A518-3c873a)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-6f42c1)
@@ -20,6 +20,7 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内�
 - **外挂字幕库**：批量上传字幕/字体文件或 zip / tar / tar.gz 压缩包（兼容 GBK 中文文件名），也支持贴直链自动抓取，按集数配对并随剧集自动重命名
 - **管理媒体库**：独立的本地整理页，支持无下载器直接扫描本地目录硬链接入库、导入外挂字幕，以及按集数或正则表达式（实时预览 + 捕获组）批量重命名
 - **统一媒体库预设**：在「站点与媒体库」维护根目录与存放布局（如 `${series}/Season ${season}`），追番、补番与本地整理共用，支持设置默认下载目录与 fnOS 授权目录浏览
+- **管理员访问控制**支持持久化会话、可选的 IP / 网段免密白名单、一次性恢复码和 Docker 容器终端密码重置
 - **界面与体验**：支持**漫画 / 经典**双界面风格与浅色 / 深色主题独立切换，追番支持列表与封面两种视图；支持 HTTP / SOCKS5 网络代理及配置导入导出（不含明文密码）
 
 ## 界面预览
@@ -43,6 +44,7 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内�
 
 - **运行前提**：需要已部署并开启 WebUI 的 **qBittorrent**；本机运行需 **Node.js ≥ 18**（fnOS 由应用中心自动安装 `nodejs_v24`，Docker 镜像已内置运行环境）。
 - **下载器范围**：目前仅支持 qBittorrent，暂不支持 Transmission、Aria2 等其他下载器。
+- **下载器范围**　AniRSS 使用 qBittorrent 下载。已用 5.1.4、5.2.3 和 5.3.1 验证 WebUI 登录、会话重连与种子提交。
 - **站点搜索范围**：内置站点搜索仅支持蜜柑计划（`mikanime.tv` / `mikanani.me`）；其他 RSS / Atom 源可手动切换「完整 URL」直接订阅。
 - **硬链接与安全边界**：硬链接要求下载目录与媒体库位于同一文件系统（不支持跨盘或 SMB/CIFS 挂载）；应用**强制开启访问鉴权**，初次部署需设定管理员密码，如需公网访问请配合反向代理启用 HTTPS。
 
@@ -79,7 +81,7 @@ bash start.sh
 | Docker Hub | `stonebeast/anirss` |
 | GHCR | `ghcr.io/stonebeast/anirss` |
 
-`:latest` 跟随最新正式版，也可以固定版本（如 `1.15.0`）。
+`:latest` 跟随最新正式版，也可以固定版本（如 `1.16.0`）。
 
 #### 1. 准备数据目录
 
@@ -94,7 +96,7 @@ sudo chown -R 1000:1000 ./data   # 镜像内以 node（uid/gid 1000）运行
 ```bash
 docker pull stonebeast/anirss:latest
 # 固定版本：
-docker pull stonebeast/anirss:1.15.0
+docker pull stonebeast/anirss:1.16.0
 ```
 
 #### 3. 运行
@@ -205,8 +207,8 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 
 ## 使用
 
-1. 首次打开页面先设置管理员用户名与密码（至少 8 位）；Docker / 自动化部署也可在首次启动时通过环境变量 `ANIRSS_AUTH_USER`、`ANIRSS_AUTH_PASS` 预置。登录默认记住 30 天，重启服务不掉线。
-2. 在「设置」填好 qBittorrent 的 WebUI 地址，保存并测试；也可在此修改管理员密码、按需配置局域网免密白名单与可信反代，或切换**漫画 / 经典**界面风格（顶栏按钮可单独切换浅色 / 深色主题）。
+1. 首次打开页面，设置管理员用户名和至少 8 位的密码，按提示生成并保存一次性恢复码。Docker 或自动化部署可在首次启动时通过 `ANIRSS_AUTH_USER` 和 `ANIRSS_AUTH_PASS` 预置账号。默认勾选「记住此设备」，会话最长保留 30 天，连续 7 天无操作则过期。
+2. 在「设置」填写 qBittorrent 的 WebUI 地址和账号，测试连接后保存。「安全与访问控制」提供改密、免密白名单和可信反代设置。界面可切换漫画或经典风格，浅色与深色主题在顶栏切换。
 3. 在「站点与媒体库」查看内置站点（蜜柑计划 `https://mikanime.tv` 与蜜柑计划(境外) `https://mikanani.me`）并维护媒体库预设，可将常用预设设为默认下载目录。
 4. 在「追番」点「搜索番剧」选定番剧与字幕组自动填表，或点「新增追番」选择内置站点并填写路径（也可切到「完整 URL」粘贴整条地址），按需配置包含 / 排除正则、媒体库预设和检查间隔。
 5. 之后应用按间隔自动检查并提交。卡片上可暂停 / 启用、立即检查、编辑或「补下现有」；点开预览抽屉可查看每条 RSS 的匹配状态，并逐条「下载」「跳过此条」「恢复下载」或「重新下载」。
@@ -219,7 +221,13 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 
 - 配置与持久化会话存放在 `$TRIM_PKGVAR`（fnOS）、`$ANIRSS_DATA`（独立运行）或 `/data`（Docker），文件权限 `0600`（`config.json` 与 `sessions.json`）；管理员密码以带独立随机盐的 `scrypt` 哈希保存，不存明文。
 - **强制访问鉴权**：首次部署或旧版升级后打开网页设定管理员密码（映射公网前建议先在内网完成初始化，或通过 `ANIRSS_AUTH_USER` / `ANIRSS_AUTH_PASS` 预置）。支持在「设置 → 安全与访问控制」修改密码、注销全部设备、按需配置指定 IP/CIDR 免密白名单与可信反代（`ANIRSS_TRUST_PROXIES`）。
-- **忘记密码无损找回**：在「设置 → 安全与访问控制」提前生成并保存一次性恢复码，忘记密码时在登录页使用。Docker 部署也可在运行中的容器终端执行 `anirss reset-password`，其他部署可停服后运行 `node app/server/index.js --reset-auth`。重置会吊销旧会话并保留追番、补番与媒体库数据。详见 [使用指南](docs/USAGE.md#安全忘记密码与反向代理)。
+- **一次性恢复码**可在首次设密、改密后的提示中生成，也可以在「设置 → 安全与访问控制」验证当前密码后生成。完整恢复码只在生成时显示，设置页显示首尾各四位，例如 `1a2b************************9c0d`。每个实例只有一个生效的恢复码，重新生成、修改密码或重置密码都会使旧码失效。
+- **忘记密码时**，在登录页点「忘记密码？」并输入恢复码和新密码。手头没有恢复码时，可在 Docker 宿主机执行下方命令，在运行中的容器里按提示输入新密码。其他部署可停服后运行 `node app/server/index.js --reset-auth`。重置会吊销旧会话并保留追番、补番与媒体库数据。详见 [使用指南](docs/USAGE.md#安全忘记密码与反向代理)。
+
+  ```bash
+  docker exec -it anirss anirss reset-password
+  ```
+
 - **公网反代与升级兼容**：独立运行默认监听 `127.0.0.1`，fnOS 独立端口 18181 为 HTTP 入口；公网访问请经由反向代理启用 HTTPS（并建议对 `/api/cover/`、`/api/image` 关闭共享缓存）。当 qBittorrent 或代理连接目标变化时，保存/导入不会沿用旧密码；公网直连抓取会校验目标为公网地址。详情见 [docs/USAGE.md](docs/USAGE.md#安全忘记密码与反向代理)。
 - **凭据静态加密与备份回滚**：落盘的 qBittorrent 与代理密码采用 AES-256-GCM 静态加密（旧版明文配置首次启动时自动原子迁移），加密密钥独立于管理员登录密码（`--reset-auth` 重置登录密码不影响凭据解密）。密钥优先读取 `ANIRSS_SECRET_KEY` 或 `ANIRSS_SECRET_KEY_FILE`，未配置且现有配置不含密文时在数据目录自动创建 `.secret.key`（类 Unix `0600`，Windows 受限访问权限）。缺钥、错钥或密文损坏时服务会显式报错退出并保留原文件。整目录备份请单独保管密钥；旧版本备份可能仍含明文密码，如需回滚到未支持加密的旧版本，请保留升级前的明文备份（或使用「导出配置」/ 清空加密密码字段后重填）。「导出配置」始终不会带出任何密码、鉴权配置或会话。
 
