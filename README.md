@@ -2,7 +2,7 @@
 
 AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内置蜜柑计划站点搜索与正则筛选，自动将新剧集提交给 qBittorrent 下载，并提供磁力/种子补番、外挂字幕库、硬链接自动入库与独立的本地媒体库整理。
 
-![version](https://img.shields.io/badge/version-1.16.0-2f81f7)
+![version](https://img.shields.io/badge/version-1.16.1-2f81f7)
 ![node](https://img.shields.io/badge/node-%E2%89%A518-3c873a)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-6f42c1)
@@ -58,10 +58,10 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内�
 
 ### 本机运行
 
-需要 Node.js 18 或更新版本。可以克隆仓库并切到 `v1.16.0`，也可以从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载该版本的 Source code 压缩包并解压。
+需要 Node.js 18 或更新版本。可以克隆仓库并切到 `v1.16.1`，也可以从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载该版本的 Source code 压缩包并解压。
 
 ```bash
-git clone --branch v1.16.0 https://github.com/StoneBeast/anirss.git && cd anirss
+git clone --branch v1.16.1 https://github.com/StoneBeast/anirss.git && cd anirss
 
 # Windows：双击 start.cmd，或
 node app/server/index.js
@@ -81,7 +81,7 @@ bash start.sh
 | Docker Hub | `stonebeast/anirss` |
 | GHCR | `ghcr.io/stonebeast/anirss` |
 
-`:latest` 跟随最新正式版，也可以固定版本（如 `1.16.0`）。
+`:latest` 跟随最新正式版，也可以固定版本（如 `1.16.1`）。
 
 #### 1. 准备数据目录
 
@@ -96,7 +96,7 @@ sudo chown -R 1000:1000 ./data   # 镜像内以 node（uid/gid 1000）运行
 ```bash
 docker pull stonebeast/anirss:latest
 # 固定版本：
-docker pull stonebeast/anirss:1.16.0
+docker pull stonebeast/anirss:1.16.1
 ```
 
 #### 3. 运行
