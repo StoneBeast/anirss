@@ -155,7 +155,7 @@ async function main() {
     };
   })()`);
   const initialAppearance = await appearanceState();
-  ok('首次打开只加载漫画样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'style.css'
+  ok('首次打开加载漫画和共用鉴权样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'auth.css,style.css'
     && initialAppearance.loaded.join() === 'style.css', JSON.stringify(initialAppearance));
   const mangaNavIcons = await ev("[...document.querySelectorAll('#nav .nav-icon svg')].map((icon) => [icon.innerHTML, Boolean(icon.querySelector('.nav-pigment'))])");
   ok('漫画侧栏有七枚不同的套色图标', mangaNavIcons.length === 7 && new Set(mangaNavIcons.map(([shape]) => shape)).size === 7
@@ -800,27 +800,28 @@ async function main() {
   await send('Network.setBlockedURLs', { urls: [`${APP}/style-classic.css`] });
   await click(classicButton, 400);
   const failedAppearance = await appearanceState();
-  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'style.css'
+  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'auth.css,style.css'
     && await ev("document.querySelector('.toast.error')?.innerText.includes('界面样式加载失败')"));
   await send('Network.setBlockedURLs', { urls: [] });
   await setValue('#qb-user', '未保存的编辑');
   await click(classicButton, 450);
   const classicAppearance = await appearanceState();
   ok('可在设置切换到经典浅色且表单草稿保留', classicAppearance.appearance === 'classic' && classicAppearance.background === '#f4f7fb'
-    && classicAppearance.active.join() === 'style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
+    && classicAppearance.active.join() === 'auth.css,style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
   ok('经典侧栏继续使用原来的图标', await ev("document.querySelectorAll('#nav .nav-icon svg').length === 7 && !document.querySelector('#nav .nav-pigment')"));
+  ok('共用鉴权样式使用当前主题的边框颜色', await ev("getComputedStyle(document.querySelector('.sec-divider')).borderTopWidth === '1px'"));
   await click('#theme-toggle', 450);
   const classicDark = await appearanceState();
   ok('经典版可独立切换深色', classicDark.appearance === 'classic' && classicDark.theme === 'dark' && classicDark.background === '#070b11', JSON.stringify(classicDark));
   await send('Page.reload');
   await sleep(1000);
   const savedAppearance = await appearanceState();
-  ok('刷新后恢复已选风格和深色，只加载经典样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
-    && savedAppearance.active.join() === 'style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
+  ok('刷新后恢复经典深色并加载共用鉴权样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
+    && savedAppearance.active.join() === 'auth.css,style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
   await click(mangaButton, 450);
   const mangaDark = await appearanceState();
   ok('可切回漫画且保留深色', mangaDark.appearance === 'manga' && mangaDark.theme === 'dark' && mangaDark.background === '#18132b'
-    && mangaDark.active.join() === 'style.css', JSON.stringify(mangaDark));
+    && mangaDark.active.join() === 'auth.css,style.css', JSON.stringify(mangaDark));
   ok('切回漫画时重新显示套色图标', await ev("document.querySelectorAll('#nav .nav-icon svg .nav-pigment').length >= 7"));
   await click('#theme-toggle', 450);
 

@@ -95,16 +95,18 @@ export function authGateHTML(auth) {
 }
 
 export function securityCardHTML(auth) {
-  const sec = auth.security || {
-    username: auth.username || 'admin',
-    activeSessions: 1,
-    bypass: { enabled: false, allowlist: [] },
-    trustedProxies: [],
-    envTrustedProxies: [],
-    currentClientIp: auth.currentClientIp || '',
-    currentPeerIp: '',
-    viaTrustedProxy: false,
-  };
+  const sec = auth.security;
+  if (!sec) {
+    return `
+      <div class="card conn-card">
+        <div class="card-head"><h2 class="card-title">安全与访问控制</h2></div>
+        <div class="card-body">
+          ${auth.securityError
+            ? `<p role="alert">${esc(auth.securityError)}</p><button class="btn" type="button" data-action="reload-auth-security">重新加载</button>`
+            : '<p class="field-hint" role="status">正在读取安全设置…</p>'}
+        </div>
+      </div>`;
+  }
   const allowText = (sec.bypass && sec.bypass.allowlist ? sec.bypass.allowlist : []).join('\n');
   const proxyText = (sec.trustedProxies || []).join('\n');
   const envProxies = (sec.envTrustedProxies || []).join(', ');

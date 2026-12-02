@@ -5,6 +5,8 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { httpError, badRequest, nowMs } = require('./util');
+const { AtomicFile } = require('./atomic-file');
+const { normalizeIp, parseIpList, ipMatchesParsed } = require('./ip');
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -50,134 +52,7 @@ function defaultAuthConfig() {
   };
 }
 
-// ---------- IP 与 CIDR 匹配 ----------
-
-function normalizeIp(raw) {
-  let s = String(raw || '').trim();
-  if (!s) return '';
-  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1);
-  // 去掉 IPv6 scope id（如 fe80::1%eth0）
-  const pct = s.indexOf('%');
-  if (pct >= 0) s = s.slice(0, pct);
-  // IPv4-mapped IPv6（::ffff:192.168.1.1 或 ::ffff:c0a8:0101）
-  const mappedV4 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(s);
-  if (mappedV4 && net.isIP(mappedV4[1]) === 4) return mappedV4[1];
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(s);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-  }
-  return s.toLowerCase();
-}
-
-function ipv4ToBigInt(ip) {
-  const parts = ip.split('.').map((n) => Number(n));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return (BigInt(parts[0]) << 24n) | (BigInt(parts[1]) << 16n) | (BigInt(parts[2]) << 8n) | BigInt(parts[3]);
-}
-
-function ipv6ToBigInt(ip) {
-  const lower = ip.toLowerCase();
-  if (lower.includes('.')) {
-    const lastColon = lower.lastIndexOf(':');
-    const v4 = ipv4ToBigInt(lower.slice(lastColon + 1));
-    if (v4 === null) return null;
-    const hi = Number((v4 >> 16n) & 0xffffn).toString(16);
-    const lo = Number(v4 & 0xffffn).toString(16);
-    return ipv6ToBigInt(`${lower.slice(0, lastColon)}:${hi}:${lo}`);
-  }
-  const halves = lower.split('::');
-  if (halves.length > 2) return null;
-  const left = halves[0] ? halves[0].split(':') : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
-  if (halves.length === 1 && left.length !== 8) return null;
-  const missing = 8 - (left.length + right.length);
-  if (missing < 0) return null;
-  const groups = halves.length === 2
-    ? [...left, ...Array(missing).fill('0'), ...right]
-    : left;
-  if (groups.length !== 8) return null;
-  let value = 0n;
-  for (const g of groups) {
-    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
-    value = (value << 16n) | BigInt(parseInt(g, 16));
-  }
-  return value;
-}
-
-function parseCidrEntry(raw) {
-  const text = String(raw || '').trim();
-  if (!text) return null;
-  const slash = text.indexOf('/');
-  const ipRaw = slash >= 0 ? text.slice(0, slash).trim() : text;
-  const prefixRaw = slash >= 0 ? text.slice(slash + 1).trim() : '';
-  const ip = normalizeIp(ipRaw);
-  const ver = net.isIP(ip);
-  if (ver !== 4 && ver !== 6) return null;
-  const bits = ver === 4 ? 32 : 128;
-  let prefix = bits;
-  if (slash >= 0) {
-    if (!/^\d{1,3}$/.test(prefixRaw)) return null;
-    prefix = Number(prefixRaw);
-    if (!Number.isInteger(prefix) || prefix < 0 || prefix > bits) return null;
-  }
-  const val = ver === 4 ? ipv4ToBigInt(ip) : ipv6ToBigInt(ip);
-  if (val === null) return null;
-  const shift = BigInt(bits - prefix);
-  const mask = prefix === 0 ? 0n : (((1n << BigInt(bits)) - 1n) >> shift) << shift;
-  return {
-    raw: slash >= 0 ? `${ip}/${prefix}` : ip,
-    ver,
-    prefix,
-    network: val & mask,
-    mask,
-  };
-}
-
-function splitIpEntries(input) {
-  if (Array.isArray(input)) {
-    return input.map((s) => String(s == null ? '' : s).trim()).filter(Boolean);
-  }
-  return String(input == null ? '' : input)
-    .split(/[\r\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function parseIpList(input, { strict = false, label = 'IP/CIDR 列表', max = 100 } = {}) {
-  const rawItems = splitIpEntries(input);
-  if (strict && rawItems.length > max) {
-    throw badRequest(`${label}最多支持 ${max} 条`, 'IP_LIST_TOO_LONG');
-  }
-  const parsed = [];
-  const seen = new Set();
-  for (const item of rawItems.slice(0, max)) {
-    const entry = parseCidrEntry(item);
-    if (!entry) {
-      if (strict) throw badRequest(`${label}包含无效项：${item}`, 'BAD_IP_CIDR');
-      continue;
-    }
-    if (seen.has(entry.raw)) continue;
-    seen.add(entry.raw);
-    parsed.push(entry);
-  }
-  return parsed;
-}
-
-function ipMatchesParsed(rawIp, parsedList) {
-  if (!parsedList || !parsedList.length) return false;
-  const ip = normalizeIp(rawIp);
-  const ver = net.isIP(ip);
-  if (ver !== 4 && ver !== 6) return false;
-  const val = ver === 4 ? ipv4ToBigInt(ip) : ipv6ToBigInt(ip);
-  if (val === null) return false;
-  for (const entry of parsedList) {
-    if (entry.ver !== ver) continue;
-    if ((val & entry.mask) === entry.network) return true;
-  }
-  return false;
-}
+// ---------- 审计来源与 Cookie ----------
 
 function maskIpForLog(rawIp) {
   const ip = normalizeIp(rawIp);
@@ -452,29 +327,6 @@ class AuthRateLimiter {
   }
 }
 
-// ---------- 同步原子写入 ----------
-
-function atomicWriteJsonSync(file, obj) {
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
-  const json = JSON.stringify(obj, null, 2);
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  const fd = fs.openSync(tmp, 'w', 0o600);
-  try {
-    fs.writeFileSync(fd, json, 'utf8');
-    try { fs.fsyncSync(fd); } catch { /* 部分虚拟文件系统不支持 */ }
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
-    fs.renameSync(tmp, file);
-  } catch {
-    fs.copyFileSync(tmp, file);
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-  }
-  try { fs.chmodSync(file, 0o600); } catch { /* Windows 上可能不支持 */ }
-}
-
 // ---------- 反代信任链与请求上下文 ----------
 
 function resolveRequestContext(req, trustedProxiesParsed, opts) {
@@ -590,6 +442,8 @@ class AuthManager {
     this.store = store;
     this.sessionsFile = o.sessionsFile || path.join(store.dir, 'sessions.json');
     this.logger = typeof o.logger === 'function' ? o.logger : () => {};
+    if (o.sessionsFile) fs.mkdirSync(path.dirname(this.sessionsFile), { recursive: true });
+    this.sessionWriter = new AtomicFile(this.sessionsFile, (err) => this.logger('error', `延迟写入会话失败：${err.message}`));
     this.limiter = o.limiter || new AuthRateLimiter();
     this.hashLimiter = o.hashLimiter || defaultHashLimiter;
     this.envTrustedProxies = parseIpList(o.envTrustedProxies !== undefined ? o.envTrustedProxies : (process.env.ANIRSS_TRUST_PROXIES || ''));
@@ -632,24 +486,24 @@ class AuthManager {
   }
 
   isInitialized() {
-    return !this.isCorrupt() && !!this.auth.initialized && !!parsePasswordHash(this.auth.passwordHash);
+    return !this.isCorrupt() && !!this.auth.initialized;
   }
 
   getTrustedProxiesParsed() {
-    const fromCfg = parseIpList(this.auth.trustedProxies || []);
-    const all = [...this.envTrustedProxies];
-    const seen = new Set(all.map((e) => e.raw));
-    for (const e of fromCfg) {
-      if (!seen.has(e.raw)) {
-        seen.add(e.raw);
-        all.push(e);
-      }
+    const rules = this.auth.trustedProxies;
+    if (!this.trustedProxyRules || this.trustedProxyRules.source !== rules) {
+      const combined = [...this.envTrustedProxies, ...parseIpList(rules)];
+      this.trustedProxyRules = { source: rules, entries: [...new Map(combined.map((entry) => [entry.raw, entry])).values()] };
     }
-    return all;
+    return this.trustedProxyRules.entries;
   }
 
   getBypassAllowlistParsed() {
-    return parseIpList((this.auth.bypass && this.auth.bypass.allowlist) || []);
+    const rules = this.auth.bypass?.allowlist;
+    if (!this.bypassRules || this.bypassRules.source !== rules) {
+      this.bypassRules = { source: rules, entries: parseIpList(rules) };
+    }
+    return this.bypassRules.entries;
   }
 
   resolveContext(req, opts) {
@@ -697,7 +551,7 @@ class AuthManager {
     }
   }
 
-  _saveSessionsSync() {
+  _serializeSessions() {
     const now = nowMs();
     const list = [];
     for (const [idHash, s] of this.sessions.entries()) {
@@ -718,12 +572,26 @@ class AuthManager {
         ip: s.ip,
       });
     }
-    atomicWriteJsonSync(this.sessionsFile, {
+    return JSON.stringify({
       version: 1,
       sessionVersion: Number(this.auth.sessionVersion) || 1,
       updatedAt: now,
       sessions: list,
-    });
+    }, null, 2);
+  }
+
+  _saveSessionsSync() {
+    this.sessionWriter.write(this._serializeSessions());
+  }
+
+  _scheduleSaveSessions() {
+    this.sessionWriter.schedule(() => ({ contents: this._serializeSessions() }));
+  }
+
+  flushSessions() {
+    try { this.sessionWriter.flush(); } catch (err) {
+      this.logger('error', `退出前写入会话失败：${err.message}`);
+    }
   }
 
   _isExpired(session, now) {
@@ -735,6 +603,7 @@ class AuthManager {
   }
 
   createSession({ type = 'password', remember = true, clientIp = '' } = {}) {
+    const previous = new Map(this.sessions);
     const now = nowMs();
     // 清理过期会话并按最久未活跃淘汰超额会话
     for (const [k, s] of this.sessions.entries()) {
@@ -772,7 +641,10 @@ class AuthManager {
       _lastPersistedTouch: now,
     };
     this.sessions.set(idHash, record);
-    this._saveSessionsSync();
+    try { this._saveSessionsSync(); } catch (err) {
+      this.sessions = previous;
+      throw err;
+    }
     return { rawToken, record };
   }
 
@@ -873,14 +745,14 @@ class AuthManager {
     const now = nowMs();
     if (this._isExpired(session, now)) {
       this.sessions.delete(idHash);
-      this._saveSessionsSync();
+      this._scheduleSaveSessions();
       return { ok: false, session: null, expired: true };
     }
 
     // 免密会话每次请求按当前白名单和可信代理配置重新判定
     if (session.type === 'bypass' && !this.isBypassEligible(ctx)) {
       this.sessions.delete(idHash);
-      this._saveSessionsSync();
+      this._scheduleSaveSessions();
       return { ok: false, session: null, bypassRevoked: true };
     }
 
@@ -889,7 +761,7 @@ class AuthManager {
       session.lastActiveAt = now;
       if (now - (session._lastPersistedTouch || 0) >= TOUCH_PERSIST_INTERVAL_MS) {
         session._lastPersistedTouch = now;
-        try { this._saveSessionsSync(); } catch { /* ignore */ }
+        this._scheduleSaveSessions();
       }
     }
     return { ok: true, session, idHash };
@@ -916,6 +788,20 @@ class AuthManager {
 
   // ---------- 业务动作：环境变量初始化、首次设置、登录、免密、退出、改密、吊销、安全配置 ----------
 
+  _commitAuth(changes) {
+    this.store.save({
+      ...this.store.data,
+      auth: { ...this.auth, ...changes, updatedAt: nowMs() },
+    });
+  }
+
+  _commitCredentials(username, passwordHash) {
+    this._commitAuth({
+      username, passwordHash, initialized: true, sessionVersion: this.auth.sessionVersion + 1,
+    });
+    this.sessions.clear();
+  }
+
   async initFromEnv() {
     if (this.isCorrupt()) {
       console.error(`[anirss] ${this.corruptMessage()}`);
@@ -929,13 +815,7 @@ class AuthManager {
     const username = validateUsername(envUser);
     validatePassword(envPass, 'ANIRSS_AUTH_PASS');
     const hash = await hashPassword(envPass, this.hashLimiter);
-    this.auth.username = username;
-    this.auth.passwordHash = hash;
-    this.auth.initialized = true;
-    this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
-    this.auth.updatedAt = nowMs();
-    this.sessions.clear();
-    this.store.save();
+    this._commitCredentials(username, hash);
     this._saveSessionsSync();
     this.logger('info', `已通过环境变量完成管理员初始化（用户：${username}）`);
     return true;
@@ -966,13 +846,7 @@ class AuthManager {
       if (this.isInitialized()) {
         throw httpError(409, '管理员账号已初始化，请直接登录', 'ALREADY_INITIALIZED');
       }
-      this.auth.username = username;
-      this.auth.passwordHash = hash;
-      this.auth.initialized = true;
-      this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
-      this.auth.updatedAt = nowMs();
-      this.sessions.clear();
-      this.store.save();
+      this._commitCredentials(username, hash);
       const { rawToken, record } = this.createSession({ type: 'password', remember, clientIp: ctx.clientIp });
       this.limiter.recordSuccess(rateKey);
       this.logger('info', `管理员账号初始化完成（用户：${username}，来源：${maskIpForLog(ctx.clientIp)}）`);
@@ -1044,9 +918,13 @@ class AuthManager {
     return { rawToken, record, username: this.auth.username };
   }
 
-  logout(idHash, session, ctx) {
-    if (idHash) this.sessions.delete(idHash);
-    this._saveSessionsSync();
+  logout(idHash, session) {
+    const previous = this.sessions.get(idHash);
+    if (previous) this.sessions.delete(idHash);
+    try { this._saveSessionsSync(); } catch (err) {
+      if (previous) this.sessions.set(idHash, previous);
+      throw err;
+    }
     const pauseBypass = !!(session && session.type === 'bypass');
     return { pauseBypass };
   }
@@ -1079,13 +957,7 @@ class AuthManager {
     const hash = await hashPassword(nextPassword, this.hashLimiter);
     this.requireCurrentSessionVersion(sessionVersion);
 
-    this.auth.username = nextUsername;
-    this.auth.passwordHash = hash;
-    this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
-    this.auth.updatedAt = nowMs();
-    this.sessions.clear();
-    this.store.save();
-    this._saveSessionsSync();
+    this._commitCredentials(nextUsername, hash);
 
     // 改密后为当前操作者签发新会话，旧会话已全部同步吊销
     const { rawToken, record } = this.createSession({ type: 'password', remember: true, clientIp: ctx.clientIp });
@@ -1102,10 +974,8 @@ class AuthManager {
 
     this.requireCurrentSessionVersion(sessionVersion);
     const count = this.sessions.size;
-    this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
-    this.auth.updatedAt = nowMs();
+    this._commitAuth({ sessionVersion: this.auth.sessionVersion + 1 });
     this.sessions.clear();
-    this.store.save();
     this._saveSessionsSync();
     this.logger('info', `已注销全部设备会话（共 ${count} 个，来源：${maskIpForLog(ctx.clientIp)}）`);
     return { revoked: count };
@@ -1131,13 +1001,10 @@ class AuthManager {
       throw badRequest('开启免密登录前请至少填写一条允许的 IP 或 CIDR 网段', 'EMPTY_BYPASS_ALLOWLIST');
     }
 
-    this.auth.bypass = {
-      enabled: nextBypassEnabled,
-      allowlist: nextAllowlist,
-    };
-    this.auth.trustedProxies = nextTrustedProxies;
-    this.auth.updatedAt = nowMs();
-    this.store.save();
+    this._commitAuth({
+      bypass: { enabled: nextBypassEnabled, allowlist: nextAllowlist },
+      trustedProxies: nextTrustedProxies,
+    });
 
     // 清理已不再满足新白名单的免密会话并立即落盘
     if (!nextBypassEnabled) {
@@ -1162,14 +1029,8 @@ class AuthManager {
     const valid = validatePassword(newPassword, '新密码');
     const hash = await hashPassword(valid, this.hashLimiter);
 
-    this.auth.username = username;
-    this.auth.passwordHash = hash;
-    this.auth.initialized = true;
-    this.auth.sessionVersion = (Number(this.auth.sessionVersion) || 1) + 1;
-    this.auth.updatedAt = nowMs();
+    this._commitCredentials(username, hash);
     this._corruptError = '';
-    this.sessions.clear();
-    this.store.save();
     this._saveSessionsSync();
     this.logger('info', `已通过离线命令行重置管理员密码并吊销全部旧会话（用户：${username}）`);
     return { username };
@@ -1225,9 +1086,6 @@ class AuthManager {
     }
     const pre = this.issuePreCsrf(req, ctx);
     const setCookies = pre.setCookie ? [pre.setCookie] : [];
-    if (authRes.expired || authRes.bypassRevoked) {
-      setCookies.push(this.clearSessionCookieHeader(ctx));
-    }
     return {
       body: {
         corrupt: false,
@@ -1254,16 +1112,11 @@ module.exports = {
   parsePasswordHash,
   validateUsername,
   validatePassword,
-  normalizeIp,
-  parseCidrEntry,
-  parseIpList,
-  ipMatchesParsed,
   parseCookies,
   formatCookie,
   normalizeCookiePath,
   resolveRequestContext,
   checkOriginPolicy,
-  atomicWriteJsonSync,
   maskIpForLog,
   COOKIE_SESSION,
   COOKIE_PRE_CSRF,

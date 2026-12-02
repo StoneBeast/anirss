@@ -3,7 +3,7 @@
 const dns = require('dns');
 const net = require('net');
 const { httpError, ALLOW_CUSTOM_BASES } = require('./util');
-const { normalizeIp, parseCidrEntry, ipMatchesParsed } = require('./auth');
+const { normalizeIp, parseCidrEntry, ipMatchesParsed } = require('./ip');
 
 // 非公网单播地址段（IPv4 + IPv6）：回环、私网、链路本地、CGNAT、文档、保留、组播、Fake-IP 等
 const NON_PUBLIC_CIDRS = [

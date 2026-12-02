@@ -56,7 +56,6 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     pollTimer: null,
     qbPollTimer: null,
     authEpoch: 0,
-    authInvalidating: false,
     auth: {
       checked: false,
       corrupt: false,
@@ -164,6 +163,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   /** 带 ETag 协商的 GET：内容没变时服务端返回 304，返回 null 表示无需更新 */
   async function apiCached(pathname, options) {
+    const epoch = S.authEpoch;
     const opts = options || {};
     const headers = {};
     const etag = S.etags.get(pathname);
@@ -177,16 +177,27 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         cache: 'no-store',
       });
     } catch {
+      ensureAuthEpoch(epoch);
       throw new Error('无法连接应用服务，请确认服务仍在运行');
     }
+    ensureAuthEpoch(epoch);
     if (res.status === 304) return null;
-    const data = await parseJsonResponse(res, pathname);
+    const data = await parseJsonResponse(res, pathname, epoch);
+    ensureAuthEpoch(epoch);
     if (res.headers.get('ETag')) S.etags.set(pathname, res.headers.get('ETag'));
     return data;
   }
 
-  async function parseJsonResponse(res, pathname) {
+  function ensureAuthEpoch(epoch) {
+    if (epoch === S.authEpoch) return;
+    const err = new Error('登录状态已变更');
+    err.authHandled = true;
+    throw err;
+  }
+
+  async function parseJsonResponse(res, pathname, epoch) {
     const raw = await res.text();
+    ensureAuthEpoch(epoch);
     let data = {};
     if (raw) {
       try { data = JSON.parse(raw); } catch { throw new Error('应用服务返回了无法解析的响应'); }
@@ -209,6 +220,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   }
 
   async function api(pathname, options) {
+    const epoch = S.authEpoch;
     const opts = options || {};
     const method = (opts.method || 'GET').toUpperCase();
     const headers = {};
@@ -226,9 +238,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         cache: 'no-store',
       });
     } catch {
+      ensureAuthEpoch(epoch);
       throw new Error('无法连接应用服务，请确认服务仍在运行');
     }
-    return parseJsonResponse(res, pathname);
+    return parseJsonResponse(res, pathname, epoch);
   }
 
   function toast(message, type, title) {
@@ -311,7 +324,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     try {
       return await fn();
     } catch (e) {
-      toast(e.message, 'error');
+      if (!e.authHandled) toast(e.message, 'error');
       return undefined;
     } finally {
       btn.classList.remove('is-busy');
@@ -2595,8 +2608,16 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       bypassPaused: !!st.bypassPaused,
       currentClientIp: st.currentClientIp || (st.security && st.security.currentClientIp) || '',
       security: st.security || null,
+      securityError: '',
       error: errorText !== undefined ? errorText : (st.corrupt ? (st.error || '') : ''),
     };
+  }
+
+  function acceptSession(status) {
+    S.authEpoch++;
+    S.refreshing = false;
+    S.qbLoading = false;
+    applyAuthStatus({ ...status, initialized: true, authenticated: true }, '');
   }
 
   function handleSessionLost(errData) {
@@ -2616,37 +2637,45 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       S.auth.error = '登录状态已失效，请重新登录';
     }
     renderAuthGate();
-    if (!S.authInvalidating) {
-      S.authInvalidating = true;
-      api('auth/status')
-        .then((st) => {
-          applyAuthStatus(st, S.auth.error);
-          if (!S.auth.authenticated) renderAuthGate();
-        })
-        .catch(() => {})
-        .finally(() => { S.authInvalidating = false; });
-    }
+    const epoch = S.authEpoch;
+    api('auth/status')
+      .then((st) => {
+        if (epoch !== S.authEpoch) return;
+        if (st.authenticated) {
+          acceptSession(st);
+          return enterAuthenticatedApp();
+        }
+        applyAuthStatus(st, S.auth.error);
+        renderAuthGate();
+      })
+      .catch(() => {});
   }
 
   async function enterAuthenticatedApp() {
+    const epoch = S.authEpoch;
     showAppShell();
     renderChrome();
     renderView();
+    if (S.view === 'connection' && !S.auth.security) loadAuthSecurity();
     await refresh();
-    if (!S.auth.authenticated) return;
+    if (epoch !== S.authEpoch || !S.auth.authenticated) return;
     if (S.view === 'overview') await loadQbStatus();
-    if (S.auth.authenticated) startPolling();
+    if (epoch === S.authEpoch && S.auth.authenticated) startPolling();
   }
 
   async function loadAuthSecurity() {
     if (!S.auth.authenticated) return;
+    const epoch = S.authEpoch;
     try {
       const r = await api('auth/security');
-      if (r && r.security) {
-        S.auth.security = r.security;
-        if (S.view === 'connection' && !S.formDirty) renderView();
-      }
-    } catch { /* ignore */ }
+      if (epoch !== S.authEpoch) return;
+      S.auth.security = r.security;
+      S.auth.securityError = '';
+    } catch (err) {
+      if (epoch !== S.authEpoch || err.authHandled) return;
+      S.auth.securityError = err.message;
+    }
+    if (S.view === 'connection' && !S.formDirty) renderView();
   }
 
   async function checkAuthAndBoot() {
@@ -2666,13 +2695,8 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       if (!S.auth.authenticated) {
         if (S.auth.bypassEligible && !S.auth.bypassPaused) {
           try {
-            const b = await api('auth/bypass', { method: 'POST', body: {} });
-            S.auth.authenticated = true;
-            S.auth.username = b.username || S.auth.username;
-            S.auth.sessionType = b.sessionType || 'bypass';
-            S.auth.csrfToken = b.csrfToken || S.auth.csrfToken;
-            S.auth.error = '';
-            await loadAuthSecurity();
+            const session = await api('auth/bypass', { method: 'POST', body: {} });
+            acceptSession(session);
             await enterAuthenticatedApp();
             return;
           } catch {
@@ -2773,6 +2797,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
       case 'logout':
         await withBusy(el, doLogout);
+        break;
+
+      case 'reload-auth-security':
+        await withBusy(el, loadAuthSecurity);
         break;
 
       case 'logout-all':
@@ -4492,13 +4520,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     await withBusy(btn, async () => {
       try {
         const res = await api('auth/setup', { method: 'POST', body: { username, password, remember } });
-        S.auth.initialized = true;
-        S.auth.authenticated = true;
-        S.auth.username = res.username || username;
-        S.auth.sessionType = res.sessionType || 'password';
-        S.auth.csrfToken = res.csrfToken || '';
-        S.auth.error = '';
-        await loadAuthSecurity();
+        acceptSession(res);
         toast('管理员密码已设置', 'success');
         await enterAuthenticatedApp();
       } catch (e) {
@@ -4516,13 +4538,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     await withBusy(btn, async () => {
       try {
         const res = await api('auth/login', { method: 'POST', body: { username, password, remember } });
-        S.auth.authenticated = true;
-        S.auth.username = res.username || username;
-        S.auth.sessionType = res.sessionType || 'password';
-        S.auth.csrfToken = res.csrfToken || '';
-        S.auth.bypassPaused = false;
-        S.auth.error = '';
-        await loadAuthSecurity();
+        acceptSession(res);
         await enterAuthenticatedApp();
       } catch (e) {
         S.auth.error = e.message;
@@ -4535,13 +4551,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     await withBusy(btn, async () => {
       try {
         const res = await api('auth/bypass', { method: 'POST', body: {} });
-        S.auth.authenticated = true;
-        S.auth.username = res.username || S.auth.username;
-        S.auth.sessionType = res.sessionType || 'bypass';
-        S.auth.csrfToken = res.csrfToken || '';
-        S.auth.bypassPaused = false;
-        S.auth.error = '';
-        await loadAuthSecurity();
+        acceptSession(res);
         await enterAuthenticatedApp();
       } catch (e) {
         S.auth.error = e.message;
@@ -4609,9 +4619,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
           method: 'PUT',
           body: { username, currentPassword, newPassword },
         });
-        S.auth.username = res.username || username;
-        S.auth.sessionType = res.sessionType || 'password';
-        S.auth.csrfToken = res.csrfToken || S.auth.csrfToken;
+        acceptSession(res);
         S.formDirty = false;
         await loadAuthSecurity();
         renderView();

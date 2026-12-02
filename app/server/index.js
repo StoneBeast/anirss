@@ -386,10 +386,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   const isPoll = req.headers['x-anirss-poll'] === '1';
   const authResult = auth.authenticateRequest(req, ctx, { isPoll });
   if (!authResult.ok || !authResult.session) {
-    const clear = (authResult.expired || authResult.bypassRevoked)
-      ? { 'Set-Cookie': [auth.clearSessionCookieHeader(ctx)] }
-      : {};
-    return sendJson(res, 401, { error: '请先登录', code: 'AUTH_REQUIRED' }, clear);
+    return sendJson(res, 401, { error: '请先登录', code: 'AUTH_REQUIRED' });
   }
 
   const { session, idHash } = authResult;
@@ -400,7 +397,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   // ---------- 已登录鉴权管理接口 ----------
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
-    const out = auth.logout(idHash, session, ctx);
+    const out = auth.logout(idHash, session);
     const setCookies = [auth.clearSessionCookieHeader(ctx)];
     if (out.pauseBypass) {
       setCookies.push(auth.bypassPausedCookieHeader(true, ctx));
@@ -1068,6 +1065,7 @@ async function start() {
     console.log(`[anirss] ${signal} received, shutting down`);
     engine.stop();
     store.flush();
+    auth.flushSessions();
     destroyAgents();
     for (const s of servers) {
       try { s.close(); } catch { /* ignore */ }
@@ -1080,7 +1078,10 @@ async function start() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
   // 兜底：非常规退出路径（未捕获异常等）也别丢掉排队的配置写入
-  process.on('exit', () => store.flush());
+  process.on('exit', () => {
+    store.flush();
+    auth.flushSessions();
+  });
 }
 
 start().catch((e) => {

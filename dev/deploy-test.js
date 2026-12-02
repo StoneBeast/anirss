@@ -304,7 +304,7 @@ async function runContract(spec) {
       assert.strictEqual(module.status, 200, `${name} 应随包发布`);
       assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
     }
-    for (const name of ['style.css', 'style-classic.css']) {
+    for (const name of ['style.css', 'style-classic.css', 'auth.css']) {
       const css = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
       assert.strictEqual(css.status, 200, `${name} 应随包发布`);
       assert.match(css.headers['content-type'] || '', /text\/css/, `${name} 应以 CSS MIME 类型提供`);

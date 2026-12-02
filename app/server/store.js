@@ -1,12 +1,13 @@
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
 const { defaultProxy, normalizeProxy } = require('./proxy');
-const { defaultAuthConfig, parseIpList } = require('./auth');
+const { defaultAuthConfig } = require('./auth');
+const { parseIpList } = require('./ip');
 const { SecretManager } = require('./secret');
+const { AtomicFile } = require('./atomic-file');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
@@ -76,7 +77,7 @@ class Store {
     this.file = path.resolve(file);
     this.dir = path.dirname(this.file);
     this.rev = 0;
-    this._saveTimer = null;
+    this.writer = new AtomicFile(this.file, (err) => console.error(`[store] 延迟写入配置失败：${err.message}`));
     fs.mkdirSync(this.dir, { recursive: true });
     const raw = this._load();
     this.secrets = new SecretManager(this.dir, opts.secret);
@@ -332,31 +333,23 @@ class Store {
     return merged;
   }
 
-  _writeFileAtomic(json) {
-    const tmp = `${this.file}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
-    const fd = fs.openSync(tmp, 'wx', 0o600);
-    try {
-      try {
-        fs.writeFileSync(fd, json, 'utf8');
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-      fs.renameSync(tmp, this.file);
-    } catch (err) {
-      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-      throw err;
-    }
+  snapshot(data) {
+    const updatedAt = nowMs();
+    const diskPayload = this.secrets.prepareForDisk({ ...data, updatedAt });
+    return {
+      contents: JSON.stringify(diskPayload, null, 2),
+      commit: () => {
+        this.data = data;
+        this.rev++;
+        data.updatedAt = updatedAt;
+      },
+    };
   }
 
   save(data = this.data) {
-    const nextUpdatedAt = nowMs();
-    const diskPayload = this.secrets.prepareForDisk({ ...data, updatedAt: nextUpdatedAt });
-    const json = JSON.stringify(diskPayload, null, 2);
-    this._writeFileAtomic(json);
-    this.data = data;
-    this.rev++;
-    this.data.updatedAt = nextUpdatedAt;
+    const { contents, commit } = this.snapshot(data);
+    this.writer.write(contents);
+    commit();
   }
 
   /** 只递增 rev（不写盘）：内存态变化（如日志）要反映到 /api/state 的 ETag 上 */
@@ -371,25 +364,13 @@ class Store {
    * 用户主动修改配置仍走 save() 同步落盘。
    */
   scheduleSave() {
-    if (this._saveTimer) {
-      this.rev++;
-      return;
-    }
     this.rev++;
-    this._saveTimer = setTimeout(() => {
-      this._saveTimer = null;
-      try { this.save(); } catch (e) {
-        console.error(`[store] 延迟写入配置失败：${e.message}`);
-      }
-    }, 200);
+    this.writer.schedule(() => this.snapshot(this.data));
   }
 
   /** 有排队的合并写时立即落盘（进程退出前调用） */
   flush() {
-    if (!this._saveTimer) return;
-    clearTimeout(this._saveTimer);
-    this._saveTimer = null;
-    try { this.save(); } catch (e) {
+    try { this.writer.flush(); } catch (e) {
       console.error(`[store] 退出前写入配置失败：${e.message}`);
     }
   }

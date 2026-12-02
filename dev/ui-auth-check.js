@@ -141,6 +141,23 @@ async function main() {
   } finally {
     await send('Network.setBlockedURLs', { urls: [] });
   }
+  await ev(`(() => {
+    const originalFetch = window.fetch;
+    window.authTestSecurityCalls = 0;
+    window.authTestRestoreFetch = () => { window.fetch = originalFetch; };
+    window.fetch = (input, ...options) => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname === '/api/auth/security') window.authTestSecurityCalls++;
+      if (url.pathname === '/api/state' && !window.authTestRelease) {
+        return new Promise((resolve) => {
+          window.authTestRelease = () => resolve(new Response('{"code":"AUTH_REQUIRED"}', { status: 401 }));
+        });
+      }
+      return originalFetch(input, ...options);
+    };
+    document.dispatchEvent(new Event('visibilitychange'));
+  })()`);
+  assertOk('旧会话状态请求已暂停在响应前', await ev("typeof window.authTestRelease === 'function'"));
   await click('#logout-btn', 800);
   await waitFor('#auth-login-form');
   assertOk('退出登录后清空业务 DOM 并隐藏应用壳', await ev("document.querySelector('#app-shell').classList.contains('hidden') && document.querySelector('#view').innerHTML.trim() === ''"));
@@ -150,6 +167,11 @@ async function main() {
   await setVal('#auth-login-pass', DEMO_PASS);
   await click('#auth-login-form button[type="submit"]', 1000);
   await waitFor('#app-shell:not(.hidden)');
+  assertOk('总览登录不额外读取安全设置', await ev('window.authTestSecurityCalls === 0'));
+  await ev('window.authTestRelease()');
+  await sleep(350);
+  assertOk('旧请求的迟到 401 不会打断新会话', await ev("!!document.querySelector('#app-shell:not(.hidden)') && !document.querySelector('#auth-login-form')"));
+  await ev('window.authTestRestoreFetch()');
 
   await click('#nav a[data-nav="connection"]', 700);
   await waitFor('#auth-security-form');

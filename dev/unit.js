@@ -905,6 +905,49 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('存储：同步提交优先于正在写入的后台快照', async () => {
+    const { AtomicFile } = require('../app/server/atomic-file');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-writer-unit-'));
+    const file = path.join(dir, 'config.json');
+    const errors = [];
+    const writer = new AtomicFile(file, (err) => errors.push(err));
+    const open = fs.promises.open;
+    let markOpened;
+    let releaseWrite;
+    const opened = new Promise((resolve) => { markOpened = resolve; });
+    const release = new Promise((resolve) => { releaseWrite = resolve; });
+    try {
+      writer.write('original');
+      fs.promises.open = async (...args) => {
+        try {
+          const handle = await open(...args);
+          markOpened();
+          await release;
+          return handle;
+        } catch (err) {
+          markOpened();
+          throw err;
+        }
+      };
+      writer.schedule(() => ({ contents: 'older snapshot' }));
+      clearTimeout(writer.timer);
+      const background = writer.writeScheduled();
+      await opened;
+      try {
+        writer.write('confirmed settings');
+      } finally {
+        releaseWrite();
+        await background;
+      }
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'confirmed settings');
+      assert.deepStrictEqual(fs.readdirSync(dir), ['config.json']);
+      assert.deepStrictEqual(errors, []);
+    } finally {
+      fs.promises.open = open;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('安全：scrypt 密码哈希、持久化会话、空闲超时与吊销', async () => {
     const { Store } = require('../app/server/store');
     const { AuthManager, hashPassword, verifyPassword, parsePasswordHash, HashLimiter } = require('../app/server/auth');
@@ -955,7 +998,18 @@ test('硬链接：正片/字幕识别与规划', () => {
       const cookie2 = `anirss_sid=${logged.rawToken}`;
       const ok2 = auth2.authenticateRequest({ headers: { cookie: cookie2 } }, ctx);
       assert.strictEqual(ok2.ok, true);
-      auth2.logout(ok2.idHash, ok2.session, ctx);
+      const sessionsPath = path.join(dir, 'sessions.json');
+      const beforeLogout = fs.readFileSync(sessionsPath, 'utf8');
+      const syncFile = fs.fsyncSync;
+      fs.fsyncSync = () => { throw Object.assign(new Error('session sync failed'), { code: 'EIO' }); };
+      try {
+        assert.throws(() => auth2.logout(ok2.idHash, ok2.session), { code: 'EIO' });
+      } finally {
+        fs.fsyncSync = syncFile;
+      }
+      assert.strictEqual(fs.readFileSync(sessionsPath, 'utf8'), beforeLogout);
+      assert.strictEqual(auth2.authenticateRequest({ headers: { cookie: cookie2 } }, ctx, { isPoll: true }).ok, true);
+      auth2.logout(ok2.idHash, ok2.session);
       const auth3 = new AuthManager(new Store(path.join(dir, 'config.json')));
       assert.strictEqual(auth3.authenticateRequest({ headers: { cookie: cookie2 } }, ctx).ok, false, '退出后重启会话仍须失效');
 
@@ -995,9 +1049,9 @@ test('硬链接：正片/字幕识别与规划', () => {
 
   await testAsync('安全：CIDR 白名单、多级可信代理链、限流、Cookie 路径与 Origin/CSRF', async () => {
     const {
-      parseIpList, ipMatchesParsed, resolveRequestContext, checkOriginPolicy,
-      normalizeCookiePath, AuthRateLimiter, formatCookie,
+      resolveRequestContext, checkOriginPolicy, normalizeCookiePath, AuthRateLimiter, formatCookie,
     } = require('../app/server/auth');
+    const { parseIpList, ipMatchesParsed } = require('../app/server/ip');
 
     const allow = parseIpList('127.0.0.1, 192.168.1.0/24\n100.64.0.0/10\nfd00::/8', { strict: true });
     assert.strictEqual(ipMatchesParsed('127.0.0.1', allow), true);
@@ -1159,6 +1213,53 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.throws(() => decompress(br, 'br', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
     assert.throws(() => decompress(def, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
     assert.throws(() => decompress(rawDef, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+  });
+
+  await testAsync('出站：超时后停止解析结果和代理握手的后续操作', async () => {
+    const http = require('http');
+    const net = require('net');
+    const { once } = require('events');
+    const { fetchBuffer } = require('../app/server/http');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const listener = http.createServer((_req, res) => res.end('local fixture'));
+    let requests = 0;
+    listener.on('request', () => requests++);
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    try {
+      await assert.rejects(fetchBuffer(`http://127.0.0.1:${listener.address().port}/`, {
+        proxy: null, allowLocal: true, timeout: 35, maxRedirects: 0,
+        validateUrl: async () => { await wait(90); return true; },
+      }), { code: 'TIMEOUT' });
+      await wait(100);
+      assert.strictEqual(requests, 0);
+    } finally {
+      await new Promise((resolve) => listener.close(resolve));
+    }
+
+    let proxySocket;
+    const proxy = net.createServer((socket) => {
+      proxySocket = socket;
+      socket.resume();
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      const gotConnection = once(proxy, 'connection');
+      const pending = fetchBuffer('https://example.com/', {
+        proxy: { ...normalizeProxy({ type: 'http', host: '127.0.0.1', port: proxy.address().port }), enabled: true },
+        allowLocal: true, deadline: 160, timeout: 5000,
+      });
+      const deadline = assert.rejects(pending, { code: 'TIMEOUT' });
+      const [socket] = await Promise.race([gotConnection, pending]);
+      const closed = once(socket, 'close');
+      await deadline;
+      const status = await Promise.race([closed.then(() => 'closed'), wait(400).then(() => 'still open')]);
+      assert.strictEqual(status, 'closed');
+    } finally {
+      proxySocket?.destroy();
+      await new Promise((resolve) => proxy.close(resolve));
+    }
   });
 
   test('安全(P1)：AES-256-GCM 凭据加密、AAD 字段绑定与密钥解析', () => {

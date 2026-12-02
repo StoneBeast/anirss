@@ -50,7 +50,7 @@ function decompress(buf, encoding, maxBytes) {
 /**
  * 抓取一个 URL（GET），跟随重定向、自动解压、限制大小。
  * `timeout` 只约束连接空闲（站点慢速回传时可以远超它），
- * `deadline` 是整个请求的硬上限（含重定向与回传），两者可以同时给。
+ * `deadline` 是总时限，涵盖解析、代理握手、重定向及响应。未传入时使用所有跳的超时预算。
  * @returns {Promise<{buffer:Buffer, headers:object, status:number, url:string, contentType:string}>}
  */
 function fetchBuffer(inputUrl, opts) {
@@ -58,6 +58,7 @@ function fetchBuffer(inputUrl, opts) {
   const timeout = options.timeout || 20000;
   const maxBytes = options.maxBytes || 10 * 1024 * 1024;
   const maxRedirects = options.maxRedirects == null ? MAX_REDIRECTS : options.maxRedirects;
+  const deadline = options.deadline > 0 ? options.deadline : timeout * (maxRedirects + 1);
   const requestHeaders = {
     'User-Agent': options.userAgent || UA,
     'Accept': options.accept || '*/*',
@@ -69,39 +70,35 @@ function fetchBuffer(inputUrl, opts) {
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    let currentReq = null;
-    let deadlineTimer = null;
-    const clearDeadline = () => {
-      if (deadlineTimer) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
-    };
+    const controller = new AbortController();
+    const expiresAt = performance.now() + deadline;
     const fail = (err) => {
       if (settled) return;
       settled = true;
-      clearDeadline();
+      clearTimeout(deadlineTimer);
+      controller.abort(err);
       reject(err);
     };
     const done = (value) => {
       if (settled) return;
       settled = true;
-      clearDeadline();
+      clearTimeout(deadlineTimer);
       resolve(value);
     };
 
-    if (options.deadline > 0) {
-      deadlineTimer = setTimeout(() => {
-        const seconds = Math.max(1, Math.round(options.deadline / 1000));
-        fail(httpError(504, `请求超时（总时长 ${seconds} 秒）：${safeHost(inputUrl)}`, 'TIMEOUT'));
-        if (currentReq) {
-          try { currentReq.destroy(); } catch { /* ignore */ }
-        }
-      }, options.deadline);
-      if (deadlineTimer.unref) deadlineTimer.unref();
-    }
+    const expire = () => {
+      const seconds = Math.max(1, Math.round(deadline / 1000));
+      fail(httpError(504, `请求超时（总时长 ${seconds} 秒）：${safeHost(inputUrl)}`, 'TIMEOUT'));
+    };
+    const deadlineTimer = setTimeout(expire, deadline);
+    deadlineTimer.unref();
+    const stopped = () => {
+      if (!settled && performance.now() >= expiresAt) expire();
+      return settled;
+    };
 
     const go = async (target, redirectsLeft) => {
+      if (stopped()) return;
       let u;
       try {
         u = new URL(target);
@@ -128,11 +125,13 @@ function fetchBuffer(inputUrl, opts) {
         return fail(e);
       }
 
+      if (stopped()) return;
       let plan = null;
       if (viaProxy) {
         try {
           plan = await prepareProxyRequest(proxy, u, {
             timeout,
+            signal: controller.signal,
             rejectUnauthorized: options.rejectUnauthorized !== false,
           });
         } catch (e) {
@@ -140,11 +139,16 @@ function fetchBuffer(inputUrl, opts) {
         }
       }
 
+      if (stopped()) {
+        plan?.agent?.tunnelSocket?.destroy();
+        return;
+      }
       const mod = plan ? plan.mod : (u.protocol === 'https:' ? https : http);
       const reqOptions = {
         method: 'GET',
         headers: plan && plan.headers ? { ...requestHeaders, ...plan.headers } : requestHeaders,
         timeout,
+        signal: controller.signal,
         rejectUnauthorized: options.rejectUnauthorized !== false,
       };
       const publicOutbound = !plan && !!outbound.lookup;
@@ -155,6 +159,7 @@ function fetchBuffer(inputUrl, opts) {
       if (plan && plan.agent !== undefined) reqOptions.agent = plan.agent;
       else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false, publicOutbound);
       const onResponse = (res) => {
+        if (stopped()) { res.destroy(); return; }
         const status = res.statusCode || 0;
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
@@ -211,6 +216,7 @@ function fetchBuffer(inputUrl, opts) {
           chunks.push(chunk);
         });
         res.on('end', () => {
+          if (stopped()) return;
           try {
             const raw = Buffer.concat(chunks);
             const body = decompress(raw, res.headers['content-encoding'], maxBytes);
@@ -231,7 +237,6 @@ function fetchBuffer(inputUrl, opts) {
       const req = useMergedOptions
         ? mod.request(Object.assign({}, plan.target, reqOptions), onResponse)
         : mod.request(plan ? plan.target : u, reqOptions, onResponse);
-      currentReq = req;
 
       req.on('timeout', () => {
         req.destroy();
