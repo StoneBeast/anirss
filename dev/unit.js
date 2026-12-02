@@ -567,6 +567,42 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
+    const { createUpdateChecker } = require('../app/server/updates');
+    const { APP_VERSION } = require('../app/server/util');
+    const [major, minor, patch] = APP_VERSION.split('.').map(Number);
+    const version = `${major}.${minor + 1}.0`;
+    const fetchRelease = (tag) => async () => ({
+      buffer: Buffer.from(JSON.stringify({ tag_name: `v${tag}`, draft: false, prerelease: false, html_url: 'https://example.test/untrusted' })),
+    });
+    const checkNew = createUpdateChecker({ fetchRelease: fetchRelease(version) });
+    assert.deepStrictEqual(await checkNew(), {
+      latestVersion: version,
+      updateAvailable: true,
+      releaseUrl: `https://github.com/StoneBeast/anirss/releases/tag/v${version}`,
+    });
+    const checkCurrent = createUpdateChecker({ fetchRelease: fetchRelease(APP_VERSION) });
+    assert.strictEqual((await checkCurrent()).updateAvailable, false);
+    const older = patch > 0 ? `${major}.${minor}.${patch - 1}` : minor > 0 ? `${major}.${minor - 1}.999` : `${major - 1}.999.999`;
+    const checkOlder = createUpdateChecker({ fetchRelease: fetchRelease(older) });
+    assert.strictEqual((await checkOlder()).updateAvailable, false);
+  });
+
+  await testAsync('检查更新：合并并发请求并缓存成功结果，失败后可重试', async () => {
+    const { createUpdateChecker } = require('../app/server/updates');
+    let calls = 0;
+    const check = createUpdateChecker({ fetchRelease: async () => {
+      calls++;
+      const release = { tag_name: 'v1.10.0', draft: false, prerelease: calls === 1 };
+      return { buffer: Buffer.from(JSON.stringify(release)) };
+    } });
+    await assert.rejects(check, { code: 'UPDATE_CHECK_FAILED' });
+    const [first, concurrent] = await Promise.all([check(), check()]);
+    assert.deepStrictEqual(concurrent, first);
+    assert.deepStrictEqual(await check(), first);
+    assert.strictEqual(calls, 2);
+  });
+
   await testAsync('qBittorrent 登录：兼容 SID 和带端口的会话 Cookie', async () => {
     const { QBClient } = require('../app/server/qb');
     const client = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
@@ -998,6 +1034,34 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.deepStrictEqual(errors, []);
     } finally {
       fs.promises.open = open;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('安全：恢复码免重复验证限当前会话、限时且重启失效', async () => {
+    const { Store } = require('../app/server/store');
+    const { AuthManager } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-recovery-grant-'));
+    const configPath = path.join(dir, 'config.json');
+    const ctx = { clientIp: '127.0.0.1' };
+    const password = 'password123';
+    try {
+      const auth = new AuthManager(new Store(configPath));
+      const { record } = await auth.setup({ password }, ctx);
+      assert.strictEqual(auth.publicSecurity(ctx, record).canGenerateRecoveryCodeWithoutPassword, true);
+      await auth.updateSecuritySettings({ bypassEnabled: true, bypassAllowlist: ctx.clientIp, currentPassword: password }, ctx);
+      const bypass = auth.bypassLogin(ctx).record;
+      await assert.rejects(auth.generateRecoveryCode({}, ctx, bypass.idHash), { code: 'EMPTY_CURRENT_PASSWORD' });
+      await assert.rejects(auth.generateRecoveryCode({ currentPassword: 'wrong-password' }, ctx, record.idHash), { code: 'INVALID_CURRENT_PASSWORD' });
+
+      const restored = new AuthManager(new Store(configPath));
+      await assert.rejects(restored.generateRecoveryCode({}, ctx, record.idHash), { code: 'EMPTY_CURRENT_PASSWORD' });
+
+      record.recoveryCodeGrantUntil = Date.now();
+      assert.strictEqual(auth.publicSecurity(ctx, record).canGenerateRecoveryCodeWithoutPassword, false);
+      await assert.rejects(auth.generateRecoveryCode({}, ctx, record.idHash), { code: 'EMPTY_CURRENT_PASSWORD' });
+      assert.match(await auth.generateRecoveryCode({ currentPassword: password }, ctx, record.idHash), /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/);
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

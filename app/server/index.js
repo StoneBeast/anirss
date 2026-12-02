@@ -10,6 +10,7 @@ const zlib = require('zlib');
 const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { AuthManager } = require('./auth');
+const { createUpdateChecker } = require('./updates');
 const { startResetServer } = require('./control');
 const { readNewPassword } = require('./password-input');
 const { destroyAll: destroyAgents } = require('./agents');
@@ -29,6 +30,7 @@ const env = (name) => process.env[`ANIRSS_${name}`] || process.env[`QBRSS_${name
 const SOCKET = env('SOCKET') ||
   (process.env.TRIM_APPDEST ? path.join(process.env.TRIM_APPDEST, 'app.sock') : '');
 const IS_FNOS = !!(process.env.TRIM_APPDEST || process.env.TRIM_SERVICE_PORT);
+const checkForUpdates = createUpdateChecker();
 const DATA_DIR = env('DATA') || process.env.TRIM_PKGVAR || path.join(APP_DIR, '..', 'data');
 const PORT = env('PORT')
   ? Number(env('PORT'))
@@ -342,7 +344,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       username: created.username,
       sessionType: created.record.type,
       csrfToken: created.record.csrfToken,
-      security: auth.publicSecurity(ctx),
+      security: auth.publicSecurity(ctx, created.record),
     }, { 'Set-Cookie': setCookies });
   }
 
@@ -419,7 +421,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   }
 
   if (pathname === '/api/auth/security' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, security: auth.publicSecurity(ctx) });
+    return sendJson(res, 200, { ok: true, security: auth.publicSecurity(ctx, session) });
   }
 
   if (pathname === '/api/auth/recovery-code' && method === 'POST') {
@@ -440,7 +442,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       username: updated.username,
       sessionType: updated.record.type,
       csrfToken: updated.record.csrfToken,
-      security: auth.publicSecurity(ctx),
+      security: auth.publicSecurity(ctx, updated.record),
     }, { 'Set-Cookie': setCookies });
   }
 
@@ -463,6 +465,10 @@ async function handleApi(req, res, pathname, query, ctx) {
   if (pathname === '/api/state' && method === 'GET') {
     // 前端每 12 秒轮询：内容没变时用 ETag 返回 304，跳过全量重建、序列化与传输
     return stateCacheResponse(req, res, engine.stateEtag());
+  }
+
+  if (pathname === '/api/updates/check' && method === 'POST') {
+    return sendJson(res, 200, await checkForUpdates());
   }
 
   if (pathname === '/api/qb/test' && method === 'POST') {

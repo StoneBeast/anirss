@@ -918,11 +918,14 @@ async function securityLifecycleChecks() {
     assert.strictEqual(changed.body.security.hasRecoveryCode, false);
     assert.strictEqual(changed.body.security.recoveryCodeMask, '');
     assert.strictEqual(changed.body.security.recoveryCodePrompt, true);
+    assert.strictEqual(changed.body.security.canGenerateRecoveryCodeWithoutPassword, true);
     await stopChild(child);
     child = spawnSec();
     await waitUp();
     assert.strictEqual((await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: oldCookie } })).status, 401, '改密后旧会话重启仍须失效');
     assert.strictEqual((await c2.json('/api/state')).status, 200, '改密签发的新会话重启后应有效');
+    const afterRestartCode = await c2.json('/api/auth/recovery-code', { method: 'POST', body: {} });
+    assert.strictEqual(afterRestartCode.body.code, 'EMPTY_CURRENT_PASSWORD');
 
     // 8) 离线 --reset-auth：停服重置密码，旧会话失效且全部业务数据完好
     const preResetCookie = c2.cookieHeader();
@@ -1132,6 +1135,7 @@ async function main() {
     const losers = raceResults.filter((r) => r.status === 409 && r.body.code === 'ALREADY_INITIALIZED');
     assert.strictEqual(winners.length, 1, `并发首次初始化应仅 1 个成功，实际：${JSON.stringify(raceResults.map((r) => r.status))}`);
     assert.strictEqual(winners[0].body.security.recoveryCodePrompt, true);
+    assert.strictEqual(winners[0].body.security.canGenerateRecoveryCodeWithoutPassword, true);
     assert.strictEqual(losers.length, 3, '其余并发初始化应返回 409 ALREADY_INITIALIZED');
     const winnerIdx = raceResults.findIndex((r) => r.status === 201);
     authClients.set(APP, racers[winnerIdx]);
@@ -1139,6 +1143,21 @@ async function main() {
     await expectError(() => api('/api/check-all', { method: 'POST', skipCsrf: true }), 403, 'CSRF');
     await expectError(() => api('/api/check-all', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } }), 403, '跨站');
     console.log('✓ 鉴权初始化：未初始化拦截 / 并发 setup 原子性 / CSRF 与安全响应头');
+
+    const recoveryRequest = { method: 'POST', body: {} };
+    const setupClient = racers[winnerIdx];
+    const otherClient = new AuthClient(APP);
+    await otherClient.ensureAuthenticated({ password: `smoke-pass-${winnerIdx}-ok` });
+    const missingCurrentPassword = await setupClient.json('/api/auth/password', { method: 'PUT', body: { newPassword: 'change-pass-1234' } });
+    assert.strictEqual(missingCurrentPassword.body.code, 'EMPTY_CURRENT_PASSWORD');
+    assert.strictEqual((await otherClient.json('/api/auth/recovery-code', recoveryRequest)).body.code, 'EMPTY_CURRENT_PASSWORD');
+    assert.strictEqual((await setupClient.json('/api/auth/recovery-code', { ...recoveryRequest, skipCsrf: true })).status, 403);
+    const attempts = await Promise.all([0, 1].map(() => setupClient.json('/api/auth/recovery-code', recoveryRequest)));
+    assert.deepStrictEqual(attempts.map((result) => result.status).sort(), [200, 400]);
+    const generated = attempts.find((result) => result.status === 200).body;
+    assert.match(generated.recoveryCode, /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/);
+    assert.strictEqual(generated.security.canGenerateRecoveryCodeWithoutPassword, false);
+    console.log('✓ 首次设密会话可免重复验证生成一次恢复码，普通会话和缺少 CSRF 的请求被拒绝');
 
     let state = await api('/api/state');
     assert.strictEqual(state.bases.length, 2, '应有内置的两个站点');
