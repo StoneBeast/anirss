@@ -13,7 +13,7 @@ const CDP = 'http://127.0.0.1:9222';
 const APP = 'http://127.0.0.1:8777';
 const DEMO_PASS = process.env.ANIRSS_DEMO_PASS || 'demo-pass-1234';
 const apiClient = new AuthClient(APP);
-const DEMO_DATA = path.resolve(__dirname, '..', '..', 'work', 'anirss-demo-data');
+const DEMO_DATA = process.env.ANIRSS_DEMO_DATA || path.resolve(__dirname, '..', '..', 'work', 'anirss-demo-data');
 const FRIEREN_FILE = '[ANi] 葬送的芙莉莲 - 28 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4].mkv';
 
 let ws;

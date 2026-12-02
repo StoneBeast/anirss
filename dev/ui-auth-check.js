@@ -107,6 +107,23 @@ function assertOk(name, cond, detail) {
   console.log(`✓ ${name}`);
 }
 
+async function saveRecoveryCode(password) {
+  await waitFor('#auth-recovery-code-form');
+  await setVal('#sec-recovery-pass', password);
+  await click('#auth-recovery-code-form button[type="submit"]');
+  await waitFor('#sec-recovery-code');
+  const code = await ev("document.querySelector('#sec-recovery-code').value");
+  assertOk('生成时显示完整的一次性恢复码', /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/.test(code));
+  await click('#modal-root .modal-foot [data-action="close-modal"]');
+  return code;
+}
+
+async function assertRecoveryMask(code) {
+  const expected = `${code.slice(0, 4)}${'*'.repeat(24)}${code.slice(-4)}`;
+  await waitFor('#sec-recovery-mask');
+  assertOk('设置页显示当前恢复码的首尾四位', await ev("document.querySelector('#sec-recovery-mask').textContent") === expected);
+}
+
 async function main() {
   await connect();
   await send('Page.enable');
@@ -132,6 +149,9 @@ async function main() {
   await waitFor('#app-shell:not(.hidden)');
   await waitFor('#view .page-head');
   assertOk('首次设密后自动登录并加载总览页', await ev("document.querySelector('#view').innerText.includes('总览')"));
+  await waitFor('#auth-recovery-code-form');
+  assertOk('首次设密成功后引导生成恢复码', await ev("document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
+  const initialCode = await saveRecoveryCode(DEMO_PASS);
 
   // 3. 退出失败保留业务页。服务端确认退出后再清空视图。
   await send('Network.setBlockedURLs', { urls: [`${APP}/api/auth/logout`] });
@@ -175,6 +195,7 @@ async function main() {
 
   await click('#nav a[data-nav="connection"]', 700);
   await waitFor('#auth-security-form');
+  await assertRecoveryMask(initialCode);
   await ev(`(() => {
     const cb = document.querySelector('#sec-bypass-enabled');
     cb.checked = true;
@@ -218,13 +239,8 @@ async function main() {
 
   // 7. 生成恢复码，退出后从登录页重置，再用新密码进入应用
   await click('[data-action="open-recovery-code"]');
-  await waitFor('#auth-recovery-code-form');
-  await setVal('#sec-recovery-pass', DEMO_PASS);
-  await click('#auth-recovery-code-form button[type="submit"]');
-  await waitFor('#sec-recovery-code');
-  const recoveryCode = await ev("document.querySelector('#sec-recovery-code').value");
-  assertOk('安全设置验证当前密码后显示一次性恢复码', /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/.test(recoveryCode));
-  await click('#modal-root .modal-foot [data-action="close-modal"]');
+  const recoveryCode = await saveRecoveryCode(DEMO_PASS);
+  await assertRecoveryMask(recoveryCode);
   assertOk('关闭后从界面清除恢复码', await ev("!document.querySelector('#sec-recovery-code')"));
   await click('#logout-btn', 800);
   await waitFor('#auth-login-form');
@@ -247,10 +263,17 @@ async function main() {
   await waitFor('#app-shell:not(.hidden)');
   await waitFor('#auth-password-form');
   assertOk('新密码可登录且恢复码已消费', await ev("document.querySelector('[data-action=\"open-recovery-code\"]').textContent.trim() === '生成恢复码'"));
+  await waitFor('#auth-recovery-code-form');
+  assertOk('使用恢复码改密后登录会引导生成新码', await ev("document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
+  const replacementCode = await saveRecoveryCode(newPassword);
+  await assertRecoveryMask(replacementCode);
   await setVal('#sec-cur-pass', newPassword);
   await setVal('#sec-new-pass', DEMO_PASS);
   await setVal('#sec-new-pass2', DEMO_PASS);
   await click('#auth-password-form button[type="submit"]', 700);
+  await waitFor('#auth-recovery-code-form');
+  assertOk('修改密码后清除旧码并重新引导', await ev("!document.querySelector('#sec-recovery-mask') && document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
+  await saveRecoveryCode(DEMO_PASS);
   assertOk('保留标准密码会话供后续 UI 测试', errors.length === 0, errors.join(' | '));
 
   ws.close();

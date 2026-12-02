@@ -43,6 +43,8 @@ function defaultAuthConfig() {
     username: 'admin',
     passwordHash: '',
     recoveryCodeHash: '',
+    recoveryCodeMask: '',
+    recoveryCodePrompt: false,
     sessionVersion: 1,
     updatedAt: 0,
     bypass: {
@@ -797,13 +799,15 @@ class AuthManager {
     });
   }
 
-  _commitCredentials(username, passwordHash, { clearRecoveryCode = false } = {}) {
+  _commitCredentials(username, passwordHash) {
     this._commitAuth({
       username,
       passwordHash,
       initialized: true,
       sessionVersion: this.auth.sessionVersion + 1,
-      recoveryCodeHash: clearRecoveryCode ? '' : this.auth.recoveryCodeHash,
+      recoveryCodeHash: '',
+      recoveryCodeMask: '',
+      recoveryCodePrompt: true,
     });
     this.sessions.clear();
   }
@@ -1062,7 +1066,11 @@ class AuthManager {
     }
 
     const rawCode = crypto.randomBytes(16).toString('hex');
-    this._commitAuth({ recoveryCodeHash: sha256Hex(rawCode) });
+    this._commitAuth({
+      recoveryCodeHash: sha256Hex(rawCode),
+      recoveryCodeMask: `${rawCode.slice(0, 4)}${'*'.repeat(24)}${rawCode.slice(-4)}`,
+      recoveryCodePrompt: false,
+    });
     this.recoveryLimiter.recordSuccess(rateKey);
     this.logger('info', `已生成管理员恢复码（来源：${maskIpForLog(ctx.clientIp)}）`);
     return rawCode.match(/.{8}/g).join('-');
@@ -1101,7 +1109,7 @@ class AuthManager {
       throw httpError(401, '恢复码无效或已使用', 'INVALID_RECOVERY_CODE');
     }
     this.requireCurrentSessionVersion(sessionVersion);
-    this._commitCredentials(username, hash, { clearRecoveryCode: true });
+    this._commitCredentials(username, hash);
     this._corruptError = '';
     try {
       this._saveSessionsSync();
@@ -1120,6 +1128,8 @@ class AuthManager {
       initialized: this.isInitialized(),
       activeSessions: this.sessions.size,
       hasRecoveryCode: !!this.auth.recoveryCodeHash,
+      recoveryCodeMask: this.auth.recoveryCodeMask,
+      recoveryCodePrompt: this.auth.recoveryCodePrompt,
       bypass: {
         enabled: !!(this.auth.bypass && this.auth.bypass.enabled),
         allowlist: [...((this.auth.bypass && this.auth.bypass.allowlist) || [])],

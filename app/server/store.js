@@ -142,12 +142,16 @@ class Store {
     const invalidAuth = Object.hasOwn(data, 'auth') &&
       (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
     const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
+    const recoveryCodeHash = typeof rawAuth.recoveryCodeHash === 'string' && /^[a-f0-9]{64}$/.test(rawAuth.recoveryCodeHash)
+      ? rawAuth.recoveryCodeHash : '';
     merged.auth = {
       initialized: invalidAuth || !!rawAuth.initialized || !!rawAuth.passwordHash || Number(rawAuth.sessionVersion) > 1,
       username: String(rawAuth.username || 'admin').trim().slice(0, 64) || 'admin',
       passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
-      recoveryCodeHash: typeof rawAuth.recoveryCodeHash === 'string' && /^[a-f0-9]{64}$/.test(rawAuth.recoveryCodeHash)
-        ? rawAuth.recoveryCodeHash : '',
+      recoveryCodeHash,
+      recoveryCodeMask: recoveryCodeHash && typeof rawAuth.recoveryCodeMask === 'string'
+        && /^[a-f0-9]{4}\*{24}[a-f0-9]{4}$/.test(rawAuth.recoveryCodeMask) ? rawAuth.recoveryCodeMask : '',
+      recoveryCodePrompt: !recoveryCodeHash && rawAuth.recoveryCodePrompt === true,
       sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),
       updatedAt: Number(rawAuth.updatedAt) || 0,
       bypass: {

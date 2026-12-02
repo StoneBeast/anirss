@@ -1,6 +1,6 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
 import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
-import { authGateHTML, recoveryCodeModalHTML, securityCardHTML } from './auth-view.mjs';
+import { authGateHTML, recoveryCodeModalHTML, recoveryCodeSectionHTML, securityCardHTML } from './auth-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
@@ -2658,11 +2658,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     showAppShell();
     renderChrome();
     renderView();
+    promptRecoveryCode();
     if (S.view === 'connection' && !S.auth.security) loadAuthSecurity();
     await refresh();
     if (epoch !== S.authEpoch || !S.auth.authenticated) return;
     if (S.view === 'overview') await loadQbStatus();
     if (epoch === S.authEpoch && S.auth.authenticated) startPolling();
+  }
+
+  function promptRecoveryCode() {
+    if (S.auth.sessionType !== 'password' || !S.auth.security?.recoveryCodePrompt || S.modal) return;
+    openModal(recoveryCodeModalHTML({ prompted: true }), 'recovery-code', {
+      returnFocus: $('[data-action="open-recovery-code"]'),
+    });
   }
 
   async function loadAuthSecurity() {
@@ -4608,8 +4616,13 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const currentPassword = $('#sec-recovery-pass', form).value;
     await withBusy(btn, async () => {
       const result = await api('auth/recovery-code', { method: 'POST', body: { currentPassword } });
-      if (S.auth.security) S.auth.security.hasRecoveryCode = true;
-      if (S.view === 'connection') softRenderView();
+      S.auth.security = result.security;
+      const section = $('#sec-recovery');
+      if (section) {
+        const template = document.createElement('template');
+        template.innerHTML = recoveryCodeSectionHTML(S.auth.security);
+        patchNode(section, template.content.firstElementChild);
+      }
       if (!form.isConnected) return;
       openModal(recoveryCodeModalHTML(result), 'recovery-code', {
         returnFocus: $('[data-action="open-recovery-code"]'),
@@ -4691,8 +4704,8 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         });
         acceptSession(res);
         S.formDirty = false;
-        await loadAuthSecurity();
         renderView();
+        promptRecoveryCode();
         toast('管理员密码已更新，其他设备会话已吊销', 'success');
       } catch (e) {
         toast(e.message, 'error');

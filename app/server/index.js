@@ -342,6 +342,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       username: created.username,
       sessionType: created.record.type,
       csrfToken: created.record.csrfToken,
+      security: auth.publicSecurity(ctx),
     }, { 'Set-Cookie': setCookies });
   }
 
@@ -358,6 +359,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       username: logged.username,
       sessionType: logged.record.type,
       csrfToken: logged.record.csrfToken,
+      security: auth.publicSecurity(ctx),
     }, { 'Set-Cookie': setCookies });
   }
 
@@ -423,7 +425,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   if (pathname === '/api/auth/recovery-code' && method === 'POST') {
     const body = await readJson(req, 4096);
     const recoveryCode = await auth.generateRecoveryCode(body, ctx, idHash);
-    return sendJson(res, 200, { ok: true, recoveryCode });
+    return sendJson(res, 200, { ok: true, recoveryCode, security: auth.publicSecurity(ctx) });
   }
 
   if (pathname === '/api/auth/password' && method === 'PUT') {
@@ -438,6 +440,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       username: updated.username,
       sessionType: updated.record.type,
       csrfToken: updated.record.csrfToken,
+      security: auth.publicSecurity(ctx),
     }, { 'Set-Cookie': setCookies });
   }
 

@@ -115,7 +115,7 @@ export function authGateHTML(auth) {
     </div>`;
 }
 
-export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode } = {}) {
+export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode, prompted } = {}) {
   const title = recoveryCode ? '保存一次性恢复码' : hasRecoveryCode ? '重新生成恢复码' : '生成恢复码';
   return `
     <div class="modal-backdrop" data-backdrop="modal">
@@ -139,6 +139,7 @@ export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode } = {}) {
         ` : `
           <form id="auth-recovery-code-form" autocomplete="off">
             <div class="modal-body form">
+              ${prompted ? '<p class="auth-hint">密码已设置。建议生成并保存一次性恢复码，以便忘记密码时重置。</p>' : ''}
               ${hasRecoveryCode ? '<p class="auth-hint">生成新的恢复码后，旧码立即失效。</p>' : ''}
               <div class="field">
                 <label class="field-label" for="sec-recovery-pass">当前密码</label>
@@ -146,13 +147,26 @@ export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode } = {}) {
               </div>
             </div>
             <div class="modal-foot">
-              <button class="btn" type="button" data-action="close-modal">取消</button>
+              <button class="btn" type="button" data-action="close-modal">${prompted ? '稍后设置' : '取消'}</button>
               <button class="btn btn-primary" type="submit">${title}</button>
             </div>
           </form>
         `}
       </div>
     </div>`;
+}
+
+export function recoveryCodeSectionHTML(sec) {
+  return `
+    <section id="sec-recovery" aria-labelledby="sec-recovery-title">
+      <h3 class="section-subhead" id="sec-recovery-title">一次性恢复码</h3>
+      ${sec.recoveryCodeMask ? `<p class="auth-hint">当前生效的恢复码 <code class="mono" id="sec-recovery-mask">${esc(sec.recoveryCodeMask)}</code></p>` : ''}
+      <p class="auth-hint">${sec.hasRecoveryCode
+        ? '忘记密码时可在登录页使用一次。'
+        : '尚未生成恢复码。生成后可在忘记密码时使用。'}</p>
+      ${sec.hasRecoveryCode && !sec.recoveryCodeMask ? '<p class="auth-hint">重新生成后，这里会显示恢复码的首尾四位。</p>' : ''}
+      <button class="btn" type="button" data-action="open-recovery-code">${icon('shield')}${sec.hasRecoveryCode ? '重新生成恢复码' : '生成恢复码'}</button>
+    </section>`;
 }
 
 export function securityCardHTML(auth) {
@@ -220,11 +234,7 @@ export function securityCardHTML(auth) {
 
         <hr class="sec-divider">
 
-        <section aria-labelledby="sec-recovery-title">
-          <h3 class="section-subhead" id="sec-recovery-title">一次性恢复码</h3>
-          <p class="auth-hint">${sec.hasRecoveryCode ? '已生成恢复码。忘记密码时可在登录页使用一次。' : '提前保存恢复码，忘记密码时可在登录页重置。'}</p>
-          <button class="btn" type="button" data-action="open-recovery-code">${icon('shield')}${sec.hasRecoveryCode ? '重新生成恢复码' : '生成恢复码'}</button>
-        </section>
+        ${recoveryCodeSectionHTML(sec)}
 
         <hr class="sec-divider">
 
