@@ -115,7 +115,7 @@ export function authGateHTML(auth) {
     </div>`;
 }
 
-export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode, prompted } = {}) {
+export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode, prompted, skipPassword, error } = {}) {
   const title = recoveryCode ? '保存一次性恢复码' : hasRecoveryCode ? '重新生成恢复码' : '生成恢复码';
   return `
     <div class="modal-backdrop" data-backdrop="modal">
@@ -141,10 +141,11 @@ export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode, prompted 
             <div class="modal-body form">
               ${prompted ? '<p class="auth-hint">密码已设置。建议生成并保存一次性恢复码，以便忘记密码时重置。</p>' : ''}
               ${hasRecoveryCode ? '<p class="auth-hint">生成新的恢复码后，旧码立即失效。</p>' : ''}
-              <div class="field">
+              ${error ? `<p class="auth-hint" role="alert">${esc(error)}</p>` : ''}
+              ${skipPassword ? '' : `<div class="field">
                 <label class="field-label" for="sec-recovery-pass">当前密码</label>
                 <input class="input" id="sec-recovery-pass" type="password" maxlength="256" required autocomplete="current-password">
-              </div>
+              </div>`}
             </div>
             <div class="modal-foot">
               <button class="btn" type="button" data-action="close-modal">${prompted ? '稍后设置' : '取消'}</button>

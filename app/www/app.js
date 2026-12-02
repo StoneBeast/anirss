@@ -13,6 +13,9 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const mediaLibrary = createMediaLibrary(api, { openModal, closeModal });
+  const UPDATE_CHECK_INTERVAL = 12 * 60 * 60 * 1000;
+  const UPDATE_CHECK_RETRY = 30 * 60 * 1000;
+  const DISMISSED_UPDATE_KEY = 'anirss-dismissed-update-version';
 
   const API = (() => {
     const p = location.pathname.endsWith('/') ? location.pathname : `${location.pathname}/`;
@@ -29,6 +32,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     formDirty: false,
     testResult: null,
     proxyTestResult: null,
+    updateResult: null,
+    updateCheck: null,
+    nextUpdateCheckAt: 0,
+    dismissedUpdateVersion: '',
     drawer: null,
     modal: null,
     libraryChecks: new Map(),
@@ -245,7 +252,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     return parseJsonResponse(res, pathname, epoch);
   }
 
-  function toast(message, type, title) {
+  function toast(message, type, title, link) {
     const root = $('#toast-root');
     if (!root) return;
     const kind = type || 'info';
@@ -254,14 +261,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     el.className = `toast ${kind}`;
     el.innerHTML = `
       <div class="toast-icon">${icon(iconName, 12)}</div>
-      <div class="toast-text">${title ? `<strong>${esc(title)}</strong>` : ''}<span>${esc(message)}</span></div>
+      <div class="toast-text">
+        ${title ? `<strong>${esc(title)}</strong>` : ''}<span>${esc(message)}</span>
+        ${link ? `<a class="btn btn-sm toast-action" href="${esc(safeUrl(link.href))}" target="_blank" rel="noopener" data-action="toast-close">${icon('external', 14)}${esc(link.label)}</a>` : ''}
+      </div>
       <button class="toast-close" type="button" data-action="toast-close" aria-label="关闭通知">${icon('x', 11)}</button>`;
     root.appendChild(el);
-    setTimeout(() => dismissToast(el), 4600);
+    if (!link) setTimeout(() => dismissToast(el), 4600);
+    return el;
   }
 
   function dismissToast(el) {
     if (!el?.isConnected || el.classList.contains('out')) return;
+    if (el.dataset.updateVersion) rememberUpdateVersion(el.dataset.updateVersion);
     if (reducedMotion.matches) {
       el.remove();
       return;
@@ -417,6 +429,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
     renderChrome();
     renderView();
+    showUpdateReminder();
     if (next === 'overview') loadQbStatus();
     if (next === 'extras') refreshExtrasStatus(null, true);
     if (next === 'connection') loadAuthSecurity();
@@ -2198,6 +2211,89 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
    * 设置
    * ============================================================ */
 
+  function rememberUpdateVersion(version) {
+    S.dismissedUpdateVersion = version;
+    try { localStorage.setItem(DISMISSED_UPDATE_KEY, version); } catch { /* ignore */ }
+  }
+
+  function showUpdateReminder(result = S.updateResult) {
+    const existing = $('#toast-root [data-update-version]');
+    if (!result?.updateAvailable || S.view === 'connection') {
+      existing?.remove();
+      return;
+    }
+    if (S.modal || S.confirmResolve || document.visibilityState !== 'visible' || existing?.dataset.updateVersion === result.latestVersion) return;
+    existing?.remove();
+    let dismissed = S.dismissedUpdateVersion;
+    try { dismissed = localStorage.getItem(DISMISSED_UPDATE_KEY) || dismissed; } catch { /* ignore */ }
+    if (dismissed === result.latestVersion) return;
+    const reminder = toast('前往发布页自行下载新版。', 'info', `发现 AniRSS 新版本 v${result.latestVersion}`, {
+      href: result.releaseUrl,
+      label: '前往发布页',
+    });
+    if (reminder) reminder.dataset.updateVersion = result.latestVersion;
+  }
+
+  function updateResultHTML() {
+    if (S.updateCheck?.manual) return '<div class="notice">正在检查更新…</div>';
+    const result = S.updateResult;
+    if (!result) return '';
+    if (result.error) return `<div class="notice amber">${icon('alert')}<span>${esc(result.error)}</span></div>`;
+    const latest = `v${esc(result.latestVersion)}`;
+    if (!result.updateAvailable) {
+      const message = result.latestVersion === S.data.app.version ? '当前已是最新版本' : `当前版本高于最新发布版 ${latest}`;
+      return `<div class="notice">${icon('check')}<span>${message}</span></div>`;
+    }
+    return `<div class="notice">${icon('info')}<div>
+      <strong>发现新版本 ${latest}</strong>
+      <div class="btn-row" style="margin-top:8px">
+        <a class="btn btn-sm" href="${esc(safeUrl(result.releaseUrl))}" target="_blank" rel="noopener" data-action="update-release" data-version="${esc(result.latestVersion)}">${icon('external', 14)}前往发布页</a>
+      </div>
+    </div></div>`;
+  }
+
+  function renderUpdateResult() {
+    const result = $('#update-result');
+    if (result) result.innerHTML = updateResultHTML();
+    $('[data-action="check-updates"]')?.setAttribute('aria-disabled', String(!!S.updateCheck?.manual));
+  }
+
+  async function checkForUpdates({ background = false } = {}) {
+    if (S.updateCheck) {
+      if (!background && !S.updateCheck.manual) {
+        S.updateCheck.manual = true;
+        renderUpdateResult();
+      }
+      return;
+    }
+    const epoch = S.authEpoch;
+    const check = { manual: !background };
+    S.updateCheck = check;
+    if (check.manual) renderUpdateResult();
+    try {
+      const result = await api('updates/check', { method: 'POST', poll: background });
+      if (epoch !== S.authEpoch) return;
+      S.nextUpdateCheckAt = Date.now() + UPDATE_CHECK_INTERVAL;
+      S.updateResult = result;
+      showUpdateReminder(result);
+    } catch (e) {
+      if (epoch !== S.authEpoch || e.authHandled) return;
+      S.nextUpdateCheckAt = Date.now() + UPDATE_CHECK_RETRY;
+      if (check.manual) S.updateResult = { error: e.message };
+    } finally {
+      if (epoch === S.authEpoch) {
+        S.updateCheck = null;
+        renderUpdateResult();
+      }
+    }
+  }
+
+  function checkForUpdatesIfDue() {
+    if (S.data && S.auth.authenticated && document.visibilityState === 'visible' && Date.now() >= S.nextUpdateCheckAt) {
+      void checkForUpdates({ background: true });
+    }
+  }
+
   function viewConnection() {
     const d = S.data;
     const qb = d.qb;
@@ -2216,6 +2312,17 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
               ${[['classic', '经典'], ['manga', '漫画']].map(([key, label]) => `<button class="seg-btn${appearance === key ? ' active' : ''}" type="button" data-action="set-appearance" data-appearance="${key}" aria-pressed="${appearance === key}">${label}</button>`).join('')}
             </div>
             <p class="field-hint">选择保存在当前浏览器，浅色和深色可用顶栏按钮单独切换。</p>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="updates-title">
+          <div class="card-head">
+            <h2 class="card-title" id="updates-title">软件更新</h2>
+            <button class="btn btn-sm" type="button" data-action="check-updates" aria-disabled="${!!S.updateCheck?.manual}">${icon('refresh', 14)}检查更新</button>
+          </div>
+          <div class="card-body">
+            <div class="kv-row"><span>当前版本</span><span>v${esc(d.app.version)}</span></div>
+            <div id="update-result" role="status">${updateResultHTML()}</div>
           </div>
         </section>
 
@@ -2540,6 +2647,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     S.pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible' && S.auth.authenticated) {
         refresh({ soft: true, poll: true });
+        checkForUpdatesIfDue();
       }
     }, 12000);
     S.qbPollTimer = setInterval(() => {
@@ -2565,6 +2673,10 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     S.drafts = {};
     S.testResult = null;
     S.proxyTestResult = null;
+    S.updateResult = null;
+    S.updateCheck = null;
+    S.nextUpdateCheckAt = 0;
+    $('#toast-root [data-update-version]')?.remove();
     S.drawer = null;
     S.modal = null;
     S.confirmResolve = null;
@@ -2618,6 +2730,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     S.authEpoch++;
     S.refreshing = false;
     S.qbLoading = false;
+    S.updateCheck = null;
     S.auth.recovering = false;
     applyAuthStatus({ ...status, initialized: true, authenticated: true }, '');
   }
@@ -2662,15 +2775,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     if (S.view === 'connection' && !S.auth.security) loadAuthSecurity();
     await refresh();
     if (epoch !== S.authEpoch || !S.auth.authenticated) return;
+    checkForUpdatesIfDue();
     if (S.view === 'overview') await loadQbStatus();
     if (epoch === S.authEpoch && S.auth.authenticated) startPolling();
   }
 
   function promptRecoveryCode() {
-    if (S.auth.sessionType !== 'password' || !S.auth.security?.recoveryCodePrompt || S.modal) return;
-    openModal(recoveryCodeModalHTML({ prompted: true }), 'recovery-code', {
+    const security = S.auth.security;
+    if (S.auth.sessionType !== 'password' || !security?.recoveryCodePrompt || S.modal) return;
+    const skipPassword = security.canGenerateRecoveryCodeWithoutPassword;
+    const layer = openModal(recoveryCodeModalHTML({ prompted: true, skipPassword }), 'recovery-code', {
       returnFocus: $('[data-action="open-recovery-code"]'),
     });
+    if (skipPassword) layer?.querySelector('button[type="submit"]')?.focus();
   }
 
   async function loadAuthSecurity() {
@@ -3140,6 +3257,12 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       case 'test-proxy':
         await testProxySettings(el);
         break;
+      case 'check-updates':
+        await checkForUpdates();
+        break;
+      case 'update-release':
+        rememberUpdateVersion(el.dataset.version);
+        break;
       case 'refresh-meta': {
         await withBusy(el, async () => {
           try {
@@ -3447,6 +3570,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     syncLock();
     if (wasOpen && !(opts && opts.skipGuard)) dropLayerGuard();
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    if (wasOpen) showUpdateReminder();
   }
 
   function closeDrawer(opts) {
@@ -4613,9 +4737,19 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   async function submitRecoveryCode(form) {
     const btn = form.querySelector('button[type="submit"]');
-    const currentPassword = $('#sec-recovery-pass', form).value;
+    const passwordInput = $('#sec-recovery-pass', form);
     await withBusy(btn, async () => {
-      const result = await api('auth/recovery-code', { method: 'POST', body: { currentPassword } });
+      let result;
+      try {
+        const body = passwordInput ? { currentPassword: passwordInput.value } : {};
+        result = await api('auth/recovery-code', { method: 'POST', body });
+      } catch (error) {
+        if (passwordInput || error.code !== 'EMPTY_CURRENT_PASSWORD' || !form.isConnected) throw error;
+        openModal(recoveryCodeModalHTML({ prompted: true, error: error.message }), 'recovery-code', {
+          returnFocus: S.modal?.returnFocus,
+        });
+        return;
+      }
       S.auth.security = result.security;
       const section = $('#sec-recovery');
       if (section) {
@@ -4753,6 +4887,8 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       if (document.visibilityState === 'visible' && S.auth.authenticated) {
         refresh({ soft: true, poll: true });
         loadQbStatus(false, { poll: true });
+        showUpdateReminder();
+        checkForUpdatesIfDue();
       }
     });
     await checkAuthAndBoot();

@@ -109,7 +109,11 @@ function assertOk(name, cond, detail) {
 
 async function saveRecoveryCode(password) {
   await waitFor('#auth-recovery-code-form');
-  await setVal('#sec-recovery-pass', password);
+  if (password === undefined) {
+    assertOk('刚设密的会话可以直接生成恢复码', await ev("!document.querySelector('#sec-recovery-pass')"));
+  } else {
+    await setVal('#sec-recovery-pass', password);
+  }
   await click('#auth-recovery-code-form button[type="submit"]');
   await waitFor('#sec-recovery-code');
   const code = await ev("document.querySelector('#sec-recovery-code').value");
@@ -151,6 +155,18 @@ async function main() {
   assertOk('首次设密后自动登录并加载总览页', await ev("document.querySelector('#view').innerText.includes('总览')"));
   await waitFor('#auth-recovery-code-form');
   assertOk('首次设密成功后引导生成恢复码', await ev("document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
+  assertOk('首次设密提示可直接生成恢复码', await ev("!document.querySelector('#sec-recovery-pass')"));
+  await ev(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = (input, options) => {
+      if (new URL(String(input), location.href).pathname !== '/api/auth/recovery-code') return originalFetch(input, options);
+      window.fetch = originalFetch;
+      return Promise.resolve(Response.json({ error: '生成恢复码需要验证当前密码', code: 'EMPTY_CURRENT_PASSWORD' }, { status: 400 }));
+    };
+  })()`);
+  await click('#auth-recovery-code-form button[type="submit"]');
+  await waitFor('#sec-recovery-pass');
+  assertOk('恢复码免重复验证资格失效时重新显示密码框', await ev("document.querySelector('#auth-recovery-code-form [role=alert]').textContent.includes('验证当前密码')"));
   const initialCode = await saveRecoveryCode(DEMO_PASS);
 
   // 3. 退出失败保留业务页。服务端确认退出后再清空视图。
@@ -267,13 +283,27 @@ async function main() {
   assertOk('使用恢复码改密后登录会引导生成新码', await ev("document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
   const replacementCode = await saveRecoveryCode(newPassword);
   await assertRecoveryMask(replacementCode);
+  await ev(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = (input, options) => {
+      if (new URL(String(input), location.href).pathname !== '/api/updates/check') return originalFetch(input, options);
+      window.fetch = originalFetch;
+      return new Promise((resolve) => {
+        window.authTestReleaseUpdate = () => resolve(Response.json({ error: '旧会话检查结果' }, { status: 502 }));
+      });
+    };
+  })()`);
+  await click('[data-action="check-updates"]');
+  assertOk('改密前有一次尚未完成的更新检查', await ev("typeof window.authTestReleaseUpdate === 'function' && document.querySelector('[data-action=check-updates]').getAttribute('aria-disabled') === 'true'"));
   await setVal('#sec-cur-pass', newPassword);
   await setVal('#sec-new-pass', DEMO_PASS);
   await setVal('#sec-new-pass2', DEMO_PASS);
   await click('#auth-password-form button[type="submit"]', 700);
   await waitFor('#auth-recovery-code-form');
   assertOk('修改密码后清除旧码并重新引导', await ev("!document.querySelector('#sec-recovery-mask') && document.querySelector('#auth-recovery-code-form').textContent.includes('建议生成')"));
-  await saveRecoveryCode(DEMO_PASS);
+  await saveRecoveryCode();
+  await ev('window.authTestReleaseUpdate()');
+  assertOk('改密后释放检查按钮并忽略旧会话结果', await ev("document.querySelector('[data-action=check-updates]').getAttribute('aria-disabled') === 'false' && !document.querySelector('#update-result').textContent.includes('旧会话检查结果')"));
   assertOk('保留标准密码会话供后续 UI 测试', errors.length === 0, errors.join(' | '));
 
   ws.close();

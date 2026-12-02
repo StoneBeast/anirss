@@ -24,6 +24,7 @@ const SHORT_TTL_MS = 24 * 3600 * 1000;
 const SHORT_IDLE_MS = 24 * 3600 * 1000;
 const MAX_SESSIONS = 64;
 const TOUCH_PERSIST_INTERVAL_MS = 60 * 1000;
+const RECOVERY_CODE_GRANT_MS = 5 * 60 * 1000;
 
 const PRE_CSRF_TTL_MS = 12 * 3600 * 1000;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -606,7 +607,7 @@ class AuthManager {
     return false;
   }
 
-  createSession({ type = 'password', remember = true, clientIp = '' } = {}) {
+  createSession({ type = 'password', remember = true, clientIp = '', grantRecoveryCode = false } = {}) {
     const previous = new Map(this.sessions);
     const now = nowMs();
     // 清理过期会话并按最久未活跃淘汰超额会话
@@ -643,6 +644,8 @@ class AuthManager {
       idleMs,
       ip: maskIpForLog(clientIp),
       _lastPersistedTouch: now,
+      // 只在内存中保留，重启恢复的会话必须重新验证密码。
+      recoveryCodeGrantUntil: grantRecoveryCode && type === 'password' ? now + RECOVERY_CODE_GRANT_MS : 0,
     };
     this.sessions.set(idHash, record);
     try { this._saveSessionsSync(); } catch (err) {
@@ -857,7 +860,7 @@ class AuthManager {
         throw httpError(409, '管理员账号已初始化，请直接登录', 'ALREADY_INITIALIZED');
       }
       this._commitCredentials(username, hash);
-      const { rawToken, record } = this.createSession({ type: 'password', remember, clientIp: ctx.clientIp });
+      const { rawToken, record } = this.createSession({ remember, clientIp: ctx.clientIp, grantRecoveryCode: true });
       this.limiter.recordSuccess(rateKey);
       this.logger('info', `管理员账号初始化完成（用户：${username}，来源：${maskIpForLog(ctx.clientIp)}）`);
       return { rawToken, record, username };
@@ -970,7 +973,7 @@ class AuthManager {
     this._commitCredentials(nextUsername, hash);
 
     // 改密后为当前操作者签发新会话，旧会话已全部同步吊销
-    const { rawToken, record } = this.createSession({ type: 'password', remember: true, clientIp: ctx.clientIp });
+    const { rawToken, record } = this.createSession({ clientIp: ctx.clientIp, grantRecoveryCode: true });
     this.logger('info', `管理员密码已修改并吊销全部旧会话（来源：${maskIpForLog(ctx.clientIp)}）`);
     return { rawToken, record, username: nextUsername };
   }
@@ -1043,21 +1046,30 @@ class AuthManager {
     return key;
   }
 
+  canGenerateRecoveryCodeWithoutPassword(session) {
+    const now = nowMs();
+    return session?.type === 'password' && session.recoveryCodeGrantUntil > now &&
+      !this.auth.recoveryCodeHash && !this._isExpired(session, now);
+  }
+
   async generateRecoveryCode(input, ctx, idHash) {
-    const currentPassword = input?.currentPassword;
-    if (typeof currentPassword !== 'string' || !currentPassword) {
+    const currentPassword = typeof input?.currentPassword === 'string' ? input.currentPassword : '';
+    const session = this.sessions.get(idHash);
+    if (!currentPassword && !this.canGenerateRecoveryCodeWithoutPassword(session)) {
       throw badRequest('生成恢复码需要验证当前密码', 'EMPTY_CURRENT_PASSWORD');
     }
     const rateKey = this._checkRecoveryRate('generate', ctx);
     const previousHash = this.auth.recoveryCodeHash;
-    let sessionVersion;
-    try {
-      sessionVersion = await this.confirmCurrentPassword(currentPassword);
-    } catch (err) {
-      if (err.code === 'INVALID_CURRENT_PASSWORD') this.recoveryLimiter.recordFailure(rateKey);
-      throw err;
+    if (currentPassword) {
+      let sessionVersion;
+      try {
+        sessionVersion = await this.confirmCurrentPassword(currentPassword);
+      } catch (err) {
+        if (err.code === 'INVALID_CURRENT_PASSWORD') this.recoveryLimiter.recordFailure(rateKey);
+        throw err;
+      }
+      this.requireCurrentSessionVersion(sessionVersion);
     }
-    this.requireCurrentSessionVersion(sessionVersion);
     if (this._isExpired(this.sessions.get(idHash), nowMs())) {
       throw httpError(401, '请先登录', 'AUTH_REQUIRED');
     }
@@ -1071,6 +1083,7 @@ class AuthManager {
       recoveryCodeMask: `${rawCode.slice(0, 4)}${'*'.repeat(24)}${rawCode.slice(-4)}`,
       recoveryCodePrompt: false,
     });
+    session.recoveryCodeGrantUntil = 0;
     this.recoveryLimiter.recordSuccess(rateKey);
     this.logger('info', `已生成管理员恢复码（来源：${maskIpForLog(ctx.clientIp)}）`);
     return rawCode.match(/.{8}/g).join('-');
@@ -1122,7 +1135,7 @@ class AuthManager {
     return { username };
   }
 
-  publicSecurity(ctx) {
+  publicSecurity(ctx, session) {
     return {
       username: this.auth.username || 'admin',
       initialized: this.isInitialized(),
@@ -1130,6 +1143,7 @@ class AuthManager {
       hasRecoveryCode: !!this.auth.recoveryCodeHash,
       recoveryCodeMask: this.auth.recoveryCodeMask,
       recoveryCodePrompt: this.auth.recoveryCodePrompt,
+      canGenerateRecoveryCodeWithoutPassword: this.canGenerateRecoveryCodeWithoutPassword(session),
       bypass: {
         enabled: !!(this.auth.bypass && this.auth.bypass.enabled),
         allowlist: [...((this.auth.bypass && this.auth.bypass.allowlist) || [])],
@@ -1168,7 +1182,7 @@ class AuthManager {
           csrfToken: authRes.session.csrfToken,
           bypassEligible: this.isBypassEligible(ctx),
           bypassPaused: false,
-          security: this.publicSecurity(ctx),
+          security: this.publicSecurity(ctx, authRes.session),
         },
         setCookies: [],
       };
