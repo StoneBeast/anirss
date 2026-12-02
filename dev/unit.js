@@ -567,6 +567,60 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  await testAsync('qBittorrent 登录：兼容 SID 和带端口的会话 Cookie', async () => {
+    const { QBClient } = require('../app/server/qb');
+    const client = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
+    client._rawRequest = async () => ({ status: 200, text: 'Ok.', setCookie: ['SID=legacy; HttpOnly'] });
+    await client.login();
+    assert.strictEqual(client.cookie, 'SID=legacy');
+
+    const modern = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
+    modern._rawRequest = async () => ({ status: 204, text: '', setCookie: ['other=ignored', 'QBT_SID_8123=modern; HttpOnly'] });
+    await modern.login();
+    assert.strictEqual(modern.cookie, 'QBT_SID_8123=modern');
+    modern._rawRequest = async () => ({ status: 204, text: '', setCookie: [] });
+    await modern.login();
+    assert.strictEqual(modern.cookie, 'QBT_SID_8123=modern');
+
+    const rejected = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
+    for (const response of [
+      { status: 204, text: '', setCookie: ['other=ignored', 'QBT_SID_8123=; Max-Age=0'] },
+      { status: 401, text: '', setCookie: [] },
+    ]) {
+      rejected._rawRequest = async () => response;
+      await assert.rejects(() => rejected.login(), { code: 'QB_AUTH' });
+      assert.strictEqual(rejected.loggedIn, false);
+    }
+  });
+
+  await testAsync('qBittorrent 添加种子：兼容文本和 JSON 结果', async () => {
+    const { QBClient } = require('../app/server/qb');
+    const client = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
+    client.loggedIn = true;
+    const options = { urls: 'https://example.test/example.torrent' };
+    const jsonResult = (success_count, pending_count, failure_count) => JSON.stringify({
+      success_count, pending_count, failure_count, added_torrent_ids: [],
+    });
+    for (const response of [
+      { status: 200, text: 'Ok.' },
+      { status: 200, text: jsonResult(1, 0, 0) },
+      { status: 202, text: jsonResult(0, 1, 0) },
+    ]) {
+      client._rawRequest = async () => response;
+      assert.deepStrictEqual(await client.addTorrent(options), { ok: true });
+    }
+    for (const response of [
+      { status: 200, text: 'Fails.' },
+      { status: 409, text: jsonResult(0, 0, 1) },
+      { status: 200, text: jsonResult(1, 0, 1) },
+    ]) {
+      client._rawRequest = async () => response;
+      await assert.rejects(() => client.addTorrent(options), { code: 'QB_REJECTED' });
+    }
+    client._rawRequest = async () => ({ status: 200, text: '{}' });
+    await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
+  });
+
   await testAsync('硬链接：季目录真实文件、幂等与冲突', async () => {
     const { runHardlink } = require('../app/server/hardlink');
     const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-dl-'));

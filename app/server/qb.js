@@ -112,12 +112,10 @@ class QBClient {
   _extractCookie(setCookie) {
     const cookies = Array.isArray(setCookie) ? setCookie : [];
     for (const raw of cookies) {
-      const first = String(raw).split(';')[0];
-      if (/^SID=/i.test(first)) {
-        this.cookie = first;
-        return;
-      }
+      const first = String(raw).split(';', 1)[0].trim();
+      if (/^(?:SID|QBT_SID_\d+)=[^\s;]+$/i.test(first)) return first;
     }
+    return '';
   }
 
   async login() {
@@ -139,16 +137,18 @@ class QBClient {
     if (res.status === 403) {
       throw httpError(502, 'qBittorrent 拒绝了登录请求（403）。请确认地址正确；若失败次数过多，可能 IP 已被临时封禁。', 'QB_FORBIDDEN');
     }
-    if (res.status < 200 || res.status >= 300) {
+    if (res.status !== 401 && (res.status < 200 || res.status >= 300)) {
       throw httpError(502, `qBittorrent 登录失败（HTTP ${res.status}）`, 'QB_LOGIN');
     }
     if (/banned/i.test(text)) {
       throw httpError(502, '当前 IP 已被 qBittorrent 封禁，请在 qBittorrent 中解除或关闭「失败登录封禁」后重试。', 'QB_BANNED');
     }
-    if (!/^ok\.?$/i.test(text)) {
+    const cookie = this._extractCookie(res.setCookie) || this.cookie;
+    const accepted = res.status === 204 ? !!cookie : /^ok\.?$/i.test(text);
+    if (res.status === 401 || !accepted) {
       throw httpError(502, 'qBittorrent 登录失败：用户名或密码错误。', 'QB_AUTH');
     }
-    this._extractCookie(res.setCookie);
+    this.cookie = cookie;
     this.loggedIn = true;
     return { ok: true };
   }
@@ -287,11 +287,17 @@ class QBClient {
     if (res.status === 403) {
       throw httpError(502, 'qBittorrent 拒绝添加：未授权（403）', 'QB_FORBIDDEN');
     }
-    if (res.status < 200 || res.status >= 300) {
+    if (res.status !== 409 && (res.status < 200 || res.status >= 300)) {
       throw httpError(502, `qBittorrent 添加失败（HTTP ${res.status}）`, 'QB_ADD_FAILED');
     }
-    if (/^fail/i.test(text)) {
-      const err = httpError(502, 'qBittorrent 拒绝添加（Fails.）', 'QB_REJECTED');
+
+    let result;
+    if (text.startsWith('{')) {
+      try { result = JSON.parse(text); } catch { /* Preserve the unknown-response error. */ }
+    }
+    const { success_count: added, pending_count: pending, failure_count: failed } = result || {};
+    if (res.status === 409 || /^fail/i.test(text) || (Number.isInteger(failed) && failed > 0)) {
+      const err = httpError(502, 'qBittorrent 拒绝添加种子', 'QB_REJECTED');
       // 不记录密码/Cookie 值，只记录足以定位请求形态的信息
       err.debug = {
         bodyBytes: body.length,
@@ -302,8 +308,9 @@ class QBClient {
       };
       throw err;
     }
-    if (text && !/^ok\.?$/i.test(text)) {
-      // 一些版本会返回空字符串或 Ok.；其他文本按失败处理更安全
+    const accepted = failed === 0 && Number.isInteger(added) && added >= 0
+      && Number.isInteger(pending) && pending >= 0 && added + pending > 0;
+    if (text && !/^ok\.?$/i.test(text) && !accepted) {
       throw httpError(502, `qBittorrent 返回了未知结果：${truncate(text, 120)}`, 'QB_UNKNOWN');
     }
     return { ok: true };
