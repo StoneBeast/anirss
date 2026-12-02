@@ -58,10 +58,10 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内�
 
 ### 本机运行
 
-需要 Node.js 18 或更新版本。先克隆仓库（或从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载发布包并解压）：
+需要 Node.js 18 或更新版本。可以克隆仓库并切到 `v1.16.0`，也可以从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载该版本的 Source code 压缩包并解压。
 
 ```bash
-git clone https://github.com/StoneBeast/anirss.git && cd anirss
+git clone --branch v1.16.0 https://github.com/StoneBeast/anirss.git && cd anirss
 
 # Windows：双击 start.cmd，或
 node app/server/index.js
