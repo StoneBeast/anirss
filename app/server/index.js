@@ -10,6 +10,8 @@ const zlib = require('zlib');
 const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { AuthManager } = require('./auth');
+const { startResetServer } = require('./control');
+const { readNewPassword } = require('./password-input');
 const { destroyAll: destroyAgents } = require('./agents');
 const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('./media-library');
 const { runMediaTool } = require('./media-tools');
@@ -897,50 +899,6 @@ function handleRequest(req, res, opts) {
   return serveStatic(req, res, pathname);
 }
 
-function readPasswordFromTty(promptText) {
-  return new Promise((resolve, reject) => {
-    const stdin = process.stdin;
-    const stdout = process.stdout;
-    stdout.write(promptText);
-    if (!stdin.isTTY) {
-      const chunks = [];
-      stdin.on('data', (c) => chunks.push(c));
-      stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '')));
-      stdin.on('error', reject);
-      return;
-    }
-    const wasRaw = !!stdin.isRaw;
-    stdin.setRawMode(true);
-    stdin.resume();
-    let value = '';
-    const onData = (buf) => {
-      const s = buf.toString('utf8');
-      for (const ch of s) {
-        if (ch === '\u0003') {
-          stdin.setRawMode(wasRaw);
-          stdin.pause();
-          stdin.removeListener('data', onData);
-          stdout.write('\n');
-          return reject(new Error('已取消输入'));
-        }
-        if (ch === '\r' || ch === '\n') {
-          stdin.setRawMode(wasRaw);
-          stdin.pause();
-          stdin.removeListener('data', onData);
-          stdout.write('\n');
-          return resolve(value);
-        }
-        if (ch === '\u007f' || ch === '\b') {
-          value = value.slice(0, -1);
-          continue;
-        }
-        value += ch;
-      }
-    };
-    stdin.on('data', onData);
-  });
-}
-
 async function runOfflineResetAuth(argv) {
   let username = '';
   let passwordFile = '';
@@ -964,18 +922,11 @@ async function runOfflineResetAuth(argv) {
       throw new Error(`密码文件权限过于宽松，请先执行 chmod 600 ${resolved}`);
     }
     newPassword = fs.readFileSync(resolved, 'utf8').split(/\r?\n/)[0];
-  } else if (fromStdin) {
-    const chunks = [];
-    for await (const chunk of process.stdin) chunks.push(chunk);
-    newPassword = Buffer.concat(chunks).toString('utf8').split(/\r?\n/)[0];
   } else {
-    const first = await readPasswordFromTty('请输入新的管理员密码（至少 8 位）：');
-    const second = await readPasswordFromTty('请再次输入以确认：');
-    if (first !== second) throw new Error('两次输入的密码不一致');
-    newPassword = first;
+    newPassword = await readNewPassword({ fromStdin });
   }
 
-  const out = await auth.offlineResetPassword(newPassword, username);
+  const out = await auth.resetPassword(newPassword, { username, source: '离线命令行' });
   console.log(`[anirss] 管理员密码已重置（用户：${out.username}），已吊销全部旧会话，现有追番、媒体库与已加密凭据保持不变。`);
 }
 
@@ -1009,6 +960,18 @@ async function start() {
   await auth.initFromEnv();
 
   const servers = [];
+  if (process.env.ANIRSS_PASSWORD_SOCKET) {
+    try {
+      const adminServer = await startResetServer(
+        process.env.ANIRSS_PASSWORD_SOCKET,
+        (password) => auth.resetPassword(password, { source: '容器终端' }),
+      );
+      adminServer.on('error', (err) => console.error(`[anirss] 容器终端重置监听异常：${err.message}`));
+      servers.push(adminServer);
+    } catch (err) {
+      console.error(`[anirss] 无法启用容器终端重置：${err.message}`);
+    }
+  }
   const listen = (server, target, cb) => {
     const isTcp = target && typeof target === 'object';
     server.once('error', (e) => {

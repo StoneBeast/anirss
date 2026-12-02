@@ -219,7 +219,7 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 
 - 配置与持久化会话存放在 `$TRIM_PKGVAR`（fnOS）、`$ANIRSS_DATA`（独立运行）或 `/data`（Docker），文件权限 `0600`（`config.json` 与 `sessions.json`）；管理员密码以带独立随机盐的 `scrypt` 哈希保存，不存明文。
 - **强制访问鉴权**：首次部署或旧版升级后打开网页设定管理员密码（映射公网前建议先在内网完成初始化，或通过 `ANIRSS_AUTH_USER` / `ANIRSS_AUTH_PASS` 预置）。支持在「设置 → 安全与访问控制」修改密码、注销全部设备、按需配置指定 IP/CIDR 免密白名单与可信反代（`ANIRSS_TRUST_PROXIES`）。
-- **忘记密码无损找回**：停服后运行 `node app/server/index.js --reset-auth`（Docker 下可 `docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`）重设管理员密码并吊销全部旧会话，**完整保留所有追番、补番与媒体库数据**。如果使用外部密钥，重置进程也需要原密钥。Docker 部署的参数见 [使用指南](docs/USAGE.md#安全忘记密码与反向代理)。
+- **忘记密码无损找回**：Docker 部署可在运行中的容器终端执行 `anirss reset-password`。其他部署可停服后运行 `node app/server/index.js --reset-auth`。两种方式都会吊销全部旧会话，**完整保留所有追番、补番与媒体库数据**。离线重置和密钥配置见 [使用指南](docs/USAGE.md#安全忘记密码与反向代理)。
 - **公网反代与升级兼容**：独立运行默认监听 `127.0.0.1`，fnOS 独立端口 18181 为 HTTP 入口；公网访问请经由反向代理启用 HTTPS（并建议对 `/api/cover/`、`/api/image` 关闭共享缓存）。当 qBittorrent 或代理连接目标变化时，保存/导入不会沿用旧密码；公网直连抓取会校验目标为公网地址。详情见 [docs/USAGE.md](docs/USAGE.md#安全忘记密码与反向代理)。
 - **凭据静态加密与备份回滚**：落盘的 qBittorrent 与代理密码采用 AES-256-GCM 静态加密（旧版明文配置首次启动时自动原子迁移），加密密钥独立于管理员登录密码（`--reset-auth` 重置登录密码不影响凭据解密）。密钥优先读取 `ANIRSS_SECRET_KEY` 或 `ANIRSS_SECRET_KEY_FILE`，未配置且现有配置不含密文时在数据目录自动创建 `.secret.key`（类 Unix `0600`，Windows 受限访问权限）。缺钥、错钥或密文损坏时服务会显式报错退出并保留原文件。整目录备份请单独保管密钥；旧版本备份可能仍含明文密码，如需回滚到未支持加密的旧版本，请保留升级前的明文备份（或使用「导出配置」/ 清空加密密码字段后重填）。「导出配置」始终不会带出任何密码、鉴权配置或会话。
 

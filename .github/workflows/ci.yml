@@ -181,4 +181,15 @@ jobs:
           docker restart anirss-ci >/dev/null
           wait_ready
           curl -fsS -b .ci-cookies http://127.0.0.1:18777/api/state | grep -q '"username":"docker-check"'
-          echo "容器启动、健康检查、登录与配置持久化均通过"
+          # 在运行中的容器执行重置，即时吊销旧会话，保留连接配置。
+          printf '%s\n' 'ci-docker-reset-456' | docker exec -i anirss-ci anirss reset-password --password-stdin
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -b .ci-cookies http://127.0.0.1:18777/api/state)" = 401
+          PRE_CSRF=$(curl -fsS -b .ci-cookies -c .ci-cookies http://127.0.0.1:18777/api/auth/status | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
+          curl -fsS -b .ci-cookies -c .ci-cookies -X POST http://127.0.0.1:18777/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -H "X-CSRF-Token: $PRE_CSRF" \
+            -d '{"username":"admin","password":"ci-docker-reset-456","remember":true}' >/dev/null
+          docker restart anirss-ci >/dev/null
+          wait_ready
+          curl -fsS -b .ci-cookies http://127.0.0.1:18777/api/state | grep -q '"username":"docker-check"'
+          echo "容器启动、终端重置、登录与配置持久化均通过"

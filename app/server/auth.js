@@ -1022,17 +1022,19 @@ class AuthManager {
     return this.publicSecurity(ctx);
   }
 
-  async offlineResetPassword(newPassword, nextUsername) {
+  async resetPassword(newPassword, { username: nextUsername, source } = {}) {
+    const { sessionVersion } = this.auth;
     const username = nextUsername && String(nextUsername).trim()
       ? validateUsername(nextUsername)
       : (this.auth.username || 'admin');
     const valid = validatePassword(newPassword, '新密码');
     const hash = await hashPassword(valid, this.hashLimiter);
 
+    this.requireCurrentSessionVersion(sessionVersion);
     this._commitCredentials(username, hash);
     this._corruptError = '';
     this._saveSessionsSync();
-    this.logger('info', `已通过离线命令行重置管理员密码并吊销全部旧会话（用户：${username}）`);
+    this.logger('info', `已通过${source || '本地管理员命令'}重置管理员密码并吊销全部旧会话（用户：${username}）`);
     return { username };
   }
 

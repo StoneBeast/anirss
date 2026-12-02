@@ -1405,7 +1405,7 @@ test('硬链接：正片/字幕识别与规划', () => {
       const auth1 = new AuthManager(store1);
       const ctx = { clientIp: '127.0.0.1', peerIp: '127.0.0.1', trustedProxy: false, proto: 'http', host: '127.0.0.1:8777', secure: false, cookiePath: '/' };
       await auth1.setup({ username: 'admin', password: 'initial-admin-pass', remember: true }, ctx);
-      await auth1.offlineResetPassword('reset-admin-pass-999');
+      await auth1.resetPassword('reset-admin-pass-999');
 
       const storeAfterReset = new Store(migCfg, { secret: { env: {} } });
       assert.strictEqual(storeAfterReset.data.qb.password, '{"$anirssSecret":1}-legacy-qb', '离线重置登录密码后 qB 凭据仍须正常解密');

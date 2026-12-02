@@ -135,10 +135,11 @@ fnOS 的目录浏览从「已授权目录」开始，可以直接进入单独授
   - **旧备份与回滚旧版本**：旧版本生成的 `config.json` 备份仍可能包含明文密码，请妥善保管；加密后的 `config.json` 不能被不支持静态加密的旧版本直接读取，如需回滚旧版本，请使用升级前保留的明文 `config.json` 备份，或使用「导出配置」/ 清空加密密码字段后在旧版本中重新填写密码。
 - **持久化会话与防暴破**：勾选「记住此设备」后会话 30 天有效（7 天无交互过期，后台轮询不续期），升级镜像或重启 NAS 无需重新登录；连续输错 5 次密码触发按来源 IP 的 30 秒 / 2 分钟 / 10 分钟递进冷却。在「设置 → 安全与访问控制」可修改密码或一键「注销全部设备」。
 - **可选 IP / 网段免密白名单**：默认关闭；可在「设置 → 安全与访问控制」启用并填写单 IP 或 CIDR（如 `127.0.0.1`、`192.168.1.0/24`、`100.64.0.0/10`）。**切勿将反向代理服务器 IP 或整个 Docker 网桥（如 `172.17.0.0/16`）填入免密白名单**；即使命中免密，修改密码、免密白名单或可信反代仍需验证当前密码。免密会话点「退出」后会在当前浏览器会话内暂停自动免密，刷新仍停留在登录页，可随时点「使用当前网络免密进入」。
-- **忘记密码无损找回**：停服后执行离线重置命令即可重设密码并吊销旧会话，**所有追番、补番、下载记录、字幕库与连接配置完整保留**。若已使用外部密钥，重置进程须使用相同的密钥配置。
-  - 本机：`ANIRSS_DATA=/你的数据目录 node app/server/index.js --reset-auth`（亦支持 `--password-file <受限文件>` 或 `--username <用户名>`）
-  - Docker（停掉旧容器后）：`docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`。使用环境变量密钥时，在镜像名之前加 `-e ANIRSS_SECRET_KEY`，由当前 shell 传入已有变量。使用密钥文件时，同时传入 `-e ANIRSS_SECRET_KEY_FILE=/run/secrets/anirss.key` 和 `-v /原密钥文件:/run/secrets/anirss.key:ro`。
-  - fnOS（SSH）：`ANIRSS_DATA=/var/apps/anirss/var /var/apps/nodejs_v24/target/bin/node /var/apps/anirss/target/server/index.js --reset-auth`
+- **忘记密码无损找回**：重设密码会吊销旧会话，**所有追番、补番、下载记录、字幕库与连接配置完整保留**。
+  - Docker（容器正在运行）：打开 AniRSS 容器终端，输入 `anirss reset-password`。也可以在宿主机运行 `docker exec -it <容器名> anirss reset-password`。按提示输入两遍新密码，终端不会回显。命令由运行中的 AniRSS 保存新密码，沿用原数据目录和密钥配置，无需重启容器。
+  - 本机（停服后）：`ANIRSS_DATA=/你的数据目录 node app/server/index.js --reset-auth`（亦支持 `--password-file <受限文件>` 或 `--username <用户名>`）
+  - Docker 离线备用（停掉旧容器后）：`docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`。使用环境变量密钥时，在镜像名之前加 `-e ANIRSS_SECRET_KEY`，由当前 shell 传入已有变量。使用密钥文件时，同时传入 `-e ANIRSS_SECRET_KEY_FILE=/run/secrets/anirss.key` 和 `-v /原密钥文件:/run/secrets/anirss.key:ro`。
+  - fnOS（SSH，停服后）：`ANIRSS_DATA=/var/apps/anirss/var /var/apps/nodejs_v24/target/bin/node /var/apps/anirss/target/server/index.js --reset-auth`
 - **反向代理配置**：群晖反代、Lucky、Nginx Proxy Manager、Tailscale Serve 等标准 TLS 终结反代（外部 `https://域名` 转发到内部 `http://ip:8777`）透传 `Host` 头即可直接登录使用。如需按真实客户端 IP 限流、启用反代后的免密白名单或让 Cookie 附加 `Secure`，请在「可信反向代理」或环境变量 `ANIRSS_TRUST_PROXIES` 中填入反代服务器 IP/CIDR，并在反代边界覆写 `X-Forwarded-For` / `X-Forwarded-Host` / `X-Forwarded-Proto`，同时对 `/api/cover/` 与 `/api/image` 禁用共享缓存。
 - **升级行为变更提醒**：
   1. qBittorrent 与代理在保存设置、测试连接或导入配置时，仅当连接目标（协议/类型、主机、端口、路径、用户名）未变化才保留本机旧密码；目标变化时会自动清除旧密码并要求重新填写。
