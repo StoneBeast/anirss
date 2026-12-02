@@ -25,16 +25,51 @@ const {
 } = require('./util');
 const { fetchFeed } = require('./rss');
 const { fetchBuffer, isHtmlResponse } = require('./http');
+const { allowLocalFetch } = require('./outbound');
 const { createLimiter } = require('./limiter');
 const { QBClient } = require('./qb');
 const { ExtrasService } = require('./extras');
 const { getLibrary, resolveSubscriptionDownload, resolveDownloadDirectory } = require('./library-paths');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
-const { setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = require('./proxy');
+const { setProxy, publicProxy: proxyPublic, normalizeProxy, defaultProxy, proxyLabel } = require('./proxy');
 const {
   fetchSubMeta, deriveHomeUrl, cleanFeedTitle, parseMikanHome, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } = require('./meta');
+
+function qbTargetKey(cfg) {
+  const raw = String((cfg && cfg.baseUrl) || '').trim();
+  const user = String((cfg && cfg.username) || '');
+  if (!raw) return `|${user}`;
+  let u;
+  try {
+    u = new URL(normalizeBaseUrl(raw));
+  } catch {
+    return `${raw}|${user}`;
+  }
+  const proto = u.protocol.toLowerCase();
+  const host = u.hostname.toLowerCase();
+  const port = u.port || (proto === 'https:' ? '443' : '80');
+  const basePath = (u.pathname || '/').replace(/\/+$/, '') || '/';
+  return `${proto}//${host}:${port}${basePath}|${user}`;
+}
+
+function sameQbTarget(a, b) {
+  return qbTargetKey(a) === qbTargetKey(b);
+}
+
+function proxyTargetKey(cfg) {
+  const p = normalizeProxy(cfg || {}, defaultProxy());
+  const type = String(p.type || 'http').toLowerCase();
+  const host = String(p.host || '').trim().toLowerCase();
+  const port = Number(p.port) || 0;
+  const user = String(p.username || '');
+  return `${type}|${host}|${port}|${user}`;
+}
+
+function sameProxyTarget(a, b) {
+  return proxyTargetKey(a) === proxyTargetKey(b);
+}
 
 const MAX_PREVIEW_ITEMS = 150;
 const MAX_DOWNLOADS = 1500;
@@ -147,7 +182,7 @@ function sizeFields(src) {
 class Engine {
   /**
    * 始终取 store 的最新数据对象。
-   * store._normalize() 会整体替换 store.data（导入配置时也会调用），
+   * 配置变更提交后可能整体替换 store.data，
    * 这里不能缓存引用，否则导入后引擎会一直读写 normalize 之前的旧对象。
    */
   get data() {
@@ -250,26 +285,44 @@ class Engine {
 
   saveProxy(input) {
     const src = Object.assign({}, input || {});
-    if (src.clearPassword) src.password = '';
-    else if (src.password === undefined || src.password === '') src.password = this.data.proxy.password;
-    const next = normalizeProxy(src, this.data.proxy);
-    const changed = JSON.stringify(next) !== JSON.stringify(this.data.proxy);
-    this.data.proxy = next;
-    setProxy(next);
-    if (changed) {
-      this.coverCache.clear();
-      this.store.save();
-      this.log('info', `网络代理设置已保存：${next.enabled && next.host ? proxyLabel(next) : '未启用'}`);
+    const prev = this.data.proxy;
+    const candidate = normalizeProxy({ ...src, password: '' }, prev);
+    const sameTarget = sameProxyTarget(candidate, prev);
+    const explicitPassword = src.password !== undefined && src.password !== '';
+    let passwordCleared = false;
+    if (src.clearPassword) {
+      src.password = '';
+    } else if (explicitPassword) {
+      src.password = String(src.password).slice(0, 500);
+    } else if (sameTarget) {
+      src.password = prev.password;
+    } else {
+      passwordCleared = !!prev.password;
+      src.password = '';
     }
-    return this.publicProxyConfig();
+    const next = normalizeProxy(src, prev);
+    const changed = JSON.stringify(next) !== JSON.stringify(prev);
+    if (changed) {
+      this.store.save({ ...this.data, proxy: next });
+      setProxy(next);
+      this.coverCache.clear();
+      this.imageCache.clear();
+      this.log('info', `网络代理设置已保存：${next.enabled && next.host ? proxyLabel(next) : '未启用'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
+    }
+    return { ...this.publicProxyConfig(), passwordCleared };
   }
 
   async testProxy(input) {
     const src = input || {};
     const testUrl = String(src.url || 'https://mikanime.tv/');
     const rawProxy = Object.assign({}, src.proxy !== undefined ? src.proxy : src);
-    if (rawProxy.password === undefined || rawProxy.password === '') rawProxy.password = this.data.proxy.password;
-    const target = normalizeProxy(rawProxy, this.data.proxy);
+    const prev = this.data.proxy;
+    const candidate = normalizeProxy({ ...rawProxy, password: '' }, prev);
+    const sameTarget = sameProxyTarget(candidate, prev);
+    if (rawProxy.password === undefined || rawProxy.password === '') {
+      rawProxy.password = (sameTarget && rawProxy.useSavedPassword !== false) ? prev.password : '';
+    }
+    const target = normalizeProxy(rawProxy, prev);
     const startedAt = nowMs();
     try {
       const res = await fetchBuffer(testUrl, {
@@ -370,6 +423,7 @@ class Engine {
     const res = await fetchBuffer(coverUrl, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
+      proxy: this.data.proxy,
       headers,
     });
     const contentType = String(res.contentType || '').split(';')[0].trim() || 'image/jpeg';
@@ -384,18 +438,18 @@ class Engine {
   async testQb(input) {
     const src = input || {};
     const stored = this.data.qb;
-    const baseUrl = src.baseUrl !== undefined ? src.baseUrl : stored.baseUrl;
-    const username = src.username !== undefined ? src.username : stored.username;
+    const baseUrl = src.baseUrl !== undefined ? normalizeBaseUrl(src.baseUrl) : stored.baseUrl;
+    const username = src.username !== undefined ? String(src.username).slice(0, 120) : stored.username;
+    const sameTarget = sameQbTarget({ baseUrl, username }, stored);
     let password = src.password;
     if (password === undefined || password === '') {
-      password = src.useSavedPassword === false ? '' : stored.password;
+      password = (sameTarget && src.useSavedPassword !== false) ? stored.password : '';
     }
     const skipTlsVerify = src.skipTlsVerify !== undefined ? !!src.skipTlsVerify : !!stored.skipTlsVerify;
     const cfg = { baseUrl, username, password, skipTlsVerify };
     try {
       const result = await new QBClient(cfg).test();
-      const same = normalizeBaseUrl(baseUrl) === stored.baseUrl &&
-        String(username) === stored.username &&
+      const same = sameTarget &&
         String(password) === stored.password &&
         !!skipTlsVerify === !!stored.skipTlsVerify;
       if (same) stored.verifiedAt = nowMs();
@@ -432,25 +486,31 @@ class Engine {
     const qb = this.data.qb;
     const nextBase = normalizeBaseUrl(src.baseUrl !== undefined ? src.baseUrl : qb.baseUrl);
     const nextUser = String(src.username !== undefined ? src.username : qb.username).slice(0, 120);
+    const sameTarget = sameQbTarget({ baseUrl: nextBase, username: nextUser }, qb);
+    const explicitPassword = src.password !== undefined && src.password !== '';
     let nextPass = qb.password;
-    if (src.clearPassword) nextPass = '';
-    else if (src.password !== undefined && src.password !== '') nextPass = String(src.password).slice(0, 500);
+    let passwordCleared = false;
+    if (src.clearPassword) {
+      nextPass = '';
+    } else if (explicitPassword) {
+      nextPass = String(src.password).slice(0, 500);
+    } else if (!sameTarget) {
+      passwordCleared = !!qb.password;
+      nextPass = '';
+    }
     const nextSkip = src.skipTlsVerify !== undefined ? !!src.skipTlsVerify : !!qb.skipTlsVerify;
 
     const changed = nextBase !== qb.baseUrl || nextUser !== qb.username ||
       nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
-    qb.baseUrl = nextBase;
-    qb.username = nextUser;
-    qb.password = nextPass;
-    qb.skipTlsVerify = nextSkip;
+    const next = { ...qb, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
     if (changed) {
-      qb.verifiedAt = 0;
-      qb.lastTest = null;
+      next.verifiedAt = 0;
+      next.lastTest = null;
     }
+    this.store.save({ ...this.data, qb: next });
     this.resetQb();
-    this.store.save();
-    this.log('info', `qBittorrent 连接设置已保存：${nextBase || '(未设置)'}`);
-    return this.publicQb();
+    this.log('info', `qBittorrent 连接设置已保存：${nextBase || '(未设置)'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
+    return { ...this.publicQb(), passwordCleared };
   }
 
   async qbStatus(force) {
@@ -1994,7 +2054,8 @@ class Engine {
     let host = '';
     try { host = new URL(rawUrl).hostname.toLowerCase(); } catch { return false; }
     const allowed = new Set(['mikanime.tv', 'mikanani.me', 'mikan.tv', 'bgm.tv', 'lain.bgm.tv', 'bangumi.tv']);
-    if (allowed.has(host) || host === '127.0.0.1' || host === 'localhost') return true;
+    if (allowed.has(host)) return true;
+    if (allowLocalFetch() && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) return true;
     for (const b of this.data.bases) {
       try {
         if (new URL(b.url).hostname.toLowerCase() === host) return true;
@@ -2013,7 +2074,14 @@ class Engine {
     const res = await fetchBuffer(target, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
+      proxy: this.data.proxy,
       headers: { 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*' },
+      validateUrl: (u) => {
+        if (!this.isAllowedImageHost(u.href)) {
+          throw httpError(403, `图片重定向目标不在允许列表内：${u.hostname}`, 'IMAGE_HOST_DENIED');
+        }
+        return true;
+      },
     });
     const contentType = String(res.contentType || '').split(';')[0].trim() || 'image/jpeg';
     if (!/^image\//i.test(contentType)) throw httpError(502, `返回的不是图片（${contentType || '未知类型'}）`, 'BAD_IMAGE');
@@ -2091,7 +2159,7 @@ class Engine {
 
   /**
    * 导入配置：接受 /api/export 的导出文件，或直接是旧的 config.json。
-   * 站点、路径、追番、补番、代理会被覆盖；qBittorrent 与代理的密码保留本机现有值（导出文件里本来就没有）。
+   * 导入业务配置。qBittorrent 和代理目标一致时沿用本机密码。
    */
   importConfig(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -2103,58 +2171,77 @@ class Engine {
       throw badRequest('配置文件里没有可导入的配置项（站点 / 路径 / 追番 / 补番 / 连接 / 硬链接）', 'EMPTY_IMPORT');
     }
 
+    const next = { ...this.data };
     const counts = {};
-    if (Array.isArray(src.bases)) { this.data.bases = src.bases; counts.bases = src.bases.length; }
-    if (Array.isArray(src.paths)) { this.data.paths = src.paths; counts.paths = src.paths.length; }
-    if (Array.isArray(src.subs)) { this.data.subs = src.subs; counts.subs = src.subs.length; }
-    if (Array.isArray(src.extras)) { this.data.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
+    const passwordsCleared = { qb: false, proxy: false };
+    if (Array.isArray(src.bases)) { next.bases = src.bases; counts.bases = src.bases.length; }
+    if (Array.isArray(src.paths)) { next.paths = src.paths; counts.paths = src.paths.length; }
+    if (Array.isArray(src.subs)) { next.subs = src.subs; counts.subs = src.subs.length; }
+    if (Array.isArray(src.extras)) { next.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
     if (src.qb && typeof src.qb === 'object') {
-      const qb = this.data.qb;
-      // 地址与「保存连接设置」走同一套校验/规范化，避免导入文件里的歪地址原样落库
-      if (src.qb.baseUrl) qb.baseUrl = normalizeBaseUrl(src.qb.baseUrl);
-      if (src.qb.username !== undefined) qb.username = String(src.qb.username || '').slice(0, 120);
+      const qb = { ...next.qb };
+      next.qb = qb;
+      const prevTarget = { baseUrl: qb.baseUrl, username: qb.username };
+      const nextBaseUrl = src.qb.baseUrl ? normalizeBaseUrl(src.qb.baseUrl) : qb.baseUrl;
+      const nextUsername = src.qb.username !== undefined ? String(src.qb.username || '').slice(0, 120) : qb.username;
+      const sameTarget = sameQbTarget({ baseUrl: nextBaseUrl, username: nextUsername }, prevTarget);
+      qb.baseUrl = nextBaseUrl;
+      qb.username = nextUsername;
       if (src.qb.skipTlsVerify !== undefined) qb.skipTlsVerify = !!src.qb.skipTlsVerify;
-      // 密码不从导入文件读取：始终保留本机已保存的密码
-      // 导入的可能是另一台机器的配置：旧的「已验证 / 上次测试」不能沿用
+      // 密码不从导入文件读取：仅目标完全一致时保留本机密码，目标变化时清除旧密码防止凭据外泄
+      if (!sameTarget && qb.password) {
+        qb.password = '';
+        passwordsCleared.qb = true;
+      }
       qb.verifiedAt = 0;
       qb.lastTest = null;
       counts.qb = 1;
     }
     if (src.proxy && typeof src.proxy === 'object') {
-      // 密码不从导入文件读取：始终沿用本机已保存的密码
-      const incoming = Object.assign({}, src.proxy, { password: this.data.proxy.password });
-      const nextProxy = normalizeProxy(incoming, this.data.proxy);
-      this.data.proxy = nextProxy;
-      setProxy(nextProxy); // 立即生效，别等到重启
+      const prevProxy = this.data.proxy;
+      const candidate = normalizeProxy(Object.assign({}, src.proxy, { password: '' }), prevProxy);
+      const sameTarget = sameProxyTarget(candidate, prevProxy);
+      const keepPass = sameTarget ? prevProxy.password : '';
+      if (!sameTarget && prevProxy.password) passwordsCleared.proxy = true;
+      const incoming = Object.assign({}, src.proxy, { password: keepPass });
+      next.proxy = normalizeProxy(incoming, prevProxy);
       counts.proxy = 1;
     }
     if (src.hardlink && typeof src.hardlink === 'object') {
-      this.extras.importHardlinkConfig(src.hardlink);
+      next.hardlink = this.extras.importedHardlinkConfig(src.hardlink);
       counts.hardlink = 1;
     }
 
-    this.store._normalize();
-    // 站点已内置：导入文件里的站点会被 _normalize 替换成内置站点，计数按替换后的来。
-    // 注意 this.data 是 getter，读的是 normalize 之后的新对象。
+    this.store.save(this.store.normalize(next));
+    if (counts.proxy) setProxy(this.data.proxy);
+    // 站点计数以归一化后的配置为准。
     if (src.bases !== undefined) counts.bases = this.data.bases.length;
     this.cache.clear();
+    this.coverCache.clear();
+    this.imageCache.clear();
     this.homeMetaCache.clear();
     this.searchJobs.clear();
     this.searchFeedCache.clear();
     // qB 连接信息可能整体换了一台机器，清掉旧客户端与状态缓存
     this.resetQb();
-    this.store.save();
-    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}`);
+    const clearedList = [];
+    if (passwordsCleared.qb) clearedList.push('qBittorrent');
+    if (passwordsCleared.proxy) clearedList.push('网络代理');
+    const clearedTip = clearedList.length ? `（${clearedList.join('、')}连接目标已变更，已清除旧密码，请重新输入并测试）` : '';
+    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}${clearedTip}`);
     return {
       ok: true,
       imported: counts,
+      passwordsCleared,
       totals: {
         bases: this.data.bases.length,
         paths: this.data.paths.length,
         subs: this.data.subs.length,
         extras: this.data.extras.length,
       },
-      note: '出于安全考虑，导入不会读取 qBittorrent 与代理的密码，已保留本机原有的密码。',
+      note: clearedList.length
+        ? `出于安全考虑，导入不会读取连接密码；${clearedList.join('、')}目标已变化，已清除旧密码，请前往「设置」重新填写。`
+        : '出于安全考虑，导入不会读取 qBittorrent 与代理的密码；目标未变化，已保留本机原有的密码。',
     };
   }
 
@@ -2178,4 +2265,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine };
+module.exports = { Engine, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget };

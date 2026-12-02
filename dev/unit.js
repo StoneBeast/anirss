@@ -810,9 +810,9 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
-  test('导入配置：qB 地址规范化 / 清验证状态 / 保留本机密码（qB 与代理）', () => {
+  test('导入配置：qB 地址规范化 / 清验证状态 / 跨目标清除旧密码、同目标保留', () => {
     const { Store } = require('../app/server/store');
-    const { Engine } = require('../app/server/engine');
+    const { Engine, sameQbTarget, sameProxyTarget } = require('../app/server/engine');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-imp-'));
     const origLog = console.log;
     try {
@@ -842,38 +842,69 @@ test('硬链接：正片/字幕识别与规划', () => {
       engine.qbClient = { fake: true };
       engine.qbClientKey = 'stale';
 
-      engine.importConfig({
+      // 目标比较辅助函数：同协议/主机/端口/路径/用户名才一致
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080/', username: 'old' }, store.data.qb), true);
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080/sub', username: 'old' }, store.data.qb), false);
+      assert.strictEqual(sameQbTarget({ baseUrl: 'http://old.local:8080', username: 'other' }, store.data.qb), false);
+      assert.strictEqual(sameProxyTarget({ type: 'http', host: '10.0.0.1', port: 7890, username: 'u' }, store.data.proxy), true);
+      assert.strictEqual(sameProxyTarget({ type: 'socks5', host: '10.0.0.1', port: 7890, username: 'u' }, store.data.proxy), false);
+
+      // 1) 同目标导入：忽略文件密码，保留本机密码
+      const sameRes = engine.importConfig({
+        qb: { baseUrl: 'http://old.local:8080/', username: 'old', password: 'file-qb-pass', skipTlsVerify: true },
+        proxy: { enabled: false, type: 'http', host: '10.0.0.1', port: 7890, username: 'u', password: 'file-proxy-pass' },
+      });
+      assert.strictEqual(store.data.qb.password, 'qb-secret', '同目标导入应保留本机 qB 密码并忽略文件密码');
+      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '同目标导入应保留本机代理密码并忽略文件密码');
+      assert.strictEqual(sameRes.passwordsCleared.qb, false);
+      assert.strictEqual(sameRes.passwordsCleared.proxy, false);
+
+      // 2) 导出不含密码与运行态
+      const exported = engine.exportConfig();
+      assert.strictEqual(exported.qb.password, undefined, '导出不应包含 qB 密码');
+      assert.strictEqual(exported.proxy.password, undefined, '导出不应包含代理密码');
+      assert.strictEqual(exported.proxy.hasPassword, true, '导出只回传 hasPassword');
+      assert.strictEqual(exported.auth, undefined, '导出不应包含鉴权配置');
+      assert.strictEqual(exported.extras[0].qb, undefined, '导出不应包含 qB 运行快照');
+      assert.strictEqual(exported.extras[0].hardlink.done, undefined, '导出不应包含硬链接完成标记');
+      assert.strictEqual(exported.extras[0].hardlink.retryAt, undefined, '导出不应包含硬链接重试时间');
+      assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
+      assert.strictEqual(exported.extras[0].hardlink.season, 2);
+
+      // 3) 跨目标导入：更换地址或用户名后必须清除旧密码，防止凭据外泄
+      const diffRes = engine.importConfig({
         qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true },
         proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u' },
       });
 
       assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '地址应补协议并去掉尾斜杠');
       assert.strictEqual(store.data.qb.username, 'new');
-      assert.strictEqual(store.data.qb.password, 'qb-secret', '导入未带密码时保留本机 qB 密码');
+      assert.strictEqual(store.data.qb.password, '', '跨目标导入必须清除旧 qB 密码');
+      assert.strictEqual(diffRes.passwordsCleared.qb, true);
       assert.strictEqual(store.data.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
       assert.strictEqual(store.data.qb.lastTest, null, '导入后应清掉旧测试结果');
       assert.strictEqual(engine.qbClient, null, '导入后应重置 qB 客户端');
 
       assert.strictEqual(store.data.proxy.host, '10.0.0.2');
       assert.strictEqual(store.data.proxy.port, 7891);
-      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '导入未带密码时保留本机代理密码');
+      assert.strictEqual(store.data.proxy.password, '', '跨目标导入必须清除旧代理密码');
+      assert.strictEqual(diffRes.passwordsCleared.proxy, true);
 
-      // 密码既不导出，也不从导入文件读取：文件里塞密码也不能覆盖本机
-      const exported = engine.exportConfig();
-      assert.strictEqual(exported.qb.password, undefined, '导出不应包含 qB 密码');
-      assert.strictEqual(exported.proxy.password, undefined, '导出不应包含代理密码');
-      assert.strictEqual(exported.proxy.hasPassword, true, '导出只回传 hasPassword');
-      assert.strictEqual(exported.extras[0].qb, undefined, '导出不应包含 qB 运行快照');
-      assert.strictEqual(exported.extras[0].hardlink.done, undefined, '导出不应包含硬链接完成标记');
-      assert.strictEqual(exported.extras[0].hardlink.retryAt, undefined, '导出不应包含硬链接重试时间');
-      assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
-      assert.strictEqual(exported.extras[0].hardlink.season, 2);
-      engine.importConfig({
-        qb: { baseUrl: 'http://new.local:9000', password: 'file-qb-pass' },
-        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, password: 'file-proxy-pass' },
-      });
-      assert.strictEqual(store.data.qb.password, 'qb-secret', '导入文件里的 qB 密码应被忽略');
-      assert.strictEqual(store.data.proxy.password, 'proxy-secret', '导入文件里的代理密码应被忽略');
+      // 4) saveQb / saveProxy 更换目标时不输入新密码同样清除旧密码
+      engine.saveQb({ baseUrl: 'http://new.local:9000', username: 'new', password: 'pw1' });
+      assert.strictEqual(store.data.qb.password, 'pw1');
+      const savedSameQb = engine.saveQb({ baseUrl: 'http://new.local:9000/', username: 'new', skipTlsVerify: false });
+      assert.strictEqual(store.data.qb.password, 'pw1', '同目标保存保留密码');
+      assert.strictEqual(savedSameQb.passwordCleared, false);
+      const savedDiffQb = engine.saveQb({ baseUrl: 'http://other.local:9000', username: 'new' });
+      assert.strictEqual(store.data.qb.password, '', '跨目标保存应清除旧密码');
+      assert.strictEqual(savedDiffQb.passwordCleared, true);
+
+      engine.saveProxy({ enabled: true, type: 'http', host: '10.0.0.2', port: 7891, username: 'u', password: 'pp1' });
+      assert.strictEqual(store.data.proxy.password, 'pp1');
+      const savedDiffProxy = engine.saveProxy({ enabled: true, type: 'http', host: '10.0.0.3', port: 7891, username: 'u' });
+      assert.strictEqual(store.data.proxy.password, '', '代理跨目标保存应清除旧密码');
+      assert.strictEqual(savedDiffProxy.passwordCleared, true);
 
       // 导入同样丢弃运行态，避免旧备份把「已完成 / 重试时间」带回来
       engine.importConfig({
@@ -896,10 +927,653 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.strictEqual(engine.state().extras[0].hardlink.season, 3, '补番服务应读写导入后替换的数据对象');
 
       assert.throws(() => engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
-      assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '非法地址不应改动现有配置');
+      assert.strictEqual(store.data.qb.baseUrl, 'http://other.local:9000', '非法地址不应改动现有配置');
     } finally {
       console.log = origLog;
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('安全：损坏配置和丢失的已初始化配置禁止重新初始化', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-config-unit-'));
+    try {
+      const configFile = path.join(dir, 'config.json');
+      for (const invalid of ['{"auth":', '[]']) {
+        fs.writeFileSync(configFile, invalid);
+        assert.throws(() => new Store(configFile), /配置文件损坏/);
+        assert.strictEqual(fs.readFileSync(configFile, 'utf8'), invalid);
+      }
+      fs.unlinkSync(configFile);
+      fs.writeFileSync(path.join(dir, 'sessions.json'), JSON.stringify({ sessionVersion: 2, sessions: [] }));
+      assert.throws(() => new Store(configFile), /无法读取配置文件/);
+      assert.strictEqual(fs.existsSync(configFile), false);
+
+      const { AuthManager } = require('../app/server/auth');
+      fs.writeFileSync(configFile, JSON.stringify({ auth: null }));
+      assert.strictEqual(new AuthManager(new Store(configFile)).isCorrupt(), true);
+      fs.writeFileSync(configFile, '{}');
+      assert.strictEqual(new AuthManager(new Store(configFile)).isCorrupt(), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('存储：同步提交优先于正在写入的后台快照', async () => {
+    const { AtomicFile } = require('../app/server/atomic-file');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-writer-unit-'));
+    const file = path.join(dir, 'config.json');
+    const errors = [];
+    const writer = new AtomicFile(file, (err) => errors.push(err));
+    const open = fs.promises.open;
+    let markOpened;
+    let releaseWrite;
+    const opened = new Promise((resolve) => { markOpened = resolve; });
+    const release = new Promise((resolve) => { releaseWrite = resolve; });
+    try {
+      writer.write('original');
+      fs.promises.open = async (...args) => {
+        try {
+          const handle = await open(...args);
+          markOpened();
+          await release;
+          return handle;
+        } catch (err) {
+          markOpened();
+          throw err;
+        }
+      };
+      writer.schedule(() => ({ contents: 'older snapshot' }));
+      clearTimeout(writer.timer);
+      const background = writer.writeScheduled();
+      await opened;
+      try {
+        writer.write('confirmed settings');
+      } finally {
+        releaseWrite();
+        await background;
+      }
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'confirmed settings');
+      assert.deepStrictEqual(fs.readdirSync(dir), ['config.json']);
+      assert.deepStrictEqual(errors, []);
+    } finally {
+      fs.promises.open = open;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('安全：scrypt 密码哈希、持久化会话、空闲超时与吊销', async () => {
+    const { Store } = require('../app/server/store');
+    const { AuthManager, hashPassword, verifyPassword, parsePasswordHash, HashLimiter } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-auth-unit-'));
+    try {
+      const h = await hashPassword('secret-pass-123');
+      assert.ok(parsePasswordHash(h), '哈希格式应包含算法版本与参数');
+      assert.strictEqual(await verifyPassword('secret-pass-123', h), true);
+      assert.strictEqual(await verifyPassword('wrong-pass-123', h), false);
+      assert.strictEqual(await verifyPassword('secret-pass-123', 'corrupt-hash'), false);
+
+      // 哈希队列并发上限
+      const tight = new HashLimiter(1, 0);
+      let releaseFirst;
+      const p1 = tight.run(() => new Promise((r) => { releaseFirst = r; }));
+      await assert.rejects(() => tight.run(async () => 'x'), (e) => e.status === 429 && e.code === 'AUTH_BUSY');
+      releaseFirst('ok');
+      assert.strictEqual(await p1, 'ok');
+
+      // 持久化会话：重启后仍有效，后台轮询不续命，退出/改密后重启仍被拒绝
+      const store = new Store(path.join(dir, 'config.json'));
+      const auth = new AuthManager(store);
+      const ctx = { clientIp: '192.168.1.50', peerIp: '192.168.1.50', trustedProxy: false, proto: 'http', host: '127.0.0.1:8777', secure: false, cookiePath: '/' };
+      const created = await auth.setup({ username: 'admin', password: 'password123', remember: true }, ctx);
+      const cookieHeader = `anirss_sid=${created.rawToken}`;
+
+      // 后台轮询不延长 lastActiveAt
+      const beforeTouch = created.record.lastActiveAt;
+      created.record.lastActiveAt -= 5000;
+      const pollAuth = auth.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx, { isPoll: true });
+      assert.strictEqual(pollAuth.ok, true);
+      assert.strictEqual(pollAuth.session.lastActiveAt, beforeTouch - 5000, '轮询不应延长空闲有效期');
+
+      // 模拟重启加载：会话仍在
+      const store2 = new Store(path.join(dir, 'config.json'));
+      const auth2 = new AuthManager(store2);
+      const afterRestart = auth2.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx);
+      assert.strictEqual(afterRestart.ok, true, '持久化会话重启后应保持有效');
+
+      // 空闲超时与绝对过期判定
+      afterRestart.session.lastActiveAt = Date.now() - afterRestart.session.idleMs - 1000;
+      const idleExpired = auth2.authenticateRequest({ headers: { cookie: cookieHeader } }, ctx);
+      assert.strictEqual(idleExpired.ok, false);
+      assert.strictEqual(idleExpired.expired, true);
+
+      // 吊销同步落盘：logout 后立即重新加载仍被拒绝
+      const logged = await auth2.login({ username: 'admin', password: 'password123' }, ctx);
+      const cookie2 = `anirss_sid=${logged.rawToken}`;
+      const ok2 = auth2.authenticateRequest({ headers: { cookie: cookie2 } }, ctx);
+      assert.strictEqual(ok2.ok, true);
+      const sessionsPath = path.join(dir, 'sessions.json');
+      const beforeLogout = fs.readFileSync(sessionsPath, 'utf8');
+      const syncFile = fs.fsyncSync;
+      fs.fsyncSync = () => { throw Object.assign(new Error('session sync failed'), { code: 'EIO' }); };
+      try {
+        assert.throws(() => auth2.logout(ok2.idHash, ok2.session), { code: 'EIO' });
+      } finally {
+        fs.fsyncSync = syncFile;
+      }
+      assert.strictEqual(fs.readFileSync(sessionsPath, 'utf8'), beforeLogout);
+      assert.strictEqual(auth2.authenticateRequest({ headers: { cookie: cookie2 } }, ctx, { isPoll: true }).ok, true);
+      auth2.logout(ok2.idHash, ok2.session);
+      const auth3 = new AuthManager(new Store(path.join(dir, 'config.json')));
+      assert.strictEqual(auth3.authenticateRequest({ headers: { cookie: cookie2 } }, ctx).ok, false, '退出后重启会话仍须失效');
+
+      const hashLimiter = new HashLimiter();
+      let releaseLogin;
+      let markHashComplete;
+      const loginMayFinish = new Promise((resolve) => { releaseLogin = resolve; });
+      const loginHashComplete = new Promise((resolve) => { markHashComplete = resolve; });
+      auth3.hashLimiter = {
+        async run(derive) {
+          const delayCompletion = !!markHashComplete;
+          const markComplete = markHashComplete;
+          markHashComplete = null;
+          const result = await hashLimiter.run(derive);
+          if (delayCompletion) {
+            markComplete();
+            await loginMayFinish;
+          }
+          return result;
+        },
+      };
+      const verifyLogin = auth3.login({ username: 'admin', password: 'password123' }, ctx);
+      const rejectedLogin = assert.rejects(verifyLogin, (err) => err.code === 'AUTH_CHANGED');
+      try {
+        await Promise.race([loginHashComplete, verifyLogin]);
+        await auth3.changePassword({ currentPassword: 'password123', newPassword: 'new-password123' }, ctx);
+      } finally {
+        releaseLogin();
+      }
+      await rejectedLogin;
+      const nextLogin = await auth3.login({ username: 'admin', password: 'new-password123' }, ctx);
+      assert.ok(nextLogin.rawToken);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('安全：CIDR 白名单、多级可信代理链、限流、Cookie 路径与 Origin/CSRF', async () => {
+    const {
+      resolveRequestContext, checkOriginPolicy, normalizeCookiePath, AuthRateLimiter, formatCookie,
+    } = require('../app/server/auth');
+    const { parseIpList, ipMatchesParsed } = require('../app/server/ip');
+
+    const allow = parseIpList('127.0.0.1, 192.168.1.0/24\n100.64.0.0/10\nfd00::/8', { strict: true });
+    assert.strictEqual(ipMatchesParsed('127.0.0.1', allow), true);
+    assert.strictEqual(ipMatchesParsed('::ffff:192.168.1.25', allow), true, 'IPv4-mapped IPv6 应归一化匹配');
+    assert.strictEqual(ipMatchesParsed('100.88.1.2', allow), true);
+    assert.strictEqual(ipMatchesParsed('fd12::1', allow), true);
+    assert.strictEqual(ipMatchesParsed('8.8.8.8', allow), false);
+    assert.throws(() => parseIpList('not-an-ip', { strict: true }), /无效项/);
+
+    // 不可信直连忽略 X-Forwarded-* 头
+    const untrustedReq = {
+      socket: { remoteAddress: '203.0.113.5', encrypted: false },
+      headers: {
+        host: 'nas.example.com',
+        'x-forwarded-for': '127.0.0.1',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'evil.example.com',
+      },
+    };
+    const trustedList = parseIpList('10.0.0.1, 10.0.0.2');
+    const ctxUntrusted = resolveRequestContext(untrustedReq, trustedList);
+    assert.strictEqual(ctxUntrusted.clientIp, '203.0.113.5', '不可信来源不得信任 X-Forwarded-For');
+    assert.strictEqual(ctxUntrusted.proto, 'http');
+    assert.strictEqual(ctxUntrusted.secure, false);
+
+    // 多级可信代理从右向左剥离，确认外部 HTTPS 后为预会话与登录 Cookie 设 Secure
+    const proxyReq = {
+      socket: { remoteAddress: '10.0.0.2', encrypted: false },
+      headers: {
+        host: '127.0.0.1:8777',
+        'x-forwarded-for': '1.2.3.4, 198.51.100.9, 10.0.0.1',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'anirss.example.com',
+      },
+    };
+    const ctxTrusted = resolveRequestContext(proxyReq, trustedList, { gatewayPrefix: '/app/anirss' });
+    assert.strictEqual(ctxTrusted.trustedProxy, true);
+    assert.strictEqual(ctxTrusted.clientIp, '198.51.100.9', '多级代理应取最右非可信 IP');
+    for (const forwardedFor of [undefined, 'unknown', '10.0.0.1']) {
+      const unresolved = resolveRequestContext({
+        ...proxyReq,
+        headers: { ...proxyReq.headers, 'x-forwarded-for': forwardedFor },
+      }, trustedList);
+      assert.strictEqual(unresolved.peerIp, '10.0.0.2');
+      assert.strictEqual(unresolved.clientIp, '', '无可确认的客户端时，代理地址不能用作免密来源');
+    }
+    assert.strictEqual(ctxTrusted.proto, 'https');
+    assert.strictEqual(ctxTrusted.host, 'anirss.example.com');
+    assert.strictEqual(ctxTrusted.secure, true);
+    assert.strictEqual(ctxTrusted.cookiePath, '/app/anirss/');
+    assert.match(formatCookie('anirss_csrf', 'abc', { path: ctxTrusted.cookiePath, secure: ctxTrusted.secure }), /Path=\/app\/anirss\/;.*Secure/);
+    assert.strictEqual(normalizeCookiePath('/'), '/');
+    assert.strictEqual(normalizeCookiePath('/app/anirss'), '/app/anirss/');
+
+    // Origin 与零配置 TLS 终结反代兼容（仅限 CSRF，不提升 ctx.secure）
+    const tlsTermReq = {
+      headers: { host: 'anirss.home.lan', origin: 'https://anirss.home.lan' },
+    };
+    const ctxHttpDirect = { trustedProxy: false, proto: 'http', host: 'anirss.home.lan', secure: false };
+    const tlsCheck = checkOriginPolicy(tlsTermReq, ctxHttpDirect);
+    assert.strictEqual(tlsCheck.ok, true);
+    assert.strictEqual(tlsCheck.tlsTerminatedSameHost, true);
+    assert.strictEqual(ctxHttpDirect.secure, false, '零配置 TLS 终结兼容不得改变 Cookie Secure 判定');
+
+    // 拒绝 cross-site、Origin: null 与 same-site 不同端口
+    assert.strictEqual(checkOriginPolicy({ headers: { 'sec-fetch-site': 'cross-site' } }, ctxHttpDirect).ok, false);
+    assert.strictEqual(checkOriginPolicy({ headers: { origin: 'null', host: 'anirss.home.lan' } }, ctxHttpDirect).ok, false);
+    assert.strictEqual(checkOriginPolicy({ headers: { origin: 'http://anirss.home.lan:9999', host: 'anirss.home.lan:8777' } }, { ...ctxHttpDirect, host: 'anirss.home.lan:8777' }).ok, false);
+
+    // 限流：5 次失败触发 30s、8 次 2m、11 次 10m 冷却 + 全局限速
+    const rl = new AuthRateLimiter({ globalLimit: 20 });
+    const t0 = 1_700_000_000_000;
+    for (let i = 1; i <= 4; i++) assert.strictEqual(rl.recordFailure('ip1', t0 + i).retryAfter, 0);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 5).retryAfter, 30);
+    assert.strictEqual(rl.check('ip1', t0 + 6).allowed, false);
+    for (let i = 6; i <= 8; i++) rl.recordFailure('ip1', t0 + 40_000 + i);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 40_020).retryAfter, 120);
+    for (let i = 10; i <= 11; i++) rl.recordFailure('ip1', t0 + 200_000 + i);
+    assert.strictEqual(rl.recordFailure('ip1', t0 + 200_020).retryAfter, 600);
+    rl.recordSuccess('ip1');
+    assert.strictEqual(rl.check('ip1', t0 + 200_030).allowed, true);
+    const singleRequestBudget = new AuthRateLimiter({ globalLimit: 1 });
+    for (let i = 0; i < 5; i++) singleRequestBudget.recordFailure('locked', t0 + i);
+    assert.strictEqual(singleRequestBudget.check('locked', t0 + 5).scope, 'ip');
+    assert.strictEqual(singleRequestBudget.check('another-source', t0 + 6).allowed, true);
+    assert.strictEqual(singleRequestBudget.check('another-source', t0 + 7).scope, 'global');
+  });
+
+  await testAsync('安全：出站 SSRF 分层校验与 HTTP 解压大小上限', async () => {
+    const zlib = require('zlib');
+    const { isPublicUnicastIp, isDisallowedHostname, validateOutboundTarget } = require('../app/server/outbound');
+    const { decompress } = require('../app/server/http');
+    const { agentFor } = require('../app/server/agents');
+
+    for (const protocol of ['http:', 'https:']) {
+      const unrestricted = agentFor(protocol, true);
+      const publicAgent = agentFor(protocol, true, true);
+      assert.notStrictEqual(publicAgent, unrestricted);
+      assert.strictEqual(publicAgent, agentFor(protocol, true, true));
+      const firstTarget = { host: 'example.com', port: 443, validatedAddressKey: '1.1.1.1' };
+      const secondTarget = { ...firstTarget, validatedAddressKey: '8.8.8.8' };
+      assert.notStrictEqual(publicAgent.getName(firstTarget), publicAgent.getName(secondTarget));
+    }
+
+    // IP 分类（含 IPv4/IPv6/映射/Fake-IP）
+    assert.strictEqual(isPublicUnicastIp('1.1.1.1'), true);
+    assert.strictEqual(isPublicUnicastIp('2606:4700:4700::1111'), true);
+    assert.strictEqual(isPublicUnicastIp('127.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('10.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('172.16.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('192.168.1.1'), false);
+    assert.strictEqual(isPublicUnicastIp('169.254.169.254'), false);
+    assert.strictEqual(isPublicUnicastIp('198.18.0.1'), false, 'Fake-IP 保留段直连应拦截');
+    assert.strictEqual(isPublicUnicastIp('::1'), false);
+    assert.strictEqual(isPublicUnicastIp('::ffff:127.0.0.1'), false);
+    assert.strictEqual(isPublicUnicastIp('fc00::1'), false);
+    assert.strictEqual(isDisallowedHostname('localhost'), true);
+    assert.strictEqual(isDisallowedHostname('nas.local'), true);
+    assert.strictEqual(isDisallowedHostname('qbittorrent'), true);
+    assert.strictEqual(isDisallowedHostname('mikanime.tv'), false);
+
+    // 直连 DNS 解析：公网放行并返回 pinned lookup，解析到私网/Fake-IP 拒绝
+    const pub = await validateOutboundTarget(new URL('https://mikanime.tv/RSS/Bangumi'), {
+      allowLocal: false,
+      viaProxy: false,
+      dnsLookup: async () => [{ address: '104.21.1.2', family: 4 }],
+    });
+    assert.strictEqual(typeof pub.lookup, 'function');
+    await assert.rejects(() => validateOutboundTarget(new URL('https://evil.example.com/a'), {
+      allowLocal: false,
+      viaProxy: false,
+      dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+
+    // 经代理模式：公网域名免本机 DNS（保障国内代理），但字面内网 IP 和 .local 仍拦截
+    const proxied = await validateOutboundTarget(new URL('https://mikanani.me/RSS/Bangumi'), {
+      allowLocal: false,
+      viaProxy: true,
+      dnsLookup: async () => { throw new Error('代理模式不应触发本机 DNS'); },
+    });
+    assert.strictEqual(proxied.lookup, null);
+    await assert.rejects(() => validateOutboundTarget(new URL('http://127.0.0.1:8080/'), {
+      allowLocal: false,
+      viaProxy: true,
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+    await assert.rejects(() => validateOutboundTarget(new URL('http://nas.local/rss'), {
+      allowLocal: false,
+      viaProxy: true,
+    }), (e) => e.code === 'OUTBOUND_PRIVATE_DENIED');
+
+    // HTTP 解压上限（gzip / brotli / deflate，超限不得回退 inflateRawSync）
+    const big = Buffer.alloc(64 * 1024, 0x41);
+    const gz = zlib.gzipSync(big);
+    const br = zlib.brotliCompressSync(big);
+    const def = zlib.deflateSync(big);
+    const rawDef = zlib.deflateRawSync(big);
+    assert.strictEqual(decompress(gz, 'gzip', 128 * 1024).length, big.length);
+    assert.throws(() => decompress(gz, 'gzip', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(br, 'br', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(def, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+    assert.throws(() => decompress(rawDef, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+  });
+
+  await testAsync('出站：超时后停止解析结果和代理握手的后续操作', async () => {
+    const http = require('http');
+    const net = require('net');
+    const { once } = require('events');
+    const { fetchBuffer } = require('../app/server/http');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const listener = http.createServer((_req, res) => res.end('local fixture'));
+    let requests = 0;
+    listener.on('request', () => requests++);
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    try {
+      await assert.rejects(fetchBuffer(`http://127.0.0.1:${listener.address().port}/`, {
+        proxy: null, allowLocal: true, timeout: 35, maxRedirects: 0,
+        validateUrl: async () => { await wait(90); return true; },
+      }), { code: 'TIMEOUT' });
+      await wait(100);
+      assert.strictEqual(requests, 0);
+    } finally {
+      await new Promise((resolve) => listener.close(resolve));
+    }
+
+    let proxySocket;
+    const proxy = net.createServer((socket) => {
+      proxySocket = socket;
+      socket.resume();
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      const gotConnection = once(proxy, 'connection');
+      const pending = fetchBuffer('https://example.com/', {
+        proxy: { ...normalizeProxy({ type: 'http', host: '127.0.0.1', port: proxy.address().port }), enabled: true },
+        allowLocal: true, deadline: 160, timeout: 5000,
+      });
+      const deadline = assert.rejects(pending, { code: 'TIMEOUT' });
+      const [socket] = await Promise.race([gotConnection, pending]);
+      const closed = once(socket, 'close');
+      await deadline;
+      const status = await Promise.race([closed.then(() => 'closed'), wait(400).then(() => 'still open')]);
+      assert.strictEqual(status, 'closed');
+    } finally {
+      proxySocket?.destroy();
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+  });
+
+  test('安全(P1)：AES-256-GCM 凭据加密、AAD 字段绑定与密钥解析', () => {
+    const crypto = require('crypto');
+    const {
+      SECRET_MARKER, SECRET_VERSION, SECRET_ALG,
+      parseSecretKeyText, parseSecretKeyBuffer,
+      isEncryptedRecord, classifyCredentialValue,
+      encryptCredential, decryptCredential,
+    } = require('../app/server/secret');
+
+    const rawKey = crypto.randomBytes(32);
+    const hexKey = rawKey.toString('hex');
+    const b64Key = rawKey.toString('base64');
+    const b64UrlKey = rawKey.toString('base64url');
+    assert.deepStrictEqual(parseSecretKeyText(hexKey), rawKey);
+    assert.deepStrictEqual(parseSecretKeyText(`  ${hexKey.toUpperCase()}\n`), rawKey);
+    assert.deepStrictEqual(parseSecretKeyText(b64Key), rawKey);
+    assert.deepStrictEqual(parseSecretKeyText(b64UrlKey), rawKey);
+    assert.deepStrictEqual(parseSecretKeyBuffer(rawKey), rawKey, '密钥文件应支持 32 字节原始二进制');
+    assert.deepStrictEqual(parseSecretKeyBuffer(Buffer.from(`${hexKey}\n`, 'utf8')), rawKey);
+    assert.strictEqual(parseSecretKeyText(''), null);
+    assert.strictEqual(parseSecretKeyText('short-key'), null);
+    assert.strictEqual(parseSecretKeyText('0'.repeat(64)), null, '全零密钥必须拒绝');
+    assert.strictEqual(parseSecretKeyBuffer(Buffer.alloc(32, 0)), null, '全零二进制密钥必须拒绝');
+    assert.strictEqual(parseSecretKeyText(`${b64Key.slice(0, -2)}!!`), null, '非法 Base64 必须拒绝');
+
+    // 空密码保持明文空串，不生成密文对象
+    assert.strictEqual(encryptCredential('', 'qb.password', rawKey), '');
+
+    // 同明文两次加密应生成不同随机 IV 与密文
+    const enc1 = encryptCredential('my-qb-pass-中文!@#', 'qb.password', rawKey);
+    const enc2 = encryptCredential('my-qb-pass-中文!@#', 'qb.password', rawKey);
+    assert.strictEqual(isEncryptedRecord(enc1), true);
+    assert.strictEqual(enc1[SECRET_MARKER], SECRET_VERSION);
+    assert.strictEqual(enc1.alg, SECRET_ALG);
+    assert.strictEqual(enc1.field, 'qb.password');
+    assert.notStrictEqual(enc1.iv, enc2.iv, '每次加密应使用独立随机 IV');
+    assert.notStrictEqual(enc1.ct, enc2.ct);
+    assert.strictEqual(decryptCredential(enc1, 'qb.password', rawKey), 'my-qb-pass-中文!@#');
+    assert.strictEqual(decryptCredential(enc2, 'qb.password', rawKey), 'my-qb-pass-中文!@#');
+
+    // 与旧版明文无歧义区分：即使明文长得像标记字符串也按明文识别
+    assert.strictEqual(classifyCredentialValue('', 'qb.password').kind, 'empty');
+    assert.strictEqual(classifyCredentialValue('{"$anirssSecret":1}', 'qb.password').kind, 'plaintext');
+    assert.strictEqual(classifyCredentialValue(enc1, 'qb.password').kind, 'encrypted');
+    assert.throws(() => classifyCredentialValue(['bad'], 'qb.password'), (e) => e.code === 'SECRET_CORRUPT');
+
+    // 字段绑定与 AAD 校验：跨字段挪用或篡改 field 均必须失败
+    assert.throws(
+      () => decryptCredential(enc1, 'proxy.password', rawKey),
+      (e) => e.code === 'SECRET_CORRUPT',
+      '密文跨字段挪用应被 field 检查拦截',
+    );
+    assert.throws(
+      () => decryptCredential({ ...enc1, field: 'proxy.password' }, 'proxy.password', rawKey),
+      (e) => e.code === 'SECRET_DECRYPT_FAILED',
+      '篡改 field 字段应被 GCM AAD 校验拦截',
+    );
+
+    // 密文/标签/IV 篡改、未知版本与错误密钥均必须失败
+    const badCtBuf = Buffer.from(enc1.ct, 'base64');
+    badCtBuf[0] ^= 0xff;
+    assert.throws(() => decryptCredential({ ...enc1, ct: badCtBuf.toString('base64') }, 'qb.password', rawKey), (e) => e.code === 'SECRET_DECRYPT_FAILED');
+    const badTagBuf = Buffer.from(enc1.tag, 'base64');
+    badTagBuf[0] ^= 0xff;
+    assert.throws(() => decryptCredential({ ...enc1, tag: badTagBuf.toString('base64') }, 'qb.password', rawKey), (e) => e.code === 'SECRET_DECRYPT_FAILED');
+    assert.throws(() => decryptCredential({ ...enc1, [SECRET_MARKER]: 99 }, 'qb.password', rawKey), (e) => e.code === 'SECRET_CORRUPT');
+    assert.throws(() => decryptCredential({ ...enc1, iv: 'not-base64' }, 'qb.password', rawKey), (e) => e.code === 'SECRET_CORRUPT');
+    const wrongKey = crypto.randomBytes(32);
+    assert.throws(() => decryptCredential(enc1, 'qb.password', wrongKey), (e) => e.code === 'SECRET_DECRYPT_FAILED');
+  });
+
+  await testAsync('安全(P1)：明文迁移、故障保护、离线改密独立性、中途写失败与备份恢复/回滚', async () => {
+    const crypto = require('crypto');
+    const { spawnSync } = require('child_process');
+    const { Store } = require('../app/server/store');
+    const { AuthManager } = require('../app/server/auth');
+    const { SECRET_KEY_FILENAME, isEncryptedRecord } = require('../app/server/secret');
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-secret-unit-'));
+    try {
+      // 1) 中途写入失败：迁移前写入失败必须完整保留原明文 config.json，恢复后能完成原子迁移
+      const migDir = path.join(root, 'migrate');
+      fs.mkdirSync(migDir, { recursive: true });
+      const migCfg = path.join(migDir, 'config.json');
+      const legacyPlaintextJson = JSON.stringify({
+        version: 1,
+        qb: { baseUrl: 'http://127.0.0.1:8080', username: 'qbadmin', password: '{"$anirssSecret":1}-legacy-qb' },
+        proxy: { enabled: true, type: 'http', host: '127.0.0.1', port: 7890, username: 'pu', password: 'legacy-proxy-password' },
+        subs: [{ id: 's_keep', name: '保留追番', url: 'https://mikanime.tv/RSS/Bangumi?bangumiId=1' }],
+      }, null, 2);
+      // 保留一份升级前备份（用于验证回滚条件）
+      const preUpgradeBackup = legacyPlaintextJson;
+      fs.writeFileSync(migCfg, legacyPlaintextJson, 'utf8');
+
+      const startupKey = crypto.randomBytes(32).toString('hex');
+      const fsyncSync = fs.fsyncSync;
+      fs.fsyncSync = () => { throw Object.assign(new Error('sync failed'), { code: 'EIO' }); };
+      try {
+        assert.throws(() => new Store(migCfg, { secret: { env: { ANIRSS_SECRET_KEY: startupKey } } }), { code: 'EIO' });
+        assert.strictEqual(fs.readFileSync(migCfg, 'utf8'), legacyPlaintextJson);
+        assert.deepStrictEqual(fs.readdirSync(migDir), ['config.json']);
+      } finally {
+        fs.fsyncSync = fsyncSync;
+      }
+
+      const linkSync = fs.linkSync;
+      fs.linkSync = () => { throw Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' }); };
+      try {
+        assert.throws(() => new Store(migCfg, { secret: { env: {} } }), { code: 'SECRET_KEY_WRITE_FAILED' });
+        assert.strictEqual(fs.readFileSync(migCfg, 'utf8'), legacyPlaintextJson);
+        assert.deepStrictEqual(fs.readdirSync(migDir), ['config.json']);
+      } finally {
+        fs.linkSync = linkSync;
+      }
+
+      // 恢复正常写盘：自动创建 .secret.key 并完成原子迁移
+      const store1 = new Store(migCfg, { secret: { env: {} } });
+      assert.deepStrictEqual(store1.secretInfo, { migratedFields: ['qb.password', 'proxy.password'], keySource: 'file' });
+      assert.strictEqual(store1.data.qb.password, '{"$anirssSecret":1}-legacy-qb', '内存态应为明文供连接使用');
+      assert.strictEqual(store1.data.proxy.password, 'legacy-proxy-password');
+
+      const keyFile = path.join(migDir, SECRET_KEY_FILENAME);
+      assert.ok(fs.existsSync(keyFile), '无外部密钥且首次迁移时应生成 .secret.key');
+      if (process.platform !== 'win32') {
+        assert.strictEqual(fs.statSync(keyFile).mode & 0o777, 0o600, 'POSIX 下 .secret.key 权限必须为 0600');
+      } else {
+        const acl = spawnSync('icacls', [keyFile], { encoding: 'utf8', windowsHide: true });
+        assert.strictEqual(acl.status, 0);
+        const aceText = acl.stdout.replace(keyFile, '');
+        assert.ok(!/\(I\)|BUILTIN\\Users|Everyone/i.test(aceText), `Windows .secret.key 不应包含宽泛继承权限：${aceText}`);
+      }
+
+      const diskText = fs.readFileSync(migCfg, 'utf8');
+      assert.ok(!diskText.includes('legacy-qb'), '落盘 config.json 不得残留明文 qB 密码');
+      assert.ok(!diskText.includes('legacy-proxy-password'), '落盘 config.json 不得残留明文代理密码');
+      const diskObj = JSON.parse(diskText);
+      assert.strictEqual(isEncryptedRecord(diskObj.qb.password), true);
+      assert.strictEqual(isEncryptedRecord(diskObj.proxy.password), true);
+
+      // 重启加载 + 忘记管理员密码离线重置：凭据仍可正常解密
+      const auth1 = new AuthManager(store1);
+      const ctx = { clientIp: '127.0.0.1', peerIp: '127.0.0.1', trustedProxy: false, proto: 'http', host: '127.0.0.1:8777', secure: false, cookiePath: '/' };
+      await auth1.setup({ username: 'admin', password: 'initial-admin-pass', remember: true }, ctx);
+      await auth1.resetPassword('reset-admin-pass-999');
+
+      const storeAfterReset = new Store(migCfg, { secret: { env: {} } });
+      assert.strictEqual(storeAfterReset.data.qb.password, '{"$anirssSecret":1}-legacy-qb', '离线重置登录密码后 qB 凭据仍须正常解密');
+      assert.strictEqual(storeAfterReset.data.proxy.password, 'legacy-proxy-password', '离线重置登录密码后代理凭据仍须正常解密');
+      assert.strictEqual(storeAfterReset.data.subs.length, 1);
+
+      // 运行时保存中途失败：保留磁盘上已加密的原配置
+      const { Engine } = require('../app/server/engine');
+      const { getProxy, setProxy } = require('../app/server/proxy');
+      const priorProxy = getProxy();
+      const engine = new Engine(storeAfterReset);
+      const snapshotBeforeFail = fs.readFileSync(migCfg, 'utf8');
+      const activeData = storeAfterReset.data;
+      const activeProxy = getProxy();
+      const renameSync = fs.renameSync;
+      fs.renameSync = () => { throw Object.assign(new Error('unable to replace config'), { code: 'EXDEV' }); };
+      try {
+        for (const save of [
+          () => engine.saveQb({ username: 'new-user' }),
+          () => engine.saveProxy({ host: 'proxy.example', port: 8080 }),
+          () => engine.importConfig({ subs: [], qb: { username: 'new-user' }, proxy: { host: 'proxy.example', port: 8080 } }),
+        ]) {
+          assert.throws(save, { code: 'EXDEV' });
+          assert.strictEqual(storeAfterReset.data, activeData);
+          assert.strictEqual(getProxy(), activeProxy);
+          assert.strictEqual(storeAfterReset.data.qb.username, 'qbadmin');
+          assert.strictEqual(storeAfterReset.data.subs[0].id, 's_keep');
+          assert.strictEqual(fs.readFileSync(migCfg, 'utf8'), snapshotBeforeFail);
+          assert.ok(!fs.readdirSync(migDir).some((name) => name.startsWith('config.json.tmp.')));
+        }
+      } finally {
+        fs.renameSync = renameSync;
+        setProxy(priorProxy);
+      }
+
+      // 2) 缺钥 / 错钥 / 密文损坏：显式失败、保留原文件、绝不生成替代密钥或降级鉴权
+      const encryptedSnapshot = fs.readFileSync(migCfg, 'utf8');
+      const originalKeyHex = fs.readFileSync(keyFile, 'utf8').trim();
+
+      // 整目录备份恢复（不含密钥）：显式失败且不生成替代密钥
+      const restoreNoKeyDir = path.join(root, 'restore-no-key');
+      fs.mkdirSync(restoreNoKeyDir, { recursive: true });
+      const restoreNoKeyCfg = path.join(restoreNoKeyDir, 'config.json');
+      fs.writeFileSync(restoreNoKeyCfg, encryptedSnapshot, 'utf8');
+      assert.throws(() => new Store(restoreNoKeyCfg, { secret: { env: {} } }), (e) => e.code === 'SECRET_KEY_MISSING');
+      assert.strictEqual(fs.existsSync(path.join(restoreNoKeyDir, SECRET_KEY_FILENAME)), false, '缺钥失败时绝不得生成替代密钥');
+      assert.strictEqual(fs.readFileSync(restoreNoKeyCfg, 'utf8'), encryptedSnapshot, '缺钥失败时必须完整保留原配置');
+
+      // 携带错误外部密钥：显式失败且不改写配置
+      const wrongEnvKey = crypto.randomBytes(32).toString('hex');
+      assert.throws(
+        () => new Store(restoreNoKeyCfg, { secret: { env: { ANIRSS_SECRET_KEY: wrongEnvKey } } }),
+        (e) => e.code === 'SECRET_DECRYPT_FAILED',
+      );
+      assert.strictEqual(fs.readFileSync(restoreNoKeyCfg, 'utf8'), encryptedSnapshot);
+
+      // 外部密钥格式非法 / 密钥文件不存在：直接 fail-fast，不回退本地密钥
+      assert.throws(
+        () => new Store(migCfg, { secret: { env: { ANIRSS_SECRET_KEY: 'invalid-key' } } }),
+        (e) => e.code === 'SECRET_KEY_INVALID',
+      );
+      assert.throws(
+        () => new Store(migCfg, { secret: { env: { ANIRSS_SECRET_KEY_FILE: path.join(root, 'nonexistent.key') } } }),
+        (e) => e.code === 'SECRET_KEY_UNREADABLE',
+      );
+
+      // 携带正确密钥（ANIRSS_SECRET_KEY / ANIRSS_SECRET_KEY_FILE）恢复成功，且不创建本地 .secret.key
+      const restoredByEnv = new Store(restoreNoKeyCfg, { secret: { env: { ANIRSS_SECRET_KEY: originalKeyHex } } });
+      assert.strictEqual(restoredByEnv.secretInfo.keySource, 'env');
+      assert.strictEqual(fs.existsSync(path.join(restoreNoKeyDir, SECRET_KEY_FILENAME)), false, '使用外部密钥时不应生成本地 .secret.key');
+      assert.strictEqual(restoredByEnv.data.qb.password, '{"$anirssSecret":1}-legacy-qb');
+      assert.strictEqual(restoredByEnv.data.proxy.password, 'legacy-proxy-password');
+      assert.strictEqual(restoredByEnv.data.auth.initialized, true, '恢复后鉴权状态必须保持已初始化');
+
+      const extKeyFile = path.join(root, 'external-raw.key');
+      fs.writeFileSync(extKeyFile, Buffer.from(originalKeyHex, 'hex'));
+      const restoredByFile = new Store(restoreNoKeyCfg, { secret: { env: { ANIRSS_SECRET_KEY_FILE: extKeyFile } } });
+      assert.strictEqual(restoredByFile.secretInfo.keySource, 'env-file');
+      assert.strictEqual(restoredByFile.data.qb.password, '{"$anirssSecret":1}-legacy-qb');
+
+      // 密文损坏：显式失败并保留原文件
+      const corruptDir = path.join(root, 'corrupt-ct');
+      fs.mkdirSync(corruptDir, { recursive: true });
+      const corruptCfg = path.join(corruptDir, 'config.json');
+      const tampered = JSON.parse(encryptedSnapshot);
+      const rawCt = Buffer.from(tampered.qb.password.ct, 'base64');
+      rawCt[0] ^= 0x01;
+      tampered.qb.password.ct = rawCt.toString('base64');
+      const tamperedText = JSON.stringify(tampered, null, 2);
+      fs.writeFileSync(corruptCfg, tamperedText, 'utf8');
+      assert.throws(
+        () => new Store(corruptCfg, { secret: { env: { ANIRSS_SECRET_KEY: originalKeyHex } } }),
+        (e) => e.code === 'SECRET_DECRYPT_FAILED',
+      );
+      assert.strictEqual(fs.readFileSync(corruptCfg, 'utf8'), tamperedText, '密文损坏时必须完整保留原文件');
+
+      // 3) 回滚验证：升级前明文备份仍保持纯字符串结构可供旧版读取；若密钥永久遗失，清空加密字段可无损保留其余数据
+      const parsedPreBackup = JSON.parse(preUpgradeBackup);
+      assert.strictEqual(typeof parsedPreBackup.qb.password, 'string', '升级前备份保留明文字符串结构可用于旧版回滚');
+      assert.strictEqual(typeof parsedPreBackup.proxy.password, 'string');
+
+      const clearedRecoveryDir = path.join(root, 'cleared-recovery');
+      fs.mkdirSync(clearedRecoveryDir, { recursive: true });
+      const clearedRecoveryCfg = path.join(clearedRecoveryDir, 'config.json');
+      const clearedObj = JSON.parse(encryptedSnapshot);
+      clearedObj.qb.password = '';
+      clearedObj.proxy.password = '';
+      fs.writeFileSync(clearedRecoveryCfg, JSON.stringify(clearedObj, null, 2), 'utf8');
+      const recoveredWithoutOldKey = new Store(clearedRecoveryCfg, { secret: { env: {} } });
+      assert.strictEqual(recoveredWithoutOldKey.data.qb.password, '');
+      assert.strictEqual(recoveredWithoutOldKey.data.subs.length, 1, '清空加密字段恢复时应保留追番与鉴权数据');
+      assert.strictEqual(recoveredWithoutOldKey.data.auth.initialized, true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

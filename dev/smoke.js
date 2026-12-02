@@ -17,6 +17,7 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const { parseTorrentInfo } = require('../app/server/bencode');
 const { buildZip } = require('./zip-builder');
+const { AuthClient } = require('./auth-helper');
 
 const NODE = process.execPath;
 const ROOT = path.resolve(__dirname, '..');
@@ -412,17 +413,27 @@ function seedItems() {
   ];
 }
 
+const authClients = new Map();
+function clientFor(base) {
+  const key = base || APP;
+  if (!authClients.has(key)) authClients.set(key, new AuthClient(key));
+  return authClients.get(key);
+}
+
 async function api(pathname, options, base) {
   const opts = options || {};
-  const init = { method: opts.method || 'GET', headers: {} };
-  if (opts.body !== undefined) {
-    init.headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(opts.body);
-  }
-  const res = await fetch((base || APP) + pathname, init);
+  const client = clientFor(base);
+  const res = await client.raw(pathname, {
+    method: opts.method || 'GET',
+    headers: opts.headers || {},
+    body: opts.body,
+    skipCookie: opts.skipCookie,
+    skipCsrf: opts.skipCsrf,
+  });
   const raw = await res.text();
   let data;
   try { data = JSON.parse(raw); } catch { data = { raw }; }
+  if (data && data.csrfToken) client.csrfToken = data.csrfToken;
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -648,10 +659,13 @@ async function productionChecks() {
   const logFd = fs.openSync(logPath, 'a');
   const env = {
     ...process.env, ANIRSS_DATA: PROD_DATA_DIR, ANIRSS_PORT: String(PROD_PORT), ANIRSS_HOST: '127.0.0.1',
+    ANIRSS_AUTH_USER: 'admin',
+    ANIRSS_AUTH_PASS: 'prod-secret-123',
     TRIM_SERVICE_PORT: String(PROD_PORT),
     TRIM_DATA_ACCESSIBLE_PATHS: [sourceRoot, libraryRoot, sourceRoot, path.join(PROD_DATA_DIR, 'missing')].join(path.delimiter),
   };
   delete env.ANIRSS_DEV_ALLOW_CUSTOM_BASES;
+  delete env.ANIRSS_DEV_ALLOW_LOCAL_FETCH;
   const child = spawn(NODE, [SERVER], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], windowsHide: true });
   const stop = () => {
     try { child.kill('SIGTERM'); } catch { /* ignore */ }
@@ -666,12 +680,24 @@ async function productionChecks() {
       await sleep(100);
     }
 
+    // 环境变量预置成功时，首个请求即看到已初始化状态
+    const prodClient = clientFor(PROD_APP);
+    const firstStatus = await prodClient.status();
+    assert.strictEqual(firstStatus.body.initialized, true, '环境变量预置后首个请求应已初始化');
+    assert.strictEqual(firstStatus.body.authenticated, false);
+    await prodClient.ensureAuthenticated({ username: 'admin', password: 'prod-secret-123' });
+
     const state = await api('/api/state', {}, PROD_APP);
     assert.deepStrictEqual(state.bases.map((b) => b.id), ['b_mikan', 'b_mikan_overseas'], '无开关启动应只剩内置站点');
     assert.strictEqual(state.subs.length, 1);
     assert.strictEqual(state.subs[0].baseId, 'b_mikan', '旧追番应迁移到内置站点');
     assert.ok(state.subs[0].url.startsWith('https://mikanime.tv/'), '旧追番地址应重拼到内置站点');
-    console.log('✓ 生产模式：启动替换旧站点 / 追番迁移');
+    console.log('✓ 生产模式：启动替换旧站点 / 追番迁移 / 环境变量首启鉴权');
+
+    // 生产模式下 /api/image 禁止回环地址
+    const localImgRes = await prodClient.raw(`/api/image?url=${encodeURIComponent(`http://127.0.0.1:${RSS_PORT}/cover.jpg`)}`);
+    assert.ok(localImgRes.status === 400 || localImgRes.status === 403, `生产模式 /api/image 应拒绝回环地址，实际 ${localImgRes.status}`);
+    console.log('✓ 生产模式：/api/image 拒绝回环地址');
 
     const browse = (dir) => api('/api/media-library/directories', { method: 'POST', body: { path: dir } }, PROD_APP);
     const realSourceRoot = fs.realpathSync(sourceRoot);
@@ -712,11 +738,347 @@ async function productionChecks() {
     const after = await api('/api/state', {}, PROD_APP);
     assert.deepStrictEqual(after.bases.map((b) => b.id), ['b_mikan', 'b_mikan_overseas'], '导入后内存态也应是内置站点');
     assert.strictEqual(after.subs[0].baseId, 'b_mikan', '导入的追番应迁移到内置站点');
-    const exp = await (await fetch(`${PROD_APP}/api/export`)).json();
+    const exp = await (await prodClient.raw('/api/export')).json();
     assert.strictEqual(exp.bases, undefined, '导出不应包含站点');
-    console.log('✓ 生产模式：导入后内存/磁盘一致 / 导出不含站点');
+    assert.strictEqual(exp.auth, undefined, '导出不应包含鉴权信息');
+    console.log('✓ 生产模式：导入后内存/磁盘一致 / 导出不含站点与鉴权');
   } finally {
     stop();
+  }
+}
+
+async function securityLifecycleChecks() {
+  const SEC_PORT = 8790;
+  const SEC_APP = `http://127.0.0.1:${SEC_PORT}`;
+  const SEC_DATA = `${DATA_DIR}-sec`;
+  fs.rmSync(SEC_DATA, { recursive: true, force: true });
+  fs.mkdirSync(SEC_DATA, { recursive: true });
+
+  const spawnSec = (extraEnv = {}) => {
+    const env = {
+      ...process.env,
+      ANIRSS_DATA: SEC_DATA,
+      ANIRSS_PORT: String(SEC_PORT),
+      ANIRSS_HOST: '127.0.0.1',
+      ...extraEnv,
+    };
+    delete env.ANIRSS_DEV_ALLOW_CUSTOM_BASES;
+    delete env.ANIRSS_DEV_ALLOW_LOCAL_FETCH;
+    return spawn(NODE, [SERVER], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  };
+
+  const waitUp = async () => {
+    for (let i = 0; i < 80; i++) {
+      try {
+        const r = await fetch(`${SEC_APP}/api/health`);
+        if (r.ok) return;
+      } catch { /* retry */ }
+      await sleep(100);
+    }
+    throw new Error('安全烟测实例未能启动');
+  };
+
+  const stopChild = async (c) => {
+    if (!c || c.exitCode !== null) return;
+    try { c.kill('SIGTERM'); } catch { /* ignore */ }
+    for (let i = 0; i < 40 && c.exitCode === null; i++) await sleep(50);
+    if (c.exitCode === null) {
+      try { c.kill('SIGKILL'); } catch { /* ignore */ }
+      await sleep(100);
+    }
+  };
+
+  // 1) 无效 ANIRSS_AUTH_PASS 启动必须 fail-fast 退出
+  const badProc = spawnSec({ ANIRSS_AUTH_PASS: 'short' });
+  const badExit = await new Promise((resolve) => badProc.on('exit', resolve));
+  assert.notStrictEqual(badExit, 0, '过短 ANIRSS_AUTH_PASS 应启动失败');
+
+  // 2) 正常环境变量初始化 + 写入一条业务数据（后续验证离线重置不丢数据）
+  let child = spawnSec({ ANIRSS_AUTH_USER: 'admin', ANIRSS_AUTH_PASS: 'init-pass-1234' });
+  try {
+    await waitUp();
+    const c1 = new AuthClient(SEC_APP);
+    const st1 = await c1.status();
+    assert.strictEqual(st1.body.initialized, true);
+    await c1.ensureAuthenticated({ username: 'admin', password: 'init-pass-1234', remember: true });
+    const addedPath = await c1.json('/api/paths', { method: 'POST', body: { name: '保留测试库', root: SEC_DATA, layout: '' } });
+    assert.strictEqual(addedPath.status, 201);
+    const savedQb = await c1.json('/api/qb/config', {
+      method: 'PUT',
+      body: { baseUrl: 'http://127.0.0.1:18099', username: 'sec-qb', password: 'sec-qb-password-!@#', skipTlsVerify: false },
+    });
+    assert.strictEqual(savedQb.status, 200);
+    const savedProxy = await c1.json('/api/proxy', {
+      method: 'PUT',
+      body: { enabled: false, type: 'http', host: '127.0.0.1', port: 17890, username: 'sec-proxy', password: 'sec-proxy-password-!@#' },
+    });
+    assert.strictEqual(savedProxy.status, 200);
+
+    // 验证磁盘配置为 AES-256-GCM 密文且不含明文密码
+    const secCfgPath = path.join(SEC_DATA, 'config.json');
+    const secKeyPath = path.join(SEC_DATA, '.secret.key');
+    assert.ok(fs.existsSync(secKeyPath), '保存凭据后应在数据目录生成 .secret.key');
+    const diskRawAfterSave = fs.readFileSync(secCfgPath, 'utf8');
+    assert.ok(!diskRawAfterSave.includes('sec-qb-password-!@#'), 'config.json 不得明文保存 qB 密码');
+    assert.ok(!diskRawAfterSave.includes('sec-proxy-password-!@#'), 'config.json 不得明文保存代理密码');
+    const diskObjAfterSave = JSON.parse(diskRawAfterSave);
+    assert.strictEqual(diskObjAfterSave.qb.password.$anirssSecret, 1);
+    assert.strictEqual(diskObjAfterSave.proxy.password.$anirssSecret, 1);
+    assert.strictEqual((await c1.status()).body.security.recoveryCodePrompt, true);
+    assert.strictEqual((await c1.json('/api/auth/recovery-code', {
+      method: 'POST', body: { currentPassword: 'init-pass-1234' },
+    })).status, 200);
+
+    // 3) 持久化会话与加密凭据重启后保持有效
+    await stopChild(child);
+    const legacyRecoveryConfig = JSON.parse(fs.readFileSync(secCfgPath, 'utf8'));
+    delete legacyRecoveryConfig.auth.recoveryCodeMask;
+    fs.writeFileSync(secCfgPath, JSON.stringify(legacyRecoveryConfig, null, 2));
+    child = spawnSec();
+    await waitUp();
+    const afterRestart = await c1.json('/api/state');
+    assert.strictEqual(afterRestart.status, 200, '重启后持久化会话应继续有效');
+    assert.strictEqual(afterRestart.body.paths.length, 1);
+    assert.strictEqual(afterRestart.body.qb.hasPassword, true, '重启后加密 qB 凭据应正常加载');
+    assert.strictEqual(afterRestart.body.proxy.hasPassword, true, '重启后加密代理凭据应正常加载');
+    const legacyRecoverySecurity = (await c1.status()).body.security;
+    assert.strictEqual(legacyRecoverySecurity.hasRecoveryCode, true);
+    assert.strictEqual(legacyRecoverySecurity.recoveryCodeMask, '');
+
+    // 4) 免密白名单：开启 -> 免密登录 -> 退出暂停自动免密 -> 主动免密重进 -> 删除白名单条目后原免密会话立即失效
+    const secSave = await c1.json('/api/auth/security', {
+      method: 'PUT',
+      body: { bypassEnabled: true, bypassAllowlist: '127.0.0.1', trustedProxies: '', currentPassword: 'init-pass-1234' },
+    });
+    assert.strictEqual(secSave.status, 200);
+    const bypassClient = new AuthClient(SEC_APP);
+    const bSt = await bypassClient.status();
+    assert.strictEqual(bSt.body.bypassEligible, true);
+    assert.strictEqual(bSt.body.bypassPaused, false);
+    const bLogin = await bypassClient.json('/api/auth/bypass', { method: 'POST', body: {} });
+    assert.strictEqual(bLogin.status, 200);
+    assert.strictEqual(bLogin.body.sessionType, 'bypass');
+    assert.strictEqual((await bypassClient.json('/api/state')).status, 200);
+
+    // 免密会话退出：暂停自动免密
+    const bOut = await bypassClient.json('/api/auth/logout', { method: 'POST', body: {} });
+    assert.strictEqual(bOut.status, 200);
+    const bAfterOut = await bypassClient.status();
+    assert.strictEqual(bAfterOut.body.authenticated, false);
+    assert.strictEqual(bAfterOut.body.bypassEligible, true);
+    assert.strictEqual(bAfterOut.body.bypassPaused, true, '免密退出后应暂停自动免密');
+
+    // 点击「使用当前网络免密进入」重新拿免密会话
+    const bReenter = await bypassClient.json('/api/auth/bypass', { method: 'POST', body: {} });
+    assert.strictEqual(bReenter.status, 200);
+    assert.strictEqual((await bypassClient.json('/api/state')).status, 200);
+
+    // 从白名单移除 127.0.0.1 后，原免密会话立即被拒绝
+    const rmWhitelist = await c1.json('/api/auth/security', {
+      method: 'PUT',
+      body: { bypassEnabled: true, bypassAllowlist: '192.0.2.10', trustedProxies: '', currentPassword: 'init-pass-1234' },
+    });
+    assert.strictEqual(rmWhitelist.status, 200);
+    assert.strictEqual((await bypassClient.json('/api/state')).status, 401, '白名单变更后原免密会话应立即失效');
+
+    // 5) 登录暴破限流：连续 5 次错误密码触发 429 与 Retry-After
+    const brute = new AuthClient(SEC_APP);
+    await brute.status();
+    for (let i = 0; i < 5; i++) {
+      const r = await brute.json('/api/auth/login', { method: 'POST', body: { username: 'admin', password: `wrong-pass-${i}` } });
+      assert.strictEqual(r.status, 401);
+    }
+    const locked = await brute.json('/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'init-pass-1234' } });
+    assert.strictEqual(locked.status, 429, '连续 5 次失败后应触发 429 限流');
+    assert.ok(Number(locked.headers.get('retry-after')) >= 1, '429 响应应含 Retry-After');
+
+    // 6) 退出后立即终止并重启，已吊销会话仍被拒绝
+    const savedCookie = c1.cookieHeader();
+    const savedCsrf = c1.csrfToken;
+    await c1.json('/api/auth/logout', { method: 'POST', body: {} });
+    await stopChild(child);
+    child = spawnSec();
+    await waitUp();
+    const deadRes = await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: savedCookie, 'X-CSRF-Token': savedCsrf } });
+    assert.strictEqual(deadRes.status, 401, '退出后重启，旧会话仍须被拒绝');
+
+    // 7) 改密后重启，旧会话被拒绝
+    const c2 = new AuthClient(SEC_APP);
+    await c2.ensureAuthenticated({ username: 'admin', password: 'init-pass-1234' });
+    const codeBeforeChange = await c2.json('/api/auth/recovery-code', {
+      method: 'POST', body: { currentPassword: 'init-pass-1234' },
+    });
+    assert.strictEqual(codeBeforeChange.status, 200);
+    const oldCookie = c2.cookieHeader();
+    const changed = await c2.json('/api/auth/password', {
+      method: 'PUT',
+      body: { currentPassword: 'init-pass-1234', newPassword: 'new-pass-5678' },
+    });
+    assert.strictEqual(changed.status, 200);
+    assert.strictEqual(changed.body.security.hasRecoveryCode, false);
+    assert.strictEqual(changed.body.security.recoveryCodeMask, '');
+    assert.strictEqual(changed.body.security.recoveryCodePrompt, true);
+    await stopChild(child);
+    child = spawnSec();
+    await waitUp();
+    assert.strictEqual((await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: oldCookie } })).status, 401, '改密后旧会话重启仍须失效');
+    assert.strictEqual((await c2.json('/api/state')).status, 200, '改密签发的新会话重启后应有效');
+
+    // 8) 离线 --reset-auth：停服重置密码，旧会话失效且全部业务数据完好
+    const preResetCookie = c2.cookieHeader();
+    await stopChild(child);
+    const resetProc = spawn(NODE, [SERVER, '--reset-auth', '--password-stdin'], {
+      cwd: ROOT,
+      env: { ...process.env, ANIRSS_DATA: SEC_DATA },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    resetProc.stdin.end('offline-reset-9999\n');
+    const resetCode = await new Promise((resolve) => resetProc.on('exit', resolve));
+    assert.strictEqual(resetCode, 0, '离线重置密码应返回 0');
+
+    child = spawnSec();
+    await waitUp();
+    assert.strictEqual((await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: preResetCookie } })).status, 401, '离线重置后旧会话应全部失效');
+    const c3 = new AuthClient(SEC_APP);
+    await c3.ensureAuthenticated({ username: 'admin', password: 'offline-reset-9999' });
+    assert.strictEqual((await c3.status()).body.security.recoveryCodePrompt, true);
+    const afterResetState = await c3.json('/api/state');
+    assert.strictEqual(afterResetState.status, 200);
+    assert.strictEqual(afterResetState.body.paths.length, 1, '离线重置密码不应损毁业务数据');
+    assert.strictEqual(afterResetState.body.paths[0].name, '保留测试库');
+    assert.strictEqual(afterResetState.body.qb.hasPassword, true, '离线重置登录密码后加密 qB 凭据仍须保持有效');
+    assert.strictEqual(afterResetState.body.proxy.hasPassword, true, '离线重置登录密码后加密代理凭据仍须保持有效');
+
+    // 8.5) P1 缺钥与错钥启动必须 fail-fast 退出，保留原配置且不生成替代密钥；通过外部密钥环境变量可正常恢复
+    await stopChild(child);
+    const savedKeyHex = fs.readFileSync(secKeyPath, 'utf8').trim();
+    const cfgBeforeKeyLoss = fs.readFileSync(secCfgPath, 'utf8');
+    fs.unlinkSync(secKeyPath);
+
+    const missingKeyProc = spawnSec();
+    const missingKeyCode = await new Promise((resolve) => missingKeyProc.on('exit', resolve));
+    assert.notStrictEqual(missingKeyCode, 0, '缺少密钥时服务必须拒绝启动');
+    assert.strictEqual(fs.existsSync(secKeyPath), false, '缺钥失败时不得自动生成替代 .secret.key');
+    assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '缺钥失败时不得改写 config.json');
+
+    const wrongKeyProc = spawnSec({ ANIRSS_SECRET_KEY: 'a'.repeat(64) });
+    const wrongKeyCode = await new Promise((resolve) => wrongKeyProc.on('exit', resolve));
+    assert.notStrictEqual(wrongKeyCode, 0, '错误密钥时服务必须拒绝启动');
+    assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '错误密钥时不得改写 config.json');
+
+    // 通过 ANIRSS_SECRET_KEY 恢复启动
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    assert.strictEqual(fs.existsSync(secKeyPath), false, '通过外部环境变量恢复时不应写入本地 .secret.key');
+    const afterKeyRestore = await c3.json('/api/state');
+    assert.strictEqual(afterKeyRestore.status, 200);
+    assert.strictEqual(afterKeyRestore.body.qb.hasPassword, true);
+    assert.strictEqual(afterKeyRestore.body.proxy.hasPassword, true);
+    // 放回 .secret.key 供后续鉴权损坏场景使用
+    fs.writeFileSync(secKeyPath, `${savedKeyHex}\n`, { mode: 0o600 });
+
+    // 网页找回：验证生成权限、旧码替换、重启持久化、并发一次消费、旧会话失效与限流。
+    const recoveryUser = new AuthClient(SEC_APP);
+    const recoverRequest = (recoveryCode, newPassword = 'web-recovered-1234') => ({
+      method: 'POST', body: { recoveryCode, newPassword },
+    });
+    const generateRequest = (currentPassword) => ({ method: 'POST', body: { currentPassword } });
+    const anonymousStatus = await recoveryUser.status();
+    assert.ok(!Object.hasOwn(anonymousStatus.body, 'hasRecoveryCode'));
+    assert.strictEqual((await recoveryUser.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'))).status, 401);
+    assert.strictEqual((await c3.json('/api/auth/recovery-code', generateRequest('incorrect-password'))).status, 403);
+    const firstCode = await c3.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'));
+    const nextCode = await c3.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'));
+    assert.strictEqual(firstCode.status, 200);
+    assert.strictEqual(nextCode.status, 200);
+    assert.match(nextCode.headers.get('cache-control'), /no-store/);
+    const { recoveryCode } = nextCode.body;
+    assert.match(recoveryCode, /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/);
+    assert.notStrictEqual(firstCode.body.recoveryCode, recoveryCode);
+    const expectedMask = `${recoveryCode.slice(0, 4)}${'*'.repeat(24)}${recoveryCode.slice(-4)}`;
+    assert.strictEqual(nextCode.body.security.recoveryCodeMask, expectedMask);
+    assert.strictEqual(nextCode.body.security.recoveryCodePrompt, false);
+    const diskConfig = fs.readFileSync(secCfgPath, 'utf8');
+    const { recoveryCodeHash, recoveryCodeMask } = JSON.parse(diskConfig).auth;
+    assert.match(recoveryCodeHash, /^[a-f0-9]{64}$/);
+    assert.strictEqual(recoveryCodeMask, expectedMask);
+    assert.ok(!diskConfig.includes(recoveryCode.replaceAll('-', '')));
+    assert.ok(!diskConfig.includes(recoveryCode));
+    const security = (await c3.json('/api/auth/security')).body.security;
+    assert.strictEqual(security.hasRecoveryCode, true);
+    assert.strictEqual(security.recoveryCodeMask, expectedMask);
+    assert.ok(!Object.hasOwn((await recoveryUser.status()).body, 'security'));
+    for (const pathname of ['/api/auth/status', '/api/auth/security', '/api/state', '/api/export']) {
+      const res = await c3.raw(pathname);
+      assert.strictEqual(res.status, 200);
+      const body = await res.text();
+      assert.ok(!body.includes(recoveryCode) && !body.includes(recoveryCodeHash));
+      if (pathname === '/api/state' || pathname === '/api/export') assert.ok(!body.includes(expectedMask));
+    }
+
+    await stopChild(child);
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    assert.strictEqual((await c3.status()).body.security.recoveryCodeMask, expectedMask);
+    await recoveryUser.status();
+    const secondRecoveryUser = new AuthClient(SEC_APP);
+    await secondRecoveryUser.status();
+    const missingCsrf = await recoveryUser.json('/api/auth/recover', { ...recoverRequest(recoveryCode), skipCsrf: true });
+    assert.strictEqual(missingCsrf.body.code, 'CSRF_FAILED');
+    const replacedCode = await recoveryUser.json('/api/auth/recover', recoverRequest(firstCode.body.recoveryCode));
+    assert.strictEqual(replacedCode.status, 401, '重新生成后旧码必须失效');
+    const invalidPassword = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode, 'short'));
+    assert.strictEqual(invalidPassword.body.code, 'PASSWORD_TOO_SHORT');
+    const concurrent = await Promise.all([
+      recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode)),
+      secondRecoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode.toUpperCase().replaceAll('-', ''))),
+    ]);
+    assert.deepStrictEqual(concurrent.map((r) => r.status).sort(), [200, 401], '并发只能成功消费一次');
+    assert.strictEqual((await c3.json('/api/state')).status, 401, '网页重置须吊销旧会话');
+    const resetAuth = JSON.parse(fs.readFileSync(secCfgPath, 'utf8')).auth;
+    assert.strictEqual(resetAuth.recoveryCodeHash, '');
+    assert.strictEqual(resetAuth.recoveryCodeMask, '');
+    assert.strictEqual((await recoveryUser.status()).body.authenticated, false, '恢复后仍须正常登录');
+
+    await stopChild(child);
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    assert.strictEqual((await c3.json('/api/state')).status, 401, '重启后旧会话仍失效');
+    await recoveryUser.status();
+    for (let i = 0; i < 5; i++) {
+      const replay = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode));
+      assert.strictEqual(replay.body.code, 'INVALID_RECOVERY_CODE');
+    }
+    const retry = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode));
+    assert.strictEqual(retry.status, 429);
+    assert.ok(Number(retry.headers.get('retry-after')) >= 1);
+    await recoveryUser.ensureAuthenticated({ username: 'admin', password: 'web-recovered-1234' });
+    const recoveredState = (await recoveryUser.json('/api/state')).body;
+    assert.strictEqual(recoveredState.paths[0].name, '保留测试库');
+    assert.strictEqual(recoveredState.qb.hasPassword, true);
+    assert.strictEqual(recoveredState.proxy.hasPassword, true);
+    const recoveredSecurity = (await recoveryUser.json('/api/auth/security')).body.security;
+    assert.strictEqual(recoveredSecurity.hasRecoveryCode, false);
+    assert.strictEqual(recoveredSecurity.recoveryCodeMask, '');
+    assert.strictEqual(recoveredSecurity.recoveryCodePrompt, true);
+    console.log('✓ 一次性恢复码：权限、存储、替换、重启、并发消费、吊销旧会话、独立限流与数据保留');
+
+    // 9) 鉴权状态损坏时禁止降级为匿名访问
+    await stopChild(child);
+    const cfgPath = path.join(SEC_DATA, 'config.json');
+    const cfgObj = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    cfgObj.auth.passwordHash = 'corrupted-hash-value';
+    fs.writeFileSync(cfgPath, JSON.stringify(cfgObj, null, 2));
+    child = spawnSec();
+    await waitUp();
+    const corruptState = await fetch(`${SEC_APP}/api/state`);
+    assert.strictEqual(corruptState.status, 503, '鉴权损坏应返回 503 而非匿名放行');
+    assert.strictEqual((await corruptState.json()).code, 'AUTH_CORRUPT');
+    console.log('✓ 安全全生命周期：环境变量 fail-fast / 持久化会话 / 免密白名单重判 / 429 限流 / 吊销落盘 / 离线重置 / 损坏拒绝降级');
+  } finally {
+    await stopChild(child);
+    fs.rmSync(SEC_DATA, { recursive: true, force: true });
   }
 }
 
@@ -752,6 +1114,32 @@ async function main() {
   try {
     await waitHealth();
 
+    // 1) 未初始化拦截 + 安全响应头 + 并发 setup 原子性（仅 1 个成功，其余 409）
+    const homeRes = await fetch(`${APP}/`);
+    assert.strictEqual(homeRes.headers.get('x-frame-options'), 'DENY', 'HTML 应带 X-Frame-Options: DENY');
+    assert.match(homeRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/, 'CSP 应带 frame-ancestors none');
+    const anonState = await fetch(`${APP}/api/state`);
+    assert.strictEqual(anonState.status, 401);
+    assert.strictEqual((await anonState.json()).code, 'AUTH_SETUP_REQUIRED');
+
+    const racers = [0, 1, 2, 3].map(() => new AuthClient(APP));
+    await Promise.all(racers.map((c) => c.status()));
+    const raceResults = await Promise.all(racers.map((c, idx) => c.json('/api/auth/setup', {
+      method: 'POST',
+      body: { username: 'admin', password: `smoke-pass-${idx}-ok`, remember: true },
+    })));
+    const winners = raceResults.filter((r) => r.status === 201);
+    const losers = raceResults.filter((r) => r.status === 409 && r.body.code === 'ALREADY_INITIALIZED');
+    assert.strictEqual(winners.length, 1, `并发首次初始化应仅 1 个成功，实际：${JSON.stringify(raceResults.map((r) => r.status))}`);
+    assert.strictEqual(winners[0].body.security.recoveryCodePrompt, true);
+    assert.strictEqual(losers.length, 3, '其余并发初始化应返回 409 ALREADY_INITIALIZED');
+    const winnerIdx = raceResults.findIndex((r) => r.status === 201);
+    authClients.set(APP, racers[winnerIdx]);
+    // 缺少 CSRF 令牌与跨站请求应返回 403
+    await expectError(() => api('/api/check-all', { method: 'POST', skipCsrf: true }), 403, 'CSRF');
+    await expectError(() => api('/api/check-all', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } }), 403, '跨站');
+    console.log('✓ 鉴权初始化：未初始化拦截 / 并发 setup 原子性 / CSRF 与安全响应头');
+
     let state = await api('/api/state');
     assert.strictEqual(state.bases.length, 2, '应有内置的两个站点');
     assert.strictEqual(state.bases[0].id, 'b_mikan');
@@ -779,7 +1167,9 @@ async function main() {
     state = await api('/api/state');
     assert.strictEqual(state.qb.hasPassword, true);
     assert.strictEqual(state.qb.baseUrl, QB);
-    console.log('✓ qBittorrent 配置保存 / 密码不明文回传');
+    const qbDisk = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
+    assert.strictEqual(qbDisk.qb.password.$anirssSecret, 1, 'qB 密码落盘应为加密信封而非明文');
+    console.log('✓ qBittorrent 配置保存 / 密码不明文回传 / 静态加密落盘');
 
     const pathRes = await api('/api/paths', {
       method: 'POST',
@@ -1017,9 +1407,11 @@ async function main() {
     assert.ok(metaSub.meta.homeUrl.includes('/Home/Bangumi/4059'), JSON.stringify(metaSub.meta));
     assert.ok(metaSub.meta.bgmUrl.includes('bgm.tv/subject/622288'), JSON.stringify(metaSub.meta));
     assert.ok(metaSub.meta.title.includes('FX战士久留美'), JSON.stringify(metaSub.meta));
-    const coverRes = await fetch(`${APP}/api/cover/${metaSub.id}`);
+    const coverRes = await clientFor(APP).raw(`/api/cover/${metaSub.id}`);
     assert.strictEqual(coverRes.status, 200);
     assert.ok((coverRes.headers.get('content-type') || '').startsWith('image/'));
+    assert.strictEqual(coverRes.headers.get('cache-control'), 'private, no-store', '封面代理应禁止共享缓存');
+    assert.strictEqual(coverRes.headers.get('content-security-policy'), 'sandbox', '封面代理应启用 sandbox CSP');
     assert.ok((await coverRes.arrayBuffer()).byteLength > 0);
     await api(`/api/subs/${metaSub.id}`, { method: 'DELETE' });
     console.log('✓ 番组主页封面 / bgm.tv 链接');
@@ -1156,8 +1548,10 @@ async function main() {
     console.log('✓ 集数识别工具');
 
     // 搜索结果封面走同源代理
-    const imgRes = await fetch(`${APP}/api/image?url=${encodeURIComponent(`http://127.0.0.1:${RSS_PORT}/cover.jpg`)}`);
+    const imgRes = await clientFor(APP).raw(`/api/image?url=${encodeURIComponent(`http://127.0.0.1:${RSS_PORT}/cover.jpg`)}`);
     assert.strictEqual(imgRes.status, 200);
+    assert.strictEqual(imgRes.headers.get('cache-control'), 'private, no-store', '图片代理应禁止共享缓存');
+    assert.strictEqual(imgRes.headers.get('content-security-policy'), 'sandbox', '图片代理应启用 sandbox CSP');
     assert.ok((imgRes.headers.get('content-type') || '').startsWith('image/'));
     console.log('✓ 搜索结果封面同源代理');
 
@@ -1430,7 +1824,7 @@ async function main() {
     assert.strictEqual(qbDeletes[qbDeletes.length - 1].deleteFiles, true);
     console.log('✓ 补番：删除记录 / 删除任务');
 
-    const exported = await fetch(`${APP}/api/export`);
+    const exported = await clientFor(APP).raw('/api/export');
     assert.strictEqual(exported.status, 200);
     const exp = await exported.json();
     assert.ok(exp.subs.length >= 2);
@@ -1614,6 +2008,7 @@ async function main() {
     console.log('✓ 配置导入（覆盖式 / 保留密码 / 重置 qB 验证 / 拒绝空文件）');
 
     await productionChecks();
+    await securityLifecycleChecks();
 
     console.log(`\n全部通过。qB 收到 ${qbAdds.length} 个种子，RSS 拉取 ${rssHits} 次。`);
   } finally {

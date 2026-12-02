@@ -38,18 +38,20 @@ const QB_PORT = 18080;
 const RSS_PORT = 18081;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const CDP = `http://127.0.0.1:${CDP_PORT}`;
-const DEMO_DATA = path.resolve(ROOT, '..', 'work', 'anirss-demo-data');
 
 const DEFAULT_SCRIPTS = [
+  'ui-auth-check.js',
   'ui-actions.js',
   'ui-subs-check.js',
   'ui-patch-check.js',
   'ui-modal-check.js',
   'ui-history-check.js',
 ];
+const DEMO_PASS = 'demo-pass-1234';
 
 const args = parseArgs(process.argv.slice(2));
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-ui-'));
+const DEMO_DATA = path.join(TMP, 'data');
 const children = [];
 let chromeProfile = '';
 let cleaned = false;
@@ -228,12 +230,75 @@ function runScript(script) {
     const started = Date.now();
     const child = spawn(NODE, [path.join('dev', script)], {
       cwd: ROOT,
-      env: { ...process.env, ANIRSS_CDP: CDP, ANIRSS_APP: APP },
+      env: { ...process.env, ANIRSS_CDP: CDP, ANIRSS_APP: APP, ANIRSS_DEMO_PASS: DEMO_PASS, ANIRSS_DEMO_DATA: DEMO_DATA },
       stdio: 'inherit',
       windowsHide: true,
     });
     child.once('exit', (code) => resolve({ script, code: code === null ? 1 : code, ms: Date.now() - started }));
   });
+}
+
+async function preLoginChrome() {
+  const targets = await (await fetch(`${CDP}/json/list`)).json();
+  let page = targets.find((t) => t.type === 'page');
+  if (!page) {
+    page = await (await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
+  }
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let id = 1;
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const reqId = id++;
+    const onMsg = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id !== reqId) return;
+      ws.removeEventListener('message', onMsg);
+      if (m.error) reject(new Error(m.error.message));
+      else resolve(m.result);
+    };
+    ws.addEventListener('message', onMsg);
+    ws.send(JSON.stringify({ id: reqId, method, params: params || {} }));
+  });
+  try {
+    await call('Page.enable');
+    await call('Runtime.enable');
+    await call('Page.navigate', { url: `${APP}/#/overview` });
+    for (let i = 0; i < 40; i++) {
+      await sleep(200);
+      const r = await call('Runtime.evaluate', {
+        expression: `(() => {
+          const savedCode = document.querySelector('#sec-recovery-code');
+          if (savedCode) {
+            document.querySelector('#modal-root .modal-foot [data-action="close-modal"]').click();
+            return 'authed';
+          }
+          const recoveryForm = document.querySelector('#auth-recovery-code-form');
+          if (recoveryForm) {
+            document.querySelector('#sec-recovery-pass').value = ${JSON.stringify(DEMO_PASS)};
+            recoveryForm.querySelector('button[type="submit"]').click();
+            return 'submitted';
+          }
+          if (document.querySelector('#app-shell:not(.hidden)')) return 'authed';
+          const loginForm = document.querySelector('#auth-login-form');
+          if (loginForm) {
+            const u = document.querySelector('#auth-login-user');
+            const p = document.querySelector('#auth-login-pass');
+            u.value = 'admin';
+            p.value = ${JSON.stringify(DEMO_PASS)};
+            u.dispatchEvent(new Event('input', { bubbles: true }));
+            p.dispatchEvent(new Event('input', { bubbles: true }));
+            loginForm.querySelector('button[type="submit"]').click();
+            return 'submitted';
+          }
+          return 'wait';
+        })()`,
+        returnByValue: true,
+      });
+      if (r.result && r.result.value === 'authed') break;
+    }
+  } finally {
+    try { ws.close(); } catch { /* ignore */ }
+  }
 }
 
 async function main() {
@@ -257,7 +322,7 @@ async function main() {
   console.log(`临时目录：${TMP}`);
 
   console.log('[1/3] 启动假 qBittorrent / 假 RSS / 演示配置…');
-  const demo = spawnLogged('demo', NODE, ['dev/demo.js'], {});
+  const demo = spawnLogged('demo', NODE, ['dev/demo.js'], { env: { ANIRSS_DEMO_DATA: DEMO_DATA } });
   try {
     await Promise.all([waitTcp(QB_PORT), waitTcp(RSS_PORT)]);
   } catch (err) {
@@ -266,14 +331,18 @@ async function main() {
   }
 
   console.log('[2/3] 启动演示实例…');
-  const server = spawnLogged('server', NODE, ['app/server/index.js'], {
-    env: {
-      ANIRSS_DEV_ALLOW_CUSTOM_BASES: '1',
-      ANIRSS_DATA: DEMO_DATA,
-      ANIRSS_PORT: String(APP_PORT),
-      ANIRSS_HOST: '127.0.0.1',
-    },
-  });
+  const runsAuthCheck = scripts.includes('ui-auth-check.js');
+  const serverEnv = {
+    ANIRSS_DEV_ALLOW_CUSTOM_BASES: '1',
+    ANIRSS_DATA: DEMO_DATA,
+    ANIRSS_PORT: String(APP_PORT),
+    ANIRSS_HOST: '127.0.0.1',
+  };
+  if (!runsAuthCheck) {
+    serverEnv.ANIRSS_AUTH_USER = 'admin';
+    serverEnv.ANIRSS_AUTH_PASS = DEMO_PASS;
+  }
+  const server = spawnLogged('server', NODE, ['app/server/index.js'], { env: serverEnv });
   try {
     await waitHttp(`${APP}/api/health`);
   } catch (err) {
@@ -282,6 +351,9 @@ async function main() {
 
   console.log('[3/3] 启动 Chrome（headless）…');
   const chrome = await launchChrome(chromeExe);
+  if (!runsAuthCheck) {
+    await preLoginChrome();
+  }
 
   const results = [];
   for (const script of scripts) {

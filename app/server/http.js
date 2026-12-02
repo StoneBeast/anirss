@@ -4,8 +4,9 @@ const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
 const { UA, httpError, looksLikeHtml, formatBytes } = require('./util');
-const { getProxy, prepareProxyRequest, proxyError } = require('./proxy');
+const { getProxy, isProxyEnabled, isNoProxy, prepareProxyRequest, proxyError } = require('./proxy');
 const { agentFor } = require('./agents');
+const { validateOutboundTarget } = require('./outbound');
 
 const MAX_REDIRECTS = 5;
 
@@ -17,20 +18,30 @@ function safeHost(rawUrl) {
   }
 }
 
-function decompress(buf, encoding) {
+function isDecompressLimitError(err) {
+  return !!(err && (err.code === 'ERR_BUFFER_TOO_LARGE' || err.code === 'Z_BUF_ERROR' && /maxOutputLength/i.test(String(err.message || ''))));
+}
+
+function decompress(buf, encoding, maxBytes) {
   const enc = String(encoding || '').toLowerCase().trim();
   if (!enc || enc === 'identity') return buf;
+  const zlibOpts = maxBytes > 0 ? { maxOutputLength: maxBytes } : {};
   try {
-    if (enc.includes('br')) return zlib.brotliDecompressSync(buf);
-    if (enc.includes('gzip')) return zlib.gunzipSync(buf);
+    if (enc.includes('br')) return zlib.brotliDecompressSync(buf, zlibOpts);
+    if (enc.includes('gzip')) return zlib.gunzipSync(buf, zlibOpts);
     if (enc.includes('deflate')) {
       try {
-        return zlib.inflateSync(buf);
-      } catch {
-        return zlib.inflateRawSync(buf);
+        return zlib.inflateSync(buf, zlibOpts);
+      } catch (e) {
+        // 解压超限错误必须立即终止，禁止触发 inflateRawSync 回退
+        if (isDecompressLimitError(e)) throw e;
+        return zlib.inflateRawSync(buf, zlibOpts);
       }
     }
   } catch (e) {
+    if (isDecompressLimitError(e)) {
+      throw httpError(413, `解压后内容超过上限 ${formatBytes(maxBytes)}`, 'TOO_LARGE');
+    }
     throw httpError(502, `响应解压失败：${e.message}`, 'DECOMPRESS_FAILED');
   }
   return buf;
@@ -39,7 +50,7 @@ function decompress(buf, encoding) {
 /**
  * 抓取一个 URL（GET），跟随重定向、自动解压、限制大小。
  * `timeout` 只约束连接空闲（站点慢速回传时可以远超它），
- * `deadline` 是整个请求的硬上限（含重定向与回传），两者可以同时给。
+ * `deadline` 是总时限，涵盖解析、代理握手、重定向及响应。未传入时使用所有跳的超时预算。
  * @returns {Promise<{buffer:Buffer, headers:object, status:number, url:string, contentType:string}>}
  */
 function fetchBuffer(inputUrl, opts) {
@@ -47,6 +58,7 @@ function fetchBuffer(inputUrl, opts) {
   const timeout = options.timeout || 20000;
   const maxBytes = options.maxBytes || 10 * 1024 * 1024;
   const maxRedirects = options.maxRedirects == null ? MAX_REDIRECTS : options.maxRedirects;
+  const deadline = options.deadline > 0 ? options.deadline : timeout * (maxRedirects + 1);
   const requestHeaders = {
     'User-Agent': options.userAgent || UA,
     'Accept': options.accept || '*/*',
@@ -58,39 +70,35 @@ function fetchBuffer(inputUrl, opts) {
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    let currentReq = null;
-    let deadlineTimer = null;
-    const clearDeadline = () => {
-      if (deadlineTimer) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
-    };
+    const controller = new AbortController();
+    const expiresAt = performance.now() + deadline;
     const fail = (err) => {
       if (settled) return;
       settled = true;
-      clearDeadline();
+      clearTimeout(deadlineTimer);
+      controller.abort(err);
       reject(err);
     };
     const done = (value) => {
       if (settled) return;
       settled = true;
-      clearDeadline();
+      clearTimeout(deadlineTimer);
       resolve(value);
     };
 
-    if (options.deadline > 0) {
-      deadlineTimer = setTimeout(() => {
-        const seconds = Math.max(1, Math.round(options.deadline / 1000));
-        fail(httpError(504, `请求超时（总时长 ${seconds} 秒）：${safeHost(inputUrl)}`, 'TIMEOUT'));
-        if (currentReq) {
-          try { currentReq.destroy(); } catch { /* ignore */ }
-        }
-      }, options.deadline);
-      if (deadlineTimer.unref) deadlineTimer.unref();
-    }
+    const expire = () => {
+      const seconds = Math.max(1, Math.round(deadline / 1000));
+      fail(httpError(504, `请求超时（总时长 ${seconds} 秒）：${safeHost(inputUrl)}`, 'TIMEOUT'));
+    };
+    const deadlineTimer = setTimeout(expire, deadline);
+    deadlineTimer.unref();
+    const stopped = () => {
+      if (!settled && performance.now() >= expiresAt) expire();
+      return settled;
+    };
 
     const go = async (target, redirectsLeft) => {
+      if (stopped()) return;
       let u;
       try {
         u = new URL(target);
@@ -102,25 +110,56 @@ function fetchBuffer(inputUrl, opts) {
       }
 
       const proxy = options.proxy === undefined ? getProxy() : options.proxy;
-      let plan = null;
+      const viaProxy = isProxyEnabled(proxy) && !isNoProxy(proxy, u.hostname);
+
+      // 首跳及每次重定向在建连前执行出站目标策略校验（直连验证 DNS 解析 IP，经代理验证字面主机名）
+      let outbound = { lookup: null };
       try {
-        plan = await prepareProxyRequest(proxy, u, {
-          timeout,
-          rejectUnauthorized: options.rejectUnauthorized !== false,
+        outbound = await validateOutboundTarget(u, {
+          viaProxy,
+          allowLocal: options.allowLocal,
+          validateUrl: options.validateUrl,
+          dnsLookup: options.dnsLookup,
         });
       } catch (e) {
-        return fail(proxyError(e));
+        return fail(e);
+      }
+
+      if (stopped()) return;
+      let plan = null;
+      if (viaProxy) {
+        try {
+          plan = await prepareProxyRequest(proxy, u, {
+            timeout,
+            signal: controller.signal,
+            rejectUnauthorized: options.rejectUnauthorized !== false,
+          });
+        } catch (e) {
+          return fail(proxyError(e));
+        }
+      }
+
+      if (stopped()) {
+        plan?.agent?.tunnelSocket?.destroy();
+        return;
       }
       const mod = plan ? plan.mod : (u.protocol === 'https:' ? https : http);
       const reqOptions = {
         method: 'GET',
         headers: plan && plan.headers ? { ...requestHeaders, ...plan.headers } : requestHeaders,
         timeout,
+        signal: controller.signal,
         rejectUnauthorized: options.rejectUnauthorized !== false,
       };
+      const publicOutbound = !plan && !!outbound.lookup;
+      if (publicOutbound) {
+        reqOptions.lookup = outbound.lookup;
+        reqOptions.validatedAddressKey = [...new Set(outbound.addresses.map(({ address }) => address))].sort().join(',');
+      }
       if (plan && plan.agent !== undefined) reqOptions.agent = plan.agent;
-      else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false);
+      else if (!plan) reqOptions.agent = agentFor(u.protocol, options.rejectUnauthorized !== false, publicOutbound);
       const onResponse = (res) => {
+        if (stopped()) { res.destroy(); return; }
         const status = res.statusCode || 0;
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
@@ -177,9 +216,10 @@ function fetchBuffer(inputUrl, opts) {
           chunks.push(chunk);
         });
         res.on('end', () => {
+          if (stopped()) return;
           try {
             const raw = Buffer.concat(chunks);
-            const body = decompress(raw, res.headers['content-encoding']);
+            const body = decompress(raw, res.headers['content-encoding'], maxBytes);
             done({
               buffer: body,
               headers: res.headers,
@@ -197,7 +237,6 @@ function fetchBuffer(inputUrl, opts) {
       const req = useMergedOptions
         ? mod.request(Object.assign({}, plan.target, reqOptions), onResponse)
         : mod.request(plan ? plan.target : u, reqOptions, onResponse);
-      currentReq = req;
 
       req.on('timeout', () => {
         req.destroy();
@@ -211,7 +250,7 @@ function fetchBuffer(inputUrl, opts) {
         else if (code === 'ECONNREFUSED') msg = `连接被拒绝：${u.host}`;
         else if (code === 'ECONNRESET') msg = `连接被重置：${u.host}`;
         else if (code === 'CERT_HAS_EXPIRED' || code === 'DEPTH_ZERO_SELF_SIGNED_CERT' || code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE') {
-          msg = `TLS 证书校验失败：${code}（可在连接设置中启用「忽略证书校验」）`;
+          msg = `TLS 证书校验失败：${code}（可在设置中启用「忽略证书校验」）`;
         } else msg = `网络错误${code ? `（${code}）` : ''}：${e.message}`;
         fail(httpError(502, msg, 'NETWORK'));
       });
@@ -229,4 +268,4 @@ function isHtmlResponse(res) {
   return looksLikeHtml(res.buffer);
 }
 
-module.exports = { fetchBuffer, isHtmlResponse };
+module.exports = { fetchBuffer, isHtmlResponse, decompress };

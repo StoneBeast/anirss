@@ -9,6 +9,9 @@ const zlib = require('zlib');
 
 const { Store } = require('./store');
 const { Engine } = require('./engine');
+const { AuthManager } = require('./auth');
+const { startResetServer } = require('./control');
+const { readNewPassword } = require('./password-input');
 const { destroyAll: destroyAgents } = require('./agents');
 const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('./media-library');
 const { runMediaTool } = require('./media-tools');
@@ -36,7 +39,7 @@ const BODY_LIMIT = 2 * 1024 * 1024;
 
 /** 1.7.0 起应用 id 由 qbrss 改为 anirss；首次启动时把旧目录的数据搬过来 */
 function migrateLegacyData(dir) {
-  if (fs.existsSync(path.join(dir, 'config.json'))) return;
+  if (fs.existsSync(path.join(dir, 'config.json')) || fs.existsSync(path.join(dir, 'sessions.json'))) return;
   const candidates = [
     process.env.QBRSS_DATA || '',
     '/var/apps/qbrss/var',
@@ -55,10 +58,9 @@ function migrateLegacyData(dir) {
   }
 }
 
-migrateLegacyData(DATA_DIR);
-
-const store = new Store(path.join(DATA_DIR, 'config.json'));
-const engine = new Engine(store);
+let store;
+let engine;
+let auth;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -86,7 +88,15 @@ const CSP = [
   "base-uri 'none'",
   "form-action 'self'",
   "object-src 'none'",
+  "frame-ancestors 'none'",
 ].join('; ');
+
+const SERVER_TIMEOUTS = {
+  headersTimeout: 20 * 1000,
+  keepAliveTimeout: 30 * 1000,
+  requestTimeout: 120 * 1000,
+  connectionsCheckingInterval: 10 * 1000,
+};
 
 function baseHeaders(extra) {
   return {
@@ -240,7 +250,7 @@ function respondStatic(req, res, cached) {
     Vary: 'Accept-Encoding',
     'Cache-Control': cached.isHtml ? 'no-store' : 'no-cache',
     ...(canGzip ? { 'Content-Encoding': 'gzip' } : {}),
-    ...(cached.isHtml ? { 'Content-Security-Policy': CSP } : {}),
+    ...(cached.isHtml ? { 'Content-Security-Policy': CSP, 'X-Frame-Options': 'DENY' } : {}),
   }));
   res.end(body);
 }
@@ -296,8 +306,11 @@ function normalizePathBody(body, existing) {
   return { name, ...directory };
 }
 
-async function handleApi(req, res, pathname, query) {
+async function handleApi(req, res, pathname, query, ctx) {
   const method = req.method || 'GET';
+  const isWrite = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method);
+
+  // ---------- 显式匿名入口 ----------
 
   if (pathname === '/api/health' && method === 'GET') {
     return sendJson(res, 200, {
@@ -308,6 +321,143 @@ async function handleApi(req, res, pathname, query) {
       socket: !!SOCKET,
       port: PORT || null,
     });
+  }
+
+  if (pathname === '/api/auth/status' && method === 'GET') {
+    const status = auth.statusPayload(req, ctx);
+    const extra = status.setCookies.length ? { 'Set-Cookie': status.setCookies } : {};
+    return sendJson(res, 200, status.body, extra);
+  }
+
+  if (pathname === '/api/auth/setup' && method === 'POST') {
+    auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
+    const body = await readJson(req, 4096);
+    const created = await auth.setup(body, ctx);
+    const setCookies = [
+      auth.sessionCookieHeader(created.rawToken, created.record, ctx),
+      auth.bypassPausedCookieHeader(false, ctx),
+    ];
+    return sendJson(res, 201, {
+      ok: true,
+      username: created.username,
+      sessionType: created.record.type,
+      csrfToken: created.record.csrfToken,
+      security: auth.publicSecurity(ctx),
+    }, { 'Set-Cookie': setCookies });
+  }
+
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
+    const body = await readJson(req, 4096);
+    const logged = await auth.login(body, ctx);
+    const setCookies = [
+      auth.sessionCookieHeader(logged.rawToken, logged.record, ctx),
+      auth.bypassPausedCookieHeader(false, ctx),
+    ];
+    return sendJson(res, 200, {
+      ok: true,
+      username: logged.username,
+      sessionType: logged.record.type,
+      csrfToken: logged.record.csrfToken,
+      security: auth.publicSecurity(ctx),
+    }, { 'Set-Cookie': setCookies });
+  }
+
+  if (pathname === '/api/auth/recover' && method === 'POST') {
+    auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
+    const body = await readJson(req, 4096);
+    await auth.recoverPassword(body, ctx);
+    return sendJson(res, 200, { ok: true }, {
+      'Set-Cookie': [auth.clearSessionCookieHeader(ctx), auth.bypassPausedCookieHeader(true, ctx)],
+    });
+  }
+
+  if (pathname === '/api/auth/bypass' && method === 'POST') {
+    auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
+    const logged = auth.bypassLogin(ctx);
+    const setCookies = [
+      auth.sessionCookieHeader(logged.rawToken, logged.record, ctx),
+      auth.bypassPausedCookieHeader(false, ctx),
+    ];
+    return sendJson(res, 200, {
+      ok: true,
+      username: logged.username,
+      sessionType: logged.record.type,
+      csrfToken: logged.record.csrfToken,
+    }, { 'Set-Cookie': setCookies });
+  }
+
+  // ---------- 强制鉴权门禁 ----------
+
+  if (auth.isCorrupt()) {
+    return sendJson(res, 503, { error: auth.corruptMessage(), code: 'AUTH_CORRUPT' });
+  }
+  if (!auth.isInitialized()) {
+    return sendJson(res, 401, { error: '请先设置管理员密码', code: 'AUTH_SETUP_REQUIRED' });
+  }
+
+  const isPoll = req.headers['x-anirss-poll'] === '1';
+  const authResult = auth.authenticateRequest(req, ctx, { isPoll });
+  if (!authResult.ok || !authResult.session) {
+    return sendJson(res, 401, { error: '请先登录', code: 'AUTH_REQUIRED' });
+  }
+
+  const { session, idHash } = authResult;
+  if (isWrite) {
+    auth.verifyWriteRequest(req, ctx, { session });
+  }
+
+  // ---------- 已登录鉴权管理接口 ----------
+
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    const out = auth.logout(idHash, session);
+    const setCookies = [auth.clearSessionCookieHeader(ctx)];
+    if (out.pauseBypass) {
+      setCookies.push(auth.bypassPausedCookieHeader(true, ctx));
+    }
+    return sendJson(res, 200, { ok: true, pauseBypass: out.pauseBypass }, { 'Set-Cookie': setCookies });
+  }
+
+  if (pathname === '/api/auth/security' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, security: auth.publicSecurity(ctx) });
+  }
+
+  if (pathname === '/api/auth/recovery-code' && method === 'POST') {
+    const body = await readJson(req, 4096);
+    const recoveryCode = await auth.generateRecoveryCode(body, ctx, idHash);
+    return sendJson(res, 200, { ok: true, recoveryCode, security: auth.publicSecurity(ctx) });
+  }
+
+  if (pathname === '/api/auth/password' && method === 'PUT') {
+    const body = await readJson(req, 4096);
+    const updated = await auth.changePassword(body, ctx);
+    const setCookies = [
+      auth.sessionCookieHeader(updated.rawToken, updated.record, ctx),
+      auth.bypassPausedCookieHeader(false, ctx),
+    ];
+    return sendJson(res, 200, {
+      ok: true,
+      username: updated.username,
+      sessionType: updated.record.type,
+      csrfToken: updated.record.csrfToken,
+      security: auth.publicSecurity(ctx),
+    }, { 'Set-Cookie': setCookies });
+  }
+
+  if (pathname === '/api/auth/logout-all' && method === 'POST') {
+    const body = await readJson(req, 4096);
+    const out = await auth.revokeAllSessions(body, ctx);
+    const setCookies = [auth.clearSessionCookieHeader(ctx)];
+    if (session.type === 'bypass') {
+      setCookies.push(auth.bypassPausedCookieHeader(true, ctx));
+    }
+    return sendJson(res, 200, { ok: true, ...out }, { 'Set-Cookie': setCookies });
+  }
+
+  if (pathname === '/api/auth/security' && method === 'PUT') {
+    const body = await readJson(req, 16384);
+    const security = await auth.updateSecuritySettings(body, ctx);
+    return sendJson(res, 200, { ok: true, security });
   }
 
   if (pathname === '/api/state' && method === 'GET') {
@@ -345,14 +495,16 @@ async function handleApi(req, res, pathname, query) {
   if (coverMatch && method === 'GET') {
     const item = await engine.getCover(coverMatch[1]);
     return sendBuffer(res, 200, item.buffer, item.contentType, {
-      'Cache-Control': 'public, max-age=21600',
+      'Cache-Control': 'private, no-store',
+      'Content-Security-Policy': 'sandbox',
     });
   }
 
   if (pathname === '/api/image' && method === 'GET') {
     const item = await engine.fetchImage(query.url);
     return sendBuffer(res, 200, item.buffer, item.contentType, {
-      'Cache-Control': 'public, max-age=21600',
+      'Cache-Control': 'private, no-store',
+      'Content-Security-Policy': 'sandbox',
     });
   }
 
@@ -709,7 +861,8 @@ async function handleApi(req, res, pathname, query) {
   throw httpError(404, `接口不存在：${method} ${pathname}`, 'API_NOT_FOUND');
 }
 
-function handleRequest(req, res) {
+function handleRequest(req, res, opts) {
+  const isSocketGateway = !!(opts && opts.isSocketGateway);
   let pathname;
   let parsed;
   try {
@@ -720,22 +873,24 @@ function handleRequest(req, res) {
   }
 
   // 统一网关可能保留前缀，也可能已经剥离；两种都兼容
+  let matchedGatewayPrefix = '';
   if (pathname === GATEWAY_PREFIX) {
     res.writeHead(302, { Location: `${GATEWAY_PREFIX}/` });
     return res.end();
   }
   if (pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
     pathname = pathname.slice(GATEWAY_PREFIX.length);
+    matchedGatewayPrefix = GATEWAY_PREFIX;
+  } else if (isSocketGateway) {
+    matchedGatewayPrefix = GATEWAY_PREFIX;
   }
 
   if (pathname.startsWith('/api/')) {
-    // 浏览器跨站请求防护：本站 UI 的写请求会是 same-origin / same-site。
-    // 命令行 / curl 不带该头，不受影响。
-    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method || '') &&
-        req.headers['sec-fetch-site'] === 'cross-site') {
-      return sendJson(res, 403, { error: '拒绝跨站写请求', code: 'CROSS_SITE' });
-    }
-    handleApi(req, res, pathname, parsed.query || {})
+    const ctx = auth.resolveContext(req, {
+      isSocketGateway,
+      gatewayPrefix: matchedGatewayPrefix,
+    });
+    handleApi(req, res, pathname, parsed.query || {}, ctx)
       .catch((e) => {
         const status = Number(e && e.status) || 500;
         if (status >= 500) {
@@ -743,10 +898,12 @@ function handleRequest(req, res) {
           console.error(e && e.stack ? e.stack : e);
         }
         if (!res.headersSent) {
+          const extra = e && e.retryAfter > 0 ? { 'Retry-After': String(e.retryAfter) } : {};
           sendJson(res, status, {
             error: e && e.message ? e.message : '服务器内部错误',
             code: (e && e.code) || (status >= 500 ? 'INTERNAL' : 'ERROR'),
-          });
+            ...(e && e.retryAfter > 0 ? { retryAfter: e.retryAfter } : {}),
+          }, extra);
         } else {
           res.end();
         }
@@ -760,8 +917,79 @@ function handleRequest(req, res) {
   return serveStatic(req, res, pathname);
 }
 
-function start() {
+async function runOfflineResetAuth(argv) {
+  let username = '';
+  let passwordFile = '';
+  let fromStdin = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--username' && argv[i + 1]) username = argv[++i];
+    else if (a === '--password-file' && argv[i + 1]) passwordFile = argv[++i];
+    else if (a === '--password-stdin') fromStdin = true;
+  }
+
+  let newPassword = '';
+  if (passwordFile) {
+    const resolved = path.resolve(passwordFile);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`密码文件不存在：${resolved}`);
+    }
+    const st = fs.statSync(resolved);
+    if (!st.isFile()) throw new Error(`路径不是普通文件：${resolved}`);
+    if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) {
+      throw new Error(`密码文件权限过于宽松，请先执行 chmod 600 ${resolved}`);
+    }
+    newPassword = fs.readFileSync(resolved, 'utf8').split(/\r?\n/)[0];
+  } else {
+    newPassword = await readNewPassword({ fromStdin });
+  }
+
+  const out = await auth.resetPassword(newPassword, { username, source: '离线命令行' });
+  console.log(`[anirss] 管理员密码已重置（用户：${out.username}），已吊销全部旧会话，现有追番、媒体库与已加密凭据保持不变。`);
+}
+
+function createHttpServer(handler) {
+  const server = http.createServer({
+    connectionsCheckingInterval: SERVER_TIMEOUTS.connectionsCheckingInterval,
+  }, handler);
+  server.headersTimeout = SERVER_TIMEOUTS.headersTimeout;
+  server.keepAliveTimeout = SERVER_TIMEOUTS.keepAliveTimeout;
+  server.requestTimeout = SERVER_TIMEOUTS.requestTimeout;
+  return server;
+}
+
+async function start() {
+  migrateLegacyData(DATA_DIR);
+  store = new Store(path.join(DATA_DIR, 'config.json'));
+  engine = new Engine(store);
+  auth = new AuthManager(store, { logger: (level, msg) => engine.log(level, msg) });
+  if (store.secretInfo && store.secretInfo.migratedFields.length) {
+    const fieldText = store.secretInfo.migratedFields.join('、');
+    console.log(`[anirss] 已将旧版明文凭据原子迁移为静态加密存储（${fieldText}）`);
+    engine.log('info', `已将旧版明文凭据迁移为静态加密存储（${fieldText}）`);
+  }
+
+  if (process.argv.includes('--reset-auth')) {
+    await runOfflineResetAuth(process.argv.slice(2));
+    return;
+  }
+
+  // 在启动 HTTP 监听前完成环境变量管理员初始化，确保首个请求即看到已初始化状态
+  await auth.initFromEnv();
+
   const servers = [];
+  if (process.env.ANIRSS_PASSWORD_SOCKET) {
+    try {
+      const adminServer = await startResetServer(
+        process.env.ANIRSS_PASSWORD_SOCKET,
+        (password) => auth.resetPassword(password, { source: '容器终端' }),
+      );
+      adminServer.on('error', (err) => console.error(`[anirss] 容器终端重置监听异常：${err.message}`));
+      servers.push(adminServer);
+    } catch (err) {
+      console.error(`[anirss] 无法启用容器终端重置：${err.message}`);
+    }
+  }
   const listen = (server, target, cb) => {
     const isTcp = target && typeof target === 'object';
     server.once('error', (e) => {
@@ -778,7 +1006,7 @@ function start() {
   };
 
   if (PORT) {
-    const tcpServer = http.createServer(handleRequest);
+    const tcpServer = createHttpServer((req, res) => handleRequest(req, res, { isSocketGateway: false }));
     listen(tcpServer, { port: PORT, host: HOST }, () => {
       console.log(`[anirss] listening on http://${HOST}:${PORT}`);
       if (HOST === '0.0.0.0') {
@@ -795,7 +1023,7 @@ function start() {
     } catch (e) {
       console.error(`[anirss] 无法清理旧 socket：${e.message}`);
     }
-    const socketServer = http.createServer(handleRequest);
+    const socketServer = createHttpServer((req, res) => handleRequest(req, res, { isSocketGateway: true }));
     listen(socketServer, SOCKET, () => {
       try { fs.chmodSync(SOCKET, 0o660); } catch { /* ignore */ }
       console.log(`[anirss] listening on ${SOCKET}`);
@@ -805,6 +1033,9 @@ function start() {
 
   console.log(`[anirss] version ${APP_VERSION}`);
   console.log(`[anirss] data dir ${DATA_DIR}`);
+  if (!auth.isCorrupt() && !auth.isInitialized()) {
+    console.log('[anirss] 尚未设置管理员密码，请首次打开页面完成初始化（或使用 ANIRSS_AUTH_PASS 预置）。');
+  }
   engine.start();
   engine.log('info', `HTTP 服务已启动（${SOCKET ? `socket ${SOCKET}` : `port ${PORT}`}）`);
 
@@ -815,6 +1046,7 @@ function start() {
     console.log(`[anirss] ${signal} received, shutting down`);
     engine.stop();
     store.flush();
+    auth.flushSessions();
     destroyAgents();
     for (const s of servers) {
       try { s.close(); } catch { /* ignore */ }
@@ -827,7 +1059,13 @@ function start() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
   // 兜底：非常规退出路径（未捕获异常等）也别丢掉排队的配置写入
-  process.on('exit', () => store.flush());
+  process.on('exit', () => {
+    store.flush();
+    auth.flushSessions();
+  });
 }
 
-start();
+start().catch((e) => {
+  console.error(`[anirss] 启动失败：${e && e.message ? e.message : e}`);
+  process.exit(1);
+});

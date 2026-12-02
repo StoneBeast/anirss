@@ -8,13 +8,16 @@
   <title>AniRSS 追番台</title>
   <link rel="icon" href="favicon.png" type="image/png" sizes="64x64">
   <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
+  <link rel="stylesheet" href="auth.css">
   <link rel="stylesheet" id="app-stylesheet" blocking="render">
   <script src="theme-init.js"></script>
 </head>
 <body>
   <div class="backdrop-decor" aria-hidden="true"></div>
 
-  <div class="shell">
+  <div id="auth-root" class="auth-gate hidden" aria-live="polite"></div>
+
+  <div class="shell hidden" id="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#/overview" aria-label="AniRSS 追番台">
         <img class="brand-mark" src="favicon.png" srcset="favicon.png 64w, apple-touch-icon.png 180w"
@@ -47,7 +50,7 @@
           <span class="nav-icon" data-icon="server" data-manga-icon="manga-library"></span><span>站点与媒体库</span>
         </a>
         <a href="#/connection" data-nav="connection">
-          <span class="nav-icon" data-icon="nav-connection" data-manga-icon="manga-connection"></span><span>连接设置</span>
+          <span class="nav-icon" data-icon="nav-settings" data-manga-icon="manga-settings"></span><span>设置</span>
         </a>
       </nav>
 
@@ -64,6 +67,8 @@
           <span>v1.15.0</span>
           <span class="side-meta-sep"></span>
           <span>本地服务</span>
+          <span class="side-meta-sep"></span>
+          <button class="side-logout" type="button" id="logout-btn" data-action="logout" title="退出登录">退出</button>
         </div>
       </div>
     </aside>

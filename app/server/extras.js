@@ -172,10 +172,10 @@ class ExtrasService {
     return hardlink.probePath(raw);
   }
 
-  importHardlinkConfig(src) {
+  importedHardlinkConfig(src) {
     const cur = this.data.hardlink || {};
     const pick = (key, fallback, max) => String(src[key] == null ? (cur[key] == null ? fallback : cur[key]) : src[key]).slice(0, max);
-    this.data.hardlink = {
+    return {
       mode: (src.mode || cur.mode) === 'mirror' ? 'mirror' : 'season',
       videoExts: pick('videoExts', hardlink.DEFAULT_EXTENSIONS, 300),
       subExts: pick('subExts', hardlink.DEFAULT_SUB_EXTENSIONS, 300),

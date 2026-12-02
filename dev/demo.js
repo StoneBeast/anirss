@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT, '..', 'work', 'anirss-demo-data');
+const DATA_DIR = process.env.ANIRSS_DEMO_DATA || path.join(ROOT, '..', 'work', 'anirss-demo-data');
 const COVER_DIR = path.join(ROOT, '..', 'work', 'demo-covers');
 const DOWNLOAD_DIR = path.join(DATA_DIR, 'downloads');
 const LIBRARY_DIR = path.join(DATA_DIR, 'library');

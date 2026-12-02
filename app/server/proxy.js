@@ -173,9 +173,9 @@ function readExact(socket, size, timeout, onDone) {
   }
 }
 
-function connectTcp(host, port, timeout) {
+function connectTcp(host, port, timeout, signal) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host, port });
+    const socket = net.connect({ host, port, signal });
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error(`连接代理 ${host}:${port} 超时`));
@@ -194,11 +194,7 @@ function connectTcp(host, port, timeout) {
 
 function tlsToProxy(socket, proxy, timeout) {
   return new Promise((resolve, reject) => {
-    const t = tls.connect({
-      socket,
-      servername: proxy.host,
-      rejectUnauthorized: !proxy.skipTlsVerify,
-    }, () => resolve(t));
+    const t = tls.connect({ socket, servername: proxy.host, rejectUnauthorized: !proxy.skipTlsVerify });
     const timer = setTimeout(() => {
       t.destroy();
       reject(new Error('代理 TLS 握手超时'));
@@ -210,6 +206,10 @@ function tlsToProxy(socket, proxy, timeout) {
     t.once('error', (e) => {
       clearTimeout(timer);
       reject(e);
+    });
+    t.once('close', () => {
+      clearTimeout(timer);
+      reject(new Error('代理 TLS 连接已关闭'));
     });
   });
 }
@@ -229,6 +229,7 @@ function connectHttpProxy(socket, proxy, target, timeout) {
     const cleanup = () => {
       socket.removeListener('data', onData);
       socket.removeListener('error', onError);
+      socket.removeListener('close', onClose);
       if (timer) clearTimeout(timer);
     };
     const fail = (err) => {
@@ -254,8 +255,10 @@ function connectHttpProxy(socket, proxy, target, timeout) {
       resolve(socket);
     };
     const onError = (err) => fail(err);
+    const onClose = () => fail(new Error('代理连接已关闭'));
     socket.on('data', onData);
     socket.once('error', onError);
+    socket.once('close', onClose);
     timer = setTimeout(() => fail(new Error('代理 CONNECT 超时')), timeout);
     socket.write(req, 'latin1');
   });
@@ -306,19 +309,28 @@ function socksConnect(socket, proxy, target, timeout, done) {
   socket.write(greeting);
 }
 
-function createProxySocket(proxy, target, timeout) {
+async function createProxySocket(proxy, target, timeout, signal) {
   const ms = Math.max(3000, Number(timeout) || 15000);
-  return connectTcp(proxy.host, proxy.port, ms).then((socket) => {
-    const afterTransport = (sock) => new Promise((resolve, reject) => {
-      if (proxy.type === 'socks5') {
-        socksConnect(sock, proxy, target, ms, (err) => (err ? reject(err) : resolve(sock)));
-      } else {
-        connectHttpProxy(sock, proxy, target, ms).then(resolve, reject);
-      }
-    });
-    if (proxy.type === 'https') return tlsToProxy(socket, proxy, ms).then(afterTransport);
-    return afterTransport(socket);
-  });
+  const socket = await connectTcp(proxy.host, proxy.port, ms, signal);
+  let transport = socket;
+  try {
+    signal?.throwIfAborted();
+    if (proxy.type === 'https') transport = await tlsToProxy(socket, proxy, ms);
+    signal?.throwIfAborted();
+    if (proxy.type === 'socks5') {
+      await new Promise((resolve, reject) => {
+        socksConnect(transport, proxy, target, ms, (err) => (err ? reject(err) : resolve()));
+      });
+    } else {
+      await connectHttpProxy(transport, proxy, target, ms);
+    }
+    signal?.throwIfAborted();
+    return transport;
+  } catch (err) {
+    transport.destroy();
+    socket.destroy();
+    throw err;
+  }
 }
 
 class TunnelAgent extends http.Agent {
@@ -379,7 +391,7 @@ async function prepareProxyRequest(proxy, url, opts) {
     };
   }
 
-  const socket = await createProxySocket(proxy, { host: u.hostname, port }, timeout);
+  const socket = await createProxySocket(proxy, { host: u.hostname, port }, timeout, options.signal);
   if (u.protocol === 'https:') {
     return {
       mod: https,

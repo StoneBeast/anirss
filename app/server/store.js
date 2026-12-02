@@ -4,6 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
 const { defaultProxy, normalizeProxy } = require('./proxy');
+const { defaultAuthConfig } = require('./auth');
+const { parseIpList } = require('./ip');
+const { SecretManager } = require('./secret');
+const { AtomicFile } = require('./atomic-file');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
@@ -45,6 +49,7 @@ function defaultData() {
       lastTest: null,
     },
     proxy: defaultProxy(),
+    auth: defaultAuthConfig(),
     // 补番硬链接：正片/字幕筛选、排除规则、默认目标模板
     hardlink: {
       mode: 'season',
@@ -67,47 +72,62 @@ function defaultData() {
 }
 
 class Store {
-  constructor(file) {
+  constructor(file, options) {
+    const opts = options || {};
     this.file = path.resolve(file);
     this.dir = path.dirname(this.file);
     this.rev = 0;
-    this._saveTimer = null;
+    this.writer = new AtomicFile(this.file, (err) => console.error(`[store] 延迟写入配置失败：${err.message}`));
     fs.mkdirSync(this.dir, { recursive: true });
-    this.data = this._load();
-    this._normalize();
-    this.save();
+    const raw = this._load();
+    this.secrets = new SecretManager(this.dir, opts.secret);
+    const { qbPassword, proxyPassword, migratedFields, keySource } = this.secrets.loadFromConfig(raw);
+    this.secretInfo = { migratedFields, keySource };
+    const working = { ...raw };
+    if (raw.qb && typeof raw.qb === 'object' && !Array.isArray(raw.qb)) {
+      working.qb = { ...raw.qb, password: qbPassword };
+    }
+    if (raw.proxy && typeof raw.proxy === 'object' && !Array.isArray(raw.proxy)) {
+      working.proxy = { ...raw.proxy, password: proxyPassword };
+    }
+    this.save(this.normalize(working));
   }
 
   _load() {
-    if (!fs.existsSync(this.file)) return defaultData();
+    let raw;
     try {
-      const raw = fs.readFileSync(this.file, 'utf8');
+      raw = fs.readFileSync(this.file, 'utf8');
+    } catch (err) {
+      if (err.code === 'ENOENT' && !fs.existsSync(path.join(this.dir, 'sessions.json'))) return defaultData();
+      throw new Error(`无法读取配置文件 ${this.file}，请检查访问权限或恢复配置备份（${err.code || '读取失败'}）`, { cause: err });
+    }
+    try {
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') throw new Error('empty config');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid config object');
       return parsed;
-    } catch (e) {
-      const backup = `${this.file}.corrupt-${Date.now()}`;
-      try {
-        fs.renameSync(this.file, backup);
-        console.error(`[store] 配置文件损坏，已备份到 ${backup}：${e.message}`);
-      } catch {
-        /* ignore */
-      }
-      return defaultData();
+    } catch (err) {
+      throw new Error(`配置文件损坏：${this.file}。请恢复有效配置后再启动 AniRSS。`, { cause: err });
     }
   }
 
-  _normalize() {
+  normalize(data) {
+    const current = this.data;
     const base = defaultData();
+    const normalizeSubs = !current || data.subs !== current.subs || (!ALLOW_CUSTOM_BASES && data.bases !== current.bases);
+    const normalizeExtras = !current || data.extras !== current.extras;
+    const normalizeDownloads = !current || data.downloads !== current.downloads;
     // 以默认结构补齐缺失字段；paths/subs/extras 等数组以文件内容为准。
     // bases 例外：站点由应用内置，见下方「站点不再支持自定义」。
-    const merged = deepMerge(base, this.data);
+    const merged = deepMerge(base, data);
     merged.appVersion = APP_VERSION;
-    merged.paths = Array.isArray(this.data.paths) ? this.data.paths : [];
-    merged.subs = Array.isArray(this.data.subs) ? this.data.subs : [];
-    merged.extras = Array.isArray(this.data.extras) ? this.data.extras : [];
-    merged.downloads = Array.isArray(this.data.downloads) ? this.data.downloads : [];
-    merged.logs = Array.isArray(this.data.logs) ? this.data.logs : [];
+    merged.paths = Array.isArray(data.paths) ? data.paths : [];
+    merged.subs = Array.isArray(data.subs) ? data.subs : [];
+    if (current && normalizeSubs && merged.subs === current.subs) {
+      merged.subs = merged.subs.map((sub) => ({ ...sub, meta: { ...sub.meta } }));
+    }
+    merged.extras = Array.isArray(data.extras) ? data.extras : [];
+    merged.downloads = Array.isArray(data.downloads) ? data.downloads : [];
+    merged.logs = Array.isArray(data.logs) ? data.logs : [];
     if (!merged.qb || typeof merged.qb !== 'object') merged.qb = base.qb;
     merged.qb.baseUrl = String(merged.qb.baseUrl || '');
     merged.qb.username = String(merged.qb.username || '');
@@ -115,7 +135,31 @@ class Store {
     merged.qb.skipTlsVerify = !!merged.qb.skipTlsVerify;
     merged.qb.verifiedAt = Number(merged.qb.verifiedAt) || 0;
     merged.qb.lastTest = merged.qb.lastTest && typeof merged.qb.lastTest === 'object' ? merged.qb.lastTest : null;
-    merged.proxy = normalizeProxy(this.data.proxy, base.proxy);
+    merged.proxy = normalizeProxy(data.proxy, base.proxy);
+
+    // 保留鉴权状态原貌：已初始化或带密码哈希时不得静默清空，交由 AuthManager 校验完整性
+    const rawAuth = data.auth || {};
+    const invalidAuth = Object.hasOwn(data, 'auth') &&
+      (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
+    const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
+    const recoveryCodeHash = typeof rawAuth.recoveryCodeHash === 'string' && /^[a-f0-9]{64}$/.test(rawAuth.recoveryCodeHash)
+      ? rawAuth.recoveryCodeHash : '';
+    merged.auth = {
+      initialized: invalidAuth || !!rawAuth.initialized || !!rawAuth.passwordHash || Number(rawAuth.sessionVersion) > 1,
+      username: String(rawAuth.username || 'admin').trim().slice(0, 64) || 'admin',
+      passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
+      recoveryCodeHash,
+      recoveryCodeMask: recoveryCodeHash && typeof rawAuth.recoveryCodeMask === 'string'
+        && /^[a-f0-9]{4}\*{24}[a-f0-9]{4}$/.test(rawAuth.recoveryCodeMask) ? rawAuth.recoveryCodeMask : '',
+      recoveryCodePrompt: !recoveryCodeHash && rawAuth.recoveryCodePrompt === true,
+      sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),
+      updatedAt: Number(rawAuth.updatedAt) || 0,
+      bypass: {
+        enabled: !!rawBypass.enabled,
+        allowlist: parseIpList(rawBypass.allowlist || []).map((e) => e.raw),
+      },
+      trustedProxies: parseIpList(rawAuth.trustedProxies || []).map((e) => e.raw),
+    };
 
     if (!merged.hardlink || typeof merged.hardlink !== 'object') merged.hardlink = { ...base.hardlink };
     // 兼容 1.8.0 的 extensions 字段
@@ -136,17 +180,17 @@ class Store {
     // 站点不再支持自定义：默认使用内置站点；旧配置文件里的站点会被替换，
     // 追番按原站点主机名映射到对应内置站点（认不出就落到默认站点）。
     // dev/smoke/demo 等本地测试用 ANIRSS_DEV_ALLOW_CUSTOM_BASES=1 保留配置文件里的站点。
-    if (ALLOW_CUSTOM_BASES && Array.isArray(this.data.bases)) {
-      merged.bases = this.data.bases;
+    if (ALLOW_CUSTOM_BASES && Array.isArray(data.bases)) {
+      merged.bases = data.bases.map((entry) => ({ ...entry }));
     } else {
-      const prevBases = Array.isArray(this.data.bases) ? this.data.bases : [];
+      const prevBases = Array.isArray(data.bases) ? data.bases : [];
       const prevById = new Map(prevBases.filter((b) => b && b.id).map((b) => [b.id, b]));
       merged.bases = builtinBases(nowMs()).map((b) => {
         // 沿用已落盘的 createdAt，避免每次启动都刷新内置站点的时间戳
         const old = prevById.get(b.id);
         return old && Number(old.createdAt) ? { ...b, createdAt: Number(old.createdAt) } : b;
       });
-      for (const s of merged.subs) {
+      for (const s of normalizeSubs ? merged.subs : []) {
         if (!s.baseId) continue; // 完整 URL 追番不依赖站点
         const prev = prevBases.find((b) => b && b.id === s.baseId);
         s.baseId = builtinBaseIdForHost(hostOfUrl(prev && prev.url));
@@ -181,7 +225,7 @@ class Store {
     });
     merged.paths.filter((entry) => entry.isDefault).slice(1).forEach((entry) => { entry.isDefault = false; });
 
-    for (const s of merged.subs) {
+    for (const s of normalizeSubs ? merged.subs : []) {
       s.id = String(s.id || uid('s_'));
       s.seen = s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen) ? s.seen : {};
       const skipped = Array.isArray(s.skippedItemKeys) ? s.skippedItemKeys : [];
@@ -228,7 +272,7 @@ class Store {
       delete s.meta.subgroups;
     }
 
-    for (const x of merged.extras) {
+    for (const x of normalizeExtras ? merged.extras : []) {
       x.id = String(x.id || uid('x_'));
       x.name = String(x.name || '未命名补番');
       x.source = x.source === 'file' ? 'file' : 'magnet';
@@ -286,28 +330,32 @@ class Store {
       delete x.buffer;
     }
 
-    for (const d of merged.downloads) {
+    for (const d of normalizeDownloads ? merged.downloads : []) {
       d.id = String(d.id || uid('d_'));
       d.status = String(d.status || 'failed');
       d.dedupe = d.dedupe !== false;
     }
 
-    this.data = merged;
+    return merged;
   }
 
-  save() {
-    this.rev++;
-    this.data.updatedAt = nowMs();
-    const json = JSON.stringify(this.data, null, 2);
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, json, { encoding: 'utf8', mode: 0o600 });
-    try {
-      fs.renameSync(tmp, this.file);
-    } catch {
-      fs.copyFileSync(tmp, this.file);
-      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-    }
-    try { fs.chmodSync(this.file, 0o600); } catch { /* Windows 上可能不支持 */ }
+  snapshot(data) {
+    const updatedAt = nowMs();
+    const diskPayload = this.secrets.prepareForDisk({ ...data, updatedAt });
+    return {
+      contents: JSON.stringify(diskPayload, null, 2),
+      commit: () => {
+        this.data = data;
+        this.rev++;
+        data.updatedAt = updatedAt;
+      },
+    };
+  }
+
+  save(data = this.data) {
+    const { contents, commit } = this.snapshot(data);
+    this.writer.write(contents);
+    commit();
   }
 
   /** 只递增 rev（不写盘）：内存态变化（如日志）要反映到 /api/state 的 ETag 上 */
@@ -322,25 +370,13 @@ class Store {
    * 用户主动修改配置仍走 save() 同步落盘。
    */
   scheduleSave() {
-    if (this._saveTimer) {
-      this.rev++;
-      return;
-    }
     this.rev++;
-    this._saveTimer = setTimeout(() => {
-      this._saveTimer = null;
-      try { this.save(); } catch (e) {
-        console.error(`[store] 延迟写入配置失败：${e.message}`);
-      }
-    }, 200);
+    this.writer.schedule(() => this.snapshot(this.data));
   }
 
   /** 有排队的合并写时立即落盘（进程退出前调用） */
   flush() {
-    if (!this._saveTimer) return;
-    clearTimeout(this._saveTimer);
-    this._saveTimer = null;
-    try { this.save(); } catch (e) {
+    try { this.writer.flush(); } catch (e) {
       console.error(`[store] 退出前写入配置失败：${e.message}`);
     }
   }

@@ -7,10 +7,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { AuthClient } = require('./auth-helper');
 
 const CDP = 'http://127.0.0.1:9222';
 const APP = 'http://127.0.0.1:8777';
-const DEMO_DATA = path.resolve(__dirname, '..', '..', 'work', 'anirss-demo-data');
+const DEMO_PASS = process.env.ANIRSS_DEMO_PASS || 'demo-pass-1234';
+const apiClient = new AuthClient(APP);
+const DEMO_DATA = process.env.ANIRSS_DEMO_DATA || path.resolve(__dirname, '..', '..', 'work', 'anirss-demo-data');
 const FRIEREN_FILE = '[ANi] 葬送的芙莉莲 - 28 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4].mkv';
 
 let ws;
@@ -119,8 +122,8 @@ async function setChecked(selector, value) {
 }
 
 async function state() {
-  const res = await fetch(`${APP}/api/state`);
-  return res.json();
+  await apiClient.ensureAuthenticated({ username: 'admin', password: DEMO_PASS });
+  return (await apiClient.json('/api/state')).body;
 }
 
 function ok(name, condition, detail) {
@@ -152,7 +155,7 @@ async function main() {
     };
   })()`);
   const initialAppearance = await appearanceState();
-  ok('首次打开只加载漫画样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'style.css'
+  ok('首次打开加载漫画和共用鉴权样式', initialAppearance.appearance === 'manga' && initialAppearance.active.join() === 'auth.css,style.css'
     && initialAppearance.loaded.join() === 'style.css', JSON.stringify(initialAppearance));
   const mangaNavIcons = await ev("[...document.querySelectorAll('#nav .nav-icon svg')].map((icon) => [icon.innerHTML, Boolean(icon.querySelector('.nav-pigment'))])");
   ok('漫画侧栏有七枚不同的套色图标', mangaNavIcons.length === 7 && new Set(mangaNavIcons.map(([shape]) => shape)).size === 7
@@ -671,18 +674,17 @@ async function main() {
 
   const routeRoot = path.join(DEMO_DATA, 'routes');
   const downloads = path.join(DEMO_DATA, 'downloads');
-  const route = await fetch(`${APP}/api/paths`, {
+  await apiClient.ensureAuthenticated({ username: 'admin', password: DEMO_PASS });
+  const route = (await apiClient.json('/api/paths', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: {
       name: '下载与入库测试', root: routeRoot, layout: '${series}/Season ${season}',
-    }),
-  }).then((response) => response.json());
-  const downloadPreset = await fetch(`${APP}/api/paths`, {
+    },
+  })).body;
+  const downloadPreset = (await apiClient.json('/api/paths', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' }),
-  }).then((response) => response.json());
+    body: { name: '公共下载目录', root: downloads, layout: '${series}/Season ${season}' },
+  })).body;
   await send('Page.reload');
   await sleep(900);
   await click('#nav a[data-nav="media-library"]', 350);
@@ -729,7 +731,7 @@ async function main() {
 
   const pageTitles = new Map([
     ['overview', '总览'], ['subs', '追番'], ['extras', '补番'], ['downloads', '下载记录'],
-    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '连接设置'],
+    ['media-library', '管理媒体库'], ['library', '站点与媒体库'], ['connection', '设置'],
   ]);
   for (const width of [1440, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 });
@@ -773,7 +775,7 @@ async function main() {
     })`);
     ok(`${width}px 移动端 7 个导航完整显示`, navs.length === 7 && new Set(navs.map((n) => n.top)).size === 2 &&
       navs.every((n) => n.right <= width && n.left >= 0 && n.contentFits), JSON.stringify(navs));
-    ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,连接设置', navs.map((n) => n.text).join(','));
+    ok(`${width}px 移动端导航文字完整`, navs.map((n) => n.text).join(',') === '总览,追番,补番,下载记录,管理媒体库,站点与媒体库,设置', navs.map((n) => n.text).join(','));
     await click('#nav a[data-nav="extras"]', 250);
     await click('[data-action="extra-create"]', 300);
     const modalLayout = await ev(`(async () => {
@@ -798,27 +800,28 @@ async function main() {
   await send('Network.setBlockedURLs', { urls: [`${APP}/style-classic.css`] });
   await click(classicButton, 400);
   const failedAppearance = await appearanceState();
-  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'style.css'
+  ok('加载失败会保留当前样式', failedAppearance.appearance === 'manga' && failedAppearance.active.join() === 'auth.css,style.css'
     && await ev("document.querySelector('.toast.error')?.innerText.includes('界面样式加载失败')"));
   await send('Network.setBlockedURLs', { urls: [] });
   await setValue('#qb-user', '未保存的编辑');
   await click(classicButton, 450);
   const classicAppearance = await appearanceState();
   ok('可在设置切换到经典浅色且表单草稿保留', classicAppearance.appearance === 'classic' && classicAppearance.background === '#f4f7fb'
-    && classicAppearance.active.join() === 'style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
+    && classicAppearance.active.join() === 'auth.css,style-classic.css' && await ev("document.querySelector('#qb-user').value === '未保存的编辑'"), JSON.stringify(classicAppearance));
   ok('经典侧栏继续使用原来的图标', await ev("document.querySelectorAll('#nav .nav-icon svg').length === 7 && !document.querySelector('#nav .nav-pigment')"));
+  ok('共用鉴权样式使用当前主题的边框颜色', await ev("getComputedStyle(document.querySelector('.sec-divider')).borderTopWidth === '1px'"));
   await click('#theme-toggle', 450);
   const classicDark = await appearanceState();
   ok('经典版可独立切换深色', classicDark.appearance === 'classic' && classicDark.theme === 'dark' && classicDark.background === '#070b11', JSON.stringify(classicDark));
   await send('Page.reload');
   await sleep(1000);
   const savedAppearance = await appearanceState();
-  ok('刷新后恢复已选风格和深色，只加载经典样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
-    && savedAppearance.active.join() === 'style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
+  ok('刷新后恢复经典深色并加载共用鉴权样式', savedAppearance.appearance === 'classic' && savedAppearance.theme === 'dark'
+    && savedAppearance.active.join() === 'auth.css,style-classic.css' && savedAppearance.loaded.join() === 'style-classic.css', JSON.stringify(savedAppearance));
   await click(mangaButton, 450);
   const mangaDark = await appearanceState();
   ok('可切回漫画且保留深色', mangaDark.appearance === 'manga' && mangaDark.theme === 'dark' && mangaDark.background === '#18132b'
-    && mangaDark.active.join() === 'style.css', JSON.stringify(mangaDark));
+    && mangaDark.active.join() === 'auth.css,style.css', JSON.stringify(mangaDark));
   ok('切回漫画时重新显示套色图标', await ev("document.querySelectorAll('#nav .nav-icon svg .nav-pigment').length >= 7"));
   await click('#theme-toggle', 450);
 

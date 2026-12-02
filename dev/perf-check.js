@@ -11,6 +11,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { AuthClient } = require('./auth-helper');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 18777;
@@ -37,7 +38,14 @@ async function main() {
   }));
 
   const child = spawn(process.execPath, [path.join(ROOT, 'app', 'server', 'index.js')], {
-    env: { ...process.env, ANIRSS_DATA: DATA_DIR, ANIRSS_PORT: String(PORT), ANIRSS_HOST: '127.0.0.1' },
+    env: {
+      ...process.env,
+      ANIRSS_DATA: DATA_DIR,
+      ANIRSS_PORT: String(PORT),
+      ANIRSS_HOST: '127.0.0.1',
+      ANIRSS_AUTH_USER: 'admin',
+      ANIRSS_AUTH_PASS: 'perf-secret-123',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr.on('data', (d) => process.stderr.write(d));
@@ -79,8 +87,12 @@ async function main() {
     if (res.status !== 304) fail(`app.js If-None-Match 应返回 304，实际 ${res.status}`);
     console.log('✓ 静态资源 ETag/304');
 
+    // 登录获取会话 Cookie 与 CSRF 令牌
+    const client = new AuthClient(APP);
+    await client.ensureAuthenticated({ username: 'admin', password: 'perf-secret-123' });
+
     // --- /api/state：ETag + 304 + gzip ---
-    res = await fetch(`${APP}/api/state`);
+    res = await client.raw('/api/state');
     if (res.headers.get('content-encoding') !== 'gzip') fail('/api/state 应该 gzip 传输');
     const stateGzLen = Number(res.headers.get('content-length'));
     const stateEtag = res.headers.get('etag');
@@ -88,30 +100,30 @@ async function main() {
     const stateBuf = Buffer.from(await res.arrayBuffer()); // fetch 已解压
     const state = JSON.parse(stateBuf.toString('utf8'));
     if (!Array.isArray(state.subs) || state.subs.length !== 1) fail('/api/state 数据异常');
-    const plainState = await fetch(`${APP}/api/state`, { headers: { 'Accept-Encoding': 'identity' } });
+    const plainState = await client.raw('/api/state', { headers: { 'Accept-Encoding': 'identity' } });
     const plainStateLen = Number(plainState.headers.get('content-length'));
     await plainState.arrayBuffer();
     console.log(`✓ /api/state 压缩传输：${plainStateLen} -> ${stateGzLen} 字节（${Math.round(stateGzLen * 100 / plainStateLen)}%）`);
 
-    res = await fetch(`${APP}/api/state`, { headers: { 'If-None-Match': stateEtag } });
+    res = await client.raw('/api/state', { headers: { 'If-None-Match': stateEtag, 'X-AniRSS-Poll': '1' } });
     if (res.status !== 304) fail(`/api/state If-None-Match 应返回 304，实际 ${res.status}`);
     console.log('✓ /api/state 轮询命中 304');
 
     // --- 变更后 ETag 失效 ---
-    const toggle = await fetch(`${APP}/api/subs/s_perf1/toggle`, {
+    const toggle = await client.raw('/api/subs/s_perf1/toggle', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: APP, 'Sec-Fetch-Site': 'same-origin' },
-      body: JSON.stringify({ enabled: false }),
+      headers: { Origin: APP, 'Sec-Fetch-Site': 'same-origin' },
+      body: { enabled: false },
     });
     if (!toggle.ok) fail('toggle 请求失败');
-    res = await fetch(`${APP}/api/state`, { headers: { 'If-None-Match': stateEtag } });
+    res = await client.raw('/api/state', { headers: { 'If-None-Match': stateEtag } });
     if (res.status !== 200) fail(`变更后 /api/state 应返回 200，实际 ${res.status}`);
     const state2 = await res.json();
     if (state2.subs[0].enabled !== false) fail('变更后的数据不对');
     console.log('✓ 变更后 ETag 失效，返回新数据');
 
     // --- /api/downloads 轻量化仍可用 ---
-    res = await fetch(`${APP}/api/downloads?limit=5`);
+    res = await client.raw('/api/downloads?limit=5');
     const dl = await res.json();
     if (!Array.isArray(dl.downloads)) fail('/api/downloads 结构异常');
     console.log('✓ /api/downloads 轻量接口');

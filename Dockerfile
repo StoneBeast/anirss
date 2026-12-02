@@ -17,12 +17,14 @@ COPY --chown=node:node package.json ./
 
 # 默认数据目录（config.json 等），可用 ANIRSS_DATA 覆盖
 RUN mkdir -p /data && chown node:node /data
+RUN chmod 0755 /app/app/server/cli.js && ln -s /app/app/server/cli.js /usr/local/bin/anirss
 
 # 应用在非 fnOS 环境下默认监听 127.0.0.1，容器内必须显式改成 0.0.0.0
 ENV NODE_ENV=production \
     ANIRSS_HOST=0.0.0.0 \
     ANIRSS_PORT=8777 \
     ANIRSS_DATA=/data \
+    ANIRSS_PASSWORD_SOCKET=/tmp/anirss-admin/control.sock \
     TZ=Asia/Shanghai
 
 VOLUME ["/data"]
