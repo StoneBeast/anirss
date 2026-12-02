@@ -42,6 +42,7 @@ function defaultAuthConfig() {
     initialized: false,
     username: 'admin',
     passwordHash: '',
+    recoveryCodeHash: '',
     sessionVersion: 1,
     updatedAt: 0,
     bypass: {
@@ -445,6 +446,7 @@ class AuthManager {
     if (o.sessionsFile) fs.mkdirSync(path.dirname(this.sessionsFile), { recursive: true });
     this.sessionWriter = new AtomicFile(this.sessionsFile, (err) => this.logger('error', `延迟写入会话失败：${err.message}`));
     this.limiter = o.limiter || new AuthRateLimiter();
+    this.recoveryLimiter = new AuthRateLimiter();
     this.hashLimiter = o.hashLimiter || defaultHashLimiter;
     this.envTrustedProxies = parseIpList(o.envTrustedProxies !== undefined ? o.envTrustedProxies : (process.env.ANIRSS_TRUST_PROXIES || ''));
     this.externalOrigin = o.externalOrigin !== undefined ? String(o.externalOrigin) : String(process.env.ANIRSS_EXTERNAL_ORIGIN || '');
@@ -795,9 +797,13 @@ class AuthManager {
     });
   }
 
-  _commitCredentials(username, passwordHash) {
+  _commitCredentials(username, passwordHash, { clearRecoveryCode = false } = {}) {
     this._commitAuth({
-      username, passwordHash, initialized: true, sessionVersion: this.auth.sessionVersion + 1,
+      username,
+      passwordHash,
+      initialized: true,
+      sessionVersion: this.auth.sessionVersion + 1,
+      recoveryCodeHash: clearRecoveryCode ? '' : this.auth.recoveryCodeHash,
     });
     this.sessions.clear();
   }
@@ -1022,7 +1028,68 @@ class AuthManager {
     return this.publicSecurity(ctx);
   }
 
-  async resetPassword(newPassword, { username: nextUsername, source } = {}) {
+  _checkRecoveryRate(action, ctx) {
+    const key = `recovery:${action}:${ctx.clientIp || 'unknown'}`;
+    const rate = this.recoveryLimiter.check(key);
+    if (!rate.allowed) {
+      const err = httpError(429, `操作过于频繁，请在 ${rate.retryAfter} 秒后重试`, 'AUTH_RATE_LIMITED');
+      err.retryAfter = rate.retryAfter;
+      throw err;
+    }
+    return key;
+  }
+
+  async generateRecoveryCode(input, ctx, idHash) {
+    const currentPassword = input?.currentPassword;
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      throw badRequest('生成恢复码需要验证当前密码', 'EMPTY_CURRENT_PASSWORD');
+    }
+    const rateKey = this._checkRecoveryRate('generate', ctx);
+    const previousHash = this.auth.recoveryCodeHash;
+    let sessionVersion;
+    try {
+      sessionVersion = await this.confirmCurrentPassword(currentPassword);
+    } catch (err) {
+      if (err.code === 'INVALID_CURRENT_PASSWORD') this.recoveryLimiter.recordFailure(rateKey);
+      throw err;
+    }
+    this.requireCurrentSessionVersion(sessionVersion);
+    if (this._isExpired(this.sessions.get(idHash), nowMs())) {
+      throw httpError(401, '请先登录', 'AUTH_REQUIRED');
+    }
+    if (this.auth.recoveryCodeHash !== previousHash) {
+      throw httpError(409, '恢复码已更新，请重试', 'RECOVERY_CODE_CHANGED');
+    }
+
+    const rawCode = crypto.randomBytes(16).toString('hex');
+    this._commitAuth({ recoveryCodeHash: sha256Hex(rawCode) });
+    this.recoveryLimiter.recordSuccess(rateKey);
+    this.logger('info', `已生成管理员恢复码（来源：${maskIpForLog(ctx.clientIp)}）`);
+    return rawCode.match(/.{8}/g).join('-');
+  }
+
+  async recoverPassword(input, ctx) {
+    if (this.isCorrupt()) throw httpError(503, this.corruptMessage(), 'AUTH_CORRUPT');
+    const rateKey = this._checkRecoveryRate('reset', ctx);
+    const rawCode = typeof input?.recoveryCode === 'string' ? input.recoveryCode : '';
+    const code = rawCode.trim().replaceAll('-', '').toLowerCase();
+    const codeHash = /^[a-f0-9]{32}$/.test(code) ? sha256Hex(code) : '';
+    try {
+      if (!this.isInitialized() || !safeEqualText(codeHash, this.auth.recoveryCodeHash)) {
+        throw httpError(401, '恢复码无效或已使用', 'INVALID_RECOVERY_CODE');
+      }
+      await this.resetPassword(input?.newPassword, { source: '一次性恢复码', codeHash });
+      this.recoveryLimiter.recordSuccess(rateKey);
+    } catch (err) {
+      if (err.code === 'INVALID_RECOVERY_CODE') {
+        const failure = this.recoveryLimiter.recordFailure(rateKey);
+        if (failure.shouldLog) this.logger('warn', `恢复码验证失败（来源：${maskIpForLog(ctx.clientIp)}，累计 ${failure.failures} 次）`);
+      }
+      throw err;
+    }
+  }
+
+  async resetPassword(newPassword, { username: nextUsername, source, codeHash } = {}) {
     const { sessionVersion } = this.auth;
     const username = nextUsername && String(nextUsername).trim()
       ? validateUsername(nextUsername)
@@ -1030,10 +1097,19 @@ class AuthManager {
     const valid = validatePassword(newPassword, '新密码');
     const hash = await hashPassword(valid, this.hashLimiter);
 
+    if (codeHash && !safeEqualText(codeHash, this.auth.recoveryCodeHash)) {
+      throw httpError(401, '恢复码无效或已使用', 'INVALID_RECOVERY_CODE');
+    }
     this.requireCurrentSessionVersion(sessionVersion);
-    this._commitCredentials(username, hash);
+    this._commitCredentials(username, hash, { clearRecoveryCode: true });
     this._corruptError = '';
-    this._saveSessionsSync();
+    try {
+      this._saveSessionsSync();
+    } catch (err) {
+      // 已经落盘的会话版本会在加载时淘汰旧会话。
+      this.logger('error', `密码已重置，写入空会话列表失败：${err.message}`);
+      this._scheduleSaveSessions();
+    }
     this.logger('info', `已通过${source || '本地管理员命令'}重置管理员密码并吊销全部旧会话（用户：${username}）`);
     return { username };
   }
@@ -1043,6 +1119,7 @@ class AuthManager {
       username: this.auth.username || 'admin',
       initialized: this.isInitialized(),
       activeSessions: this.sessions.size,
+      hasRecoveryCode: !!this.auth.recoveryCodeHash,
       bypass: {
         enabled: !!(this.auth.bypass && this.auth.bypass.enabled),
         allowlist: [...((this.auth.bypass && this.auth.bypass.allowlist) || [])],

@@ -960,6 +960,79 @@ async function securityLifecycleChecks() {
     // 放回 .secret.key 供后续鉴权损坏场景使用
     fs.writeFileSync(secKeyPath, `${savedKeyHex}\n`, { mode: 0o600 });
 
+    // 网页找回：验证生成权限、旧码替换、重启持久化、并发一次消费、旧会话失效与限流。
+    const recoveryUser = new AuthClient(SEC_APP);
+    const recoverRequest = (recoveryCode, newPassword = 'web-recovered-1234') => ({
+      method: 'POST', body: { recoveryCode, newPassword },
+    });
+    const generateRequest = (currentPassword) => ({ method: 'POST', body: { currentPassword } });
+    const anonymousStatus = await recoveryUser.status();
+    assert.ok(!Object.hasOwn(anonymousStatus.body, 'hasRecoveryCode'));
+    assert.strictEqual((await recoveryUser.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'))).status, 401);
+    assert.strictEqual((await c3.json('/api/auth/recovery-code', generateRequest('incorrect-password'))).status, 403);
+    const firstCode = await c3.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'));
+    const nextCode = await c3.json('/api/auth/recovery-code', generateRequest('offline-reset-9999'));
+    assert.strictEqual(firstCode.status, 200);
+    assert.strictEqual(nextCode.status, 200);
+    assert.match(nextCode.headers.get('cache-control'), /no-store/);
+    const { recoveryCode } = nextCode.body;
+    assert.match(recoveryCode, /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/);
+    assert.notStrictEqual(firstCode.body.recoveryCode, recoveryCode);
+    const diskConfig = fs.readFileSync(secCfgPath, 'utf8');
+    const { recoveryCodeHash } = JSON.parse(diskConfig).auth;
+    assert.match(recoveryCodeHash, /^[a-f0-9]{64}$/);
+    assert.ok(!diskConfig.includes(recoveryCode.replaceAll('-', '')));
+    assert.ok(!diskConfig.includes(recoveryCode));
+    const security = (await c3.json('/api/auth/security')).body.security;
+    assert.strictEqual(security.hasRecoveryCode, true);
+    for (const pathname of ['/api/auth/status', '/api/auth/security', '/api/state', '/api/export']) {
+      const res = await c3.raw(pathname);
+      assert.strictEqual(res.status, 200);
+      const body = await res.text();
+      assert.ok(!body.includes(recoveryCode) && !body.includes(recoveryCodeHash));
+    }
+
+    await stopChild(child);
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    await recoveryUser.status();
+    const secondRecoveryUser = new AuthClient(SEC_APP);
+    await secondRecoveryUser.status();
+    const missingCsrf = await recoveryUser.json('/api/auth/recover', { ...recoverRequest(recoveryCode), skipCsrf: true });
+    assert.strictEqual(missingCsrf.body.code, 'CSRF_FAILED');
+    const replacedCode = await recoveryUser.json('/api/auth/recover', recoverRequest(firstCode.body.recoveryCode));
+    assert.strictEqual(replacedCode.status, 401, '重新生成后旧码必须失效');
+    const invalidPassword = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode, 'short'));
+    assert.strictEqual(invalidPassword.body.code, 'PASSWORD_TOO_SHORT');
+    const concurrent = await Promise.all([
+      recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode)),
+      secondRecoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode.toUpperCase().replaceAll('-', ''))),
+    ]);
+    assert.deepStrictEqual(concurrent.map((r) => r.status).sort(), [200, 401], '并发只能成功消费一次');
+    assert.strictEqual((await c3.json('/api/state')).status, 401, '网页重置须吊销旧会话');
+    assert.strictEqual(JSON.parse(fs.readFileSync(secCfgPath, 'utf8')).auth.recoveryCodeHash, '');
+    assert.strictEqual((await recoveryUser.status()).body.authenticated, false, '恢复后仍须正常登录');
+
+    await stopChild(child);
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    assert.strictEqual((await c3.json('/api/state')).status, 401, '重启后旧会话仍失效');
+    await recoveryUser.status();
+    for (let i = 0; i < 5; i++) {
+      const replay = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode));
+      assert.strictEqual(replay.body.code, 'INVALID_RECOVERY_CODE');
+    }
+    const retry = await recoveryUser.json('/api/auth/recover', recoverRequest(recoveryCode));
+    assert.strictEqual(retry.status, 429);
+    assert.ok(Number(retry.headers.get('retry-after')) >= 1);
+    await recoveryUser.ensureAuthenticated({ username: 'admin', password: 'web-recovered-1234' });
+    const recoveredState = (await recoveryUser.json('/api/state')).body;
+    assert.strictEqual(recoveredState.paths[0].name, '保留测试库');
+    assert.strictEqual(recoveredState.qb.hasPassword, true);
+    assert.strictEqual(recoveredState.proxy.hasPassword, true);
+    assert.strictEqual((await recoveryUser.json('/api/auth/security')).body.security.hasRecoveryCode, false);
+    console.log('✓ 一次性恢复码：权限、存储、替换、重启、并发消费、吊销旧会话、独立限流与数据保留');
+
     // 9) 鉴权状态损坏时禁止降级为匿名访问
     await stopChild(child);
     const cfgPath = path.join(SEC_DATA, 'config.json');

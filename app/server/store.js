@@ -146,6 +146,8 @@ class Store {
       initialized: invalidAuth || !!rawAuth.initialized || !!rawAuth.passwordHash || Number(rawAuth.sessionVersion) > 1,
       username: String(rawAuth.username || 'admin').trim().slice(0, 64) || 'admin',
       passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
+      recoveryCodeHash: typeof rawAuth.recoveryCodeHash === 'string' && /^[a-f0-9]{64}$/.test(rawAuth.recoveryCodeHash)
+        ? rawAuth.recoveryCodeHash : '',
       sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),
       updatedAt: Number(rawAuth.updatedAt) || 0,
       bypass: {

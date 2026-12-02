@@ -216,6 +216,43 @@ async function main() {
   await click('#auth-security-form button[type="submit"]', 800);
   assertOk('恢复关闭免密白名单并保持登录态', errors.length === 0, errors.join(' | '));
 
+  // 7. 生成恢复码，退出后从登录页重置，再用新密码进入应用
+  await click('[data-action="open-recovery-code"]');
+  await waitFor('#auth-recovery-code-form');
+  await setVal('#sec-recovery-pass', DEMO_PASS);
+  await click('#auth-recovery-code-form button[type="submit"]');
+  await waitFor('#sec-recovery-code');
+  const recoveryCode = await ev("document.querySelector('#sec-recovery-code').value");
+  assertOk('安全设置验证当前密码后显示一次性恢复码', /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/.test(recoveryCode));
+  await click('#modal-root .modal-foot [data-action="close-modal"]');
+  assertOk('关闭后从界面清除恢复码', await ev("!document.querySelector('#sec-recovery-code')"));
+  await click('#logout-btn', 800);
+  await waitFor('#auth-login-form');
+  await click('[data-action="auth-start-recovery"]');
+  await waitFor('#auth-recover-form');
+  await click('[data-action="auth-back-to-login"]');
+  await waitFor('#auth-login-form');
+  await click('[data-action="auth-start-recovery"]');
+
+  const newPassword = 'demo-recovered-1234';
+  await setVal('#auth-recover-code', recoveryCode);
+  await setVal('#auth-recover-pass', newPassword);
+  await setVal('#auth-recover-confirm', newPassword);
+  await click('#auth-recover-form button[type="submit"]');
+  await waitFor('#auth-login-form');
+  assertOk('恢复完成后回到登录页', await ev("document.querySelector('#app-shell').classList.contains('hidden')"));
+
+  await setVal('#auth-login-pass', newPassword);
+  await click('#auth-login-form button[type="submit"]');
+  await waitFor('#app-shell:not(.hidden)');
+  await waitFor('#auth-password-form');
+  assertOk('新密码可登录且恢复码已消费', await ev("document.querySelector('[data-action=\"open-recovery-code\"]').textContent.trim() === '生成恢复码'"));
+  await setVal('#sec-cur-pass', newPassword);
+  await setVal('#sec-new-pass', DEMO_PASS);
+  await setVal('#sec-new-pass2', DEMO_PASS);
+  await click('#auth-password-form button[type="submit"]', 700);
+  assertOk('保留标准密码会话供后续 UI 测试', errors.length === 0, errors.join(' | '));
+
   ws.close();
 }
 

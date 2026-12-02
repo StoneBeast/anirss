@@ -69,14 +69,35 @@ export function authGateHTML(auth) {
           <img class="brand-mark" src="favicon.png" width="42" height="42" alt="">
           <div>
             <strong>AniRSS · 追番台</strong>
-            <small>请登录以继续</small>
+            <small>${auth.recovering ? '使用恢复码重置密码' : '请登录以继续'}</small>
           </div>
         </div>
         <button class="icon-btn theme-toggle" type="button" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${themeIcon}</button>
       </div>
       <div class="card-body">
         ${auth.error ? `<div class="notice red auth-error">${icon('alert')}<div>${esc(auth.error)}</div></div>` : ''}
-        <form id="auth-login-form" class="form" autocomplete="on">
+        ${auth.recovering ? `
+          <form id="auth-recover-form" class="form" autocomplete="off">
+            <p class="auth-hint">使用之前保存的一次性恢复码设置新密码。成功后需要重新登录。</p>
+            <div class="notice red auth-error hidden" id="auth-recover-error" role="alert"></div>
+            <div class="field">
+              <label class="field-label" for="auth-recover-code">恢复码</label>
+              <input class="input mono" id="auth-recover-code" type="password" maxlength="64" required autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label class="field-label" for="auth-recover-pass">新密码 <span class="tip">至少 8 位</span></label>
+              <input class="input" id="auth-recover-pass" type="password" minlength="8" maxlength="256" required autocomplete="new-password">
+            </div>
+            <div class="field">
+              <label class="field-label" for="auth-recover-confirm">确认新密码</label>
+              <input class="input" id="auth-recover-confirm" type="password" minlength="8" maxlength="256" required autocomplete="new-password">
+            </div>
+            <button class="btn btn-primary auth-submit" type="submit">${icon('shield')}重置密码</button>
+          </form>
+          <button class="btn btn-ghost btn-sm auth-recover-link" type="button" data-action="auth-back-to-login">返回登录</button>
+          <p class="auth-footnote">没有恢复码时，可在 Docker 容器终端执行 <code>anirss reset-password</code>，或停服后运行 <code>node app/server/index.js --reset-auth</code>。</p>
+        ` : `
+          <form id="auth-login-form" class="form" autocomplete="on">
           <div class="field">
             <label class="field-label" for="auth-login-user">用户名</label>
             <input class="input" id="auth-login-user" value="${esc(auth.username || 'admin')}" maxlength="64" required autocomplete="username">
@@ -89,7 +110,47 @@ export function authGateHTML(auth) {
           <button class="btn btn-primary auth-submit" type="submit">${icon('shield')}登录</button>
           ${auth.bypassEligible ? `<button class="btn auth-submit" type="button" data-action="auth-bypass">${icon('zap')}使用当前网络免密进入</button>` : ''}
         </form>
-        <p class="auth-footnote">忘记密码？停服后执行 <code>node app/server/index.js --reset-auth</code> 即可无损重置。</p>
+        <button class="btn btn-ghost btn-sm auth-recover-link" type="button" data-action="auth-start-recovery">忘记密码？</button>`}
+      </div>
+    </div>`;
+}
+
+export function recoveryCodeModalHTML({ hasRecoveryCode, recoveryCode } = {}) {
+  const title = recoveryCode ? '保存一次性恢复码' : hasRecoveryCode ? '重新生成恢复码' : '生成恢复码';
+  return `
+    <div class="modal-backdrop" data-backdrop="modal">
+      <div class="modal sm" role="dialog" aria-modal="true" aria-labelledby="recovery-modal-title">
+        <div class="modal-head">
+          <h2 class="modal-title" id="recovery-modal-title">${title}</h2>
+          <button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon('x')}</button>
+        </div>
+        ${recoveryCode ? `
+          <div class="modal-body form">
+            <p class="auth-hint">恢复码仅在此处显示。请保存到密码管理器或其他安全位置。</p>
+            <div class="field">
+              <label class="field-label" for="sec-recovery-code">一次性恢复码</label>
+              <input class="input mono" id="sec-recovery-code" value="${esc(recoveryCode)}" readonly autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" type="button" data-action="copy" data-copy="${esc(recoveryCode)}">复制恢复码</button>
+            <button class="btn btn-primary" type="button" data-action="close-modal">已保存</button>
+          </div>
+        ` : `
+          <form id="auth-recovery-code-form" autocomplete="off">
+            <div class="modal-body form">
+              ${hasRecoveryCode ? '<p class="auth-hint">生成新的恢复码后，旧码立即失效。</p>' : ''}
+              <div class="field">
+                <label class="field-label" for="sec-recovery-pass">当前密码</label>
+                <input class="input" id="sec-recovery-pass" type="password" maxlength="256" required autocomplete="current-password">
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" type="button" data-action="close-modal">取消</button>
+              <button class="btn btn-primary" type="submit">${title}</button>
+            </div>
+          </form>
+        `}
       </div>
     </div>`;
 }
@@ -117,7 +178,7 @@ export function securityCardHTML(auth) {
       <div class="card-head">
         <div>
           <div class="card-title">安全与访问控制</div>
-          <div class="card-sub">管理管理员密码、活跃会话、局域网免密白名单与可信反向代理</div>
+          <div class="card-sub">管理密码、恢复码、设备会话及访问规则</div>
         </div>
         <span class="status-pill" style="height:28px;font-size:10.5px">
           <span class="dot green"></span>${esc(sec.username || 'admin')} · ${sessionLabel}
@@ -156,6 +217,14 @@ export function securityCardHTML(auth) {
             <button class="btn btn-danger" type="button" data-action="logout-all">${icon('shield')}注销全部设备</button>
           </div>
         </form>
+
+        <hr class="sec-divider">
+
+        <section aria-labelledby="sec-recovery-title">
+          <h3 class="section-subhead" id="sec-recovery-title">一次性恢复码</h3>
+          <p class="auth-hint">${sec.hasRecoveryCode ? '已生成恢复码。忘记密码时可在登录页使用一次。' : '提前保存恢复码，忘记密码时可在登录页重置。'}</p>
+          <button class="btn" type="button" data-action="open-recovery-code">${icon('shield')}${sec.hasRecoveryCode ? '重新生成恢复码' : '生成恢复码'}</button>
+        </section>
 
         <hr class="sec-divider">
 

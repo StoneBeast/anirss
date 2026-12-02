@@ -361,6 +361,15 @@ async function handleApi(req, res, pathname, query, ctx) {
     }, { 'Set-Cookie': setCookies });
   }
 
+  if (pathname === '/api/auth/recover' && method === 'POST') {
+    auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
+    const body = await readJson(req, 4096);
+    await auth.recoverPassword(body, ctx);
+    return sendJson(res, 200, { ok: true }, {
+      'Set-Cookie': [auth.clearSessionCookieHeader(ctx), auth.bypassPausedCookieHeader(true, ctx)],
+    });
+  }
+
   if (pathname === '/api/auth/bypass' && method === 'POST') {
     auth.verifyWriteRequest(req, ctx, { requirePreCsrf: true });
     const logged = auth.bypassLogin(ctx);
@@ -409,6 +418,12 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   if (pathname === '/api/auth/security' && method === 'GET') {
     return sendJson(res, 200, { ok: true, security: auth.publicSecurity(ctx) });
+  }
+
+  if (pathname === '/api/auth/recovery-code' && method === 'POST') {
+    const body = await readJson(req, 4096);
+    const recoveryCode = await auth.generateRecoveryCode(body, ctx, idHash);
+    return sendJson(res, 200, { ok: true, recoveryCode });
   }
 
   if (pathname === '/api/auth/password' && method === 'PUT') {

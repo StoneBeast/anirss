@@ -1,6 +1,6 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
 import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
-import { authGateHTML, securityCardHTML } from './auth-view.mjs';
+import { authGateHTML, recoveryCodeModalHTML, securityCardHTML } from './auth-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
 
@@ -58,6 +58,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     authEpoch: 0,
     auth: {
       checked: false,
+      recovering: false,
       corrupt: false,
       initialized: true,
       authenticated: false,
@@ -158,7 +159,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
   function isPublicAuthPath(pathname) {
     const clean = String(pathname || '').replace(/^\/+/, '').split('?')[0];
-    return clean === 'auth/status' || clean === 'auth/setup' || clean === 'auth/login' || clean === 'auth/bypass';
+    return clean === 'auth/status' || clean === 'auth/setup' || clean === 'auth/login' || clean === 'auth/bypass' || clean === 'auth/recover';
   }
 
   /** 带 ETag 协商的 GET：内容没变时服务端返回 304，返回 null 表示无需更新 */
@@ -2617,6 +2618,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     S.authEpoch++;
     S.refreshing = false;
     S.qbLoading = false;
+    S.auth.recovering = false;
     applyAuthStatus({ ...status, initialized: true, authenticated: true }, '');
   }
 
@@ -2805,6 +2807,18 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
 
       case 'logout-all':
         await doLogoutAll();
+        break;
+
+      case 'open-recovery-code':
+        openModal(recoveryCodeModalHTML(S.auth.security || {}), 'recovery-code', { returnFocus: el });
+        break;
+
+      case 'auth-start-recovery':
+      case 'auth-back-to-login':
+        S.auth.recovering = action === 'auth-start-recovery';
+        S.auth.error = '';
+        renderAuthGate();
+        $(S.auth.recovering ? '#auth-recover-code' : '#auth-login-pass')?.focus();
         break;
 
       case 'auth-bypass':
@@ -4197,6 +4211,12 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     } else if (form.id === 'auth-login-form') {
       e.preventDefault();
       submitAuthLogin(form);
+    } else if (form.id === 'auth-recover-form') {
+      e.preventDefault();
+      submitAuthRecovery(form);
+    } else if (form.id === 'auth-recovery-code-form') {
+      e.preventDefault();
+      submitRecoveryCode(form);
     } else if (form.id === 'auth-password-form') {
       e.preventDefault();
       submitAuthPassword(form);
@@ -4544,6 +4564,56 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         S.auth.error = e.message;
         renderAuthGate();
       }
+    });
+  }
+
+  async function submitAuthRecovery(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const error = $('#auth-recover-error', form);
+    const recoveryCode = $('#auth-recover-code', form).value;
+    const newPassword = $('#auth-recover-pass', form).value;
+    const confirmed = $('#auth-recover-confirm', form).value;
+    await withBusy(btn, async () => {
+      error.classList.add('hidden');
+      try {
+        if (newPassword !== confirmed) throw new Error('两次输入的新密码不一致');
+        const st = await api('auth/status');
+        if (!form.isConnected) return;
+        if (st.authenticated) {
+          acceptSession(st);
+          await enterAuthenticatedApp();
+          return;
+        }
+        applyAuthStatus(st);
+        if (st.corrupt || !st.initialized) {
+          renderAuthGate();
+          return;
+        }
+        await api('auth/recover', { method: 'POST', body: { recoveryCode, newPassword } });
+        S.auth.recovering = false;
+        S.auth.error = '';
+        renderAuthGate();
+        $('#auth-login-pass')?.focus();
+        toast('密码已重置，请使用新密码登录', 'success');
+      } catch (err) {
+        if (!form.isConnected || err.authHandled) return;
+        error.textContent = err.message;
+        error.classList.remove('hidden');
+      }
+    });
+  }
+
+  async function submitRecoveryCode(form) {
+    const btn = form.querySelector('button[type="submit"]');
+    const currentPassword = $('#sec-recovery-pass', form).value;
+    await withBusy(btn, async () => {
+      const result = await api('auth/recovery-code', { method: 'POST', body: { currentPassword } });
+      if (S.auth.security) S.auth.security.hasRecoveryCode = true;
+      if (S.view === 'connection') softRenderView();
+      if (!form.isConnected) return;
+      openModal(recoveryCodeModalHTML(result), 'recovery-code', {
+        returnFocus: $('[data-action="open-recovery-code"]'),
+      });
     });
   }
 

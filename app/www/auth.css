@@ -68,6 +68,10 @@
   overflow-x: auto;
 }
 
+.auth-recover-link {
+  margin-top: 12px;
+}
+
 .auth-footnote {
   margin: 14px 0 0;
   color: var(--faint);
