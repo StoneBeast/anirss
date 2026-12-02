@@ -1,10 +1,12 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
 const { defaultProxy, normalizeProxy } = require('./proxy');
 const { defaultAuthConfig, parseIpList } = require('./auth');
+const { SecretManager } = require('./secret');
 const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
@@ -69,15 +71,25 @@ function defaultData() {
 }
 
 class Store {
-  constructor(file) {
+  constructor(file, options) {
+    const opts = options || {};
     this.file = path.resolve(file);
     this.dir = path.dirname(this.file);
     this.rev = 0;
     this._saveTimer = null;
     fs.mkdirSync(this.dir, { recursive: true });
-    this.data = this._load();
-    this._normalize();
-    this.save();
+    const raw = this._load();
+    this.secrets = new SecretManager(this.dir, opts.secret);
+    const { qbPassword, proxyPassword, migratedFields, keySource } = this.secrets.loadFromConfig(raw);
+    this.secretInfo = { migratedFields, keySource };
+    const working = { ...raw };
+    if (raw.qb && typeof raw.qb === 'object' && !Array.isArray(raw.qb)) {
+      working.qb = { ...raw.qb, password: qbPassword };
+    }
+    if (raw.proxy && typeof raw.proxy === 'object' && !Array.isArray(raw.proxy)) {
+      working.proxy = { ...raw.proxy, password: proxyPassword };
+    }
+    this.save(this.normalize(working));
   }
 
   _load() {
@@ -97,17 +109,24 @@ class Store {
     }
   }
 
-  _normalize() {
+  normalize(data) {
+    const current = this.data;
     const base = defaultData();
+    const normalizeSubs = !current || data.subs !== current.subs || (!ALLOW_CUSTOM_BASES && data.bases !== current.bases);
+    const normalizeExtras = !current || data.extras !== current.extras;
+    const normalizeDownloads = !current || data.downloads !== current.downloads;
     // 以默认结构补齐缺失字段；paths/subs/extras 等数组以文件内容为准。
     // bases 例外：站点由应用内置，见下方「站点不再支持自定义」。
-    const merged = deepMerge(base, this.data);
+    const merged = deepMerge(base, data);
     merged.appVersion = APP_VERSION;
-    merged.paths = Array.isArray(this.data.paths) ? this.data.paths : [];
-    merged.subs = Array.isArray(this.data.subs) ? this.data.subs : [];
-    merged.extras = Array.isArray(this.data.extras) ? this.data.extras : [];
-    merged.downloads = Array.isArray(this.data.downloads) ? this.data.downloads : [];
-    merged.logs = Array.isArray(this.data.logs) ? this.data.logs : [];
+    merged.paths = Array.isArray(data.paths) ? data.paths : [];
+    merged.subs = Array.isArray(data.subs) ? data.subs : [];
+    if (current && normalizeSubs && merged.subs === current.subs) {
+      merged.subs = merged.subs.map((sub) => ({ ...sub, meta: { ...sub.meta } }));
+    }
+    merged.extras = Array.isArray(data.extras) ? data.extras : [];
+    merged.downloads = Array.isArray(data.downloads) ? data.downloads : [];
+    merged.logs = Array.isArray(data.logs) ? data.logs : [];
     if (!merged.qb || typeof merged.qb !== 'object') merged.qb = base.qb;
     merged.qb.baseUrl = String(merged.qb.baseUrl || '');
     merged.qb.username = String(merged.qb.username || '');
@@ -115,11 +134,11 @@ class Store {
     merged.qb.skipTlsVerify = !!merged.qb.skipTlsVerify;
     merged.qb.verifiedAt = Number(merged.qb.verifiedAt) || 0;
     merged.qb.lastTest = merged.qb.lastTest && typeof merged.qb.lastTest === 'object' ? merged.qb.lastTest : null;
-    merged.proxy = normalizeProxy(this.data.proxy, base.proxy);
+    merged.proxy = normalizeProxy(data.proxy, base.proxy);
 
     // 保留鉴权状态原貌：已初始化或带密码哈希时不得静默清空，交由 AuthManager 校验完整性
-    const rawAuth = this.data.auth || {};
-    const invalidAuth = Object.hasOwn(this.data, 'auth') &&
+    const rawAuth = data.auth || {};
+    const invalidAuth = Object.hasOwn(data, 'auth') &&
       (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
     const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
     merged.auth = {
@@ -154,17 +173,17 @@ class Store {
     // 站点不再支持自定义：默认使用内置站点；旧配置文件里的站点会被替换，
     // 追番按原站点主机名映射到对应内置站点（认不出就落到默认站点）。
     // dev/smoke/demo 等本地测试用 ANIRSS_DEV_ALLOW_CUSTOM_BASES=1 保留配置文件里的站点。
-    if (ALLOW_CUSTOM_BASES && Array.isArray(this.data.bases)) {
-      merged.bases = this.data.bases;
+    if (ALLOW_CUSTOM_BASES && Array.isArray(data.bases)) {
+      merged.bases = data.bases.map((entry) => ({ ...entry }));
     } else {
-      const prevBases = Array.isArray(this.data.bases) ? this.data.bases : [];
+      const prevBases = Array.isArray(data.bases) ? data.bases : [];
       const prevById = new Map(prevBases.filter((b) => b && b.id).map((b) => [b.id, b]));
       merged.bases = builtinBases(nowMs()).map((b) => {
         // 沿用已落盘的 createdAt，避免每次启动都刷新内置站点的时间戳
         const old = prevById.get(b.id);
         return old && Number(old.createdAt) ? { ...b, createdAt: Number(old.createdAt) } : b;
       });
-      for (const s of merged.subs) {
+      for (const s of normalizeSubs ? merged.subs : []) {
         if (!s.baseId) continue; // 完整 URL 追番不依赖站点
         const prev = prevBases.find((b) => b && b.id === s.baseId);
         s.baseId = builtinBaseIdForHost(hostOfUrl(prev && prev.url));
@@ -199,7 +218,7 @@ class Store {
     });
     merged.paths.filter((entry) => entry.isDefault).slice(1).forEach((entry) => { entry.isDefault = false; });
 
-    for (const s of merged.subs) {
+    for (const s of normalizeSubs ? merged.subs : []) {
       s.id = String(s.id || uid('s_'));
       s.seen = s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen) ? s.seen : {};
       const skipped = Array.isArray(s.skippedItemKeys) ? s.skippedItemKeys : [];
@@ -246,7 +265,7 @@ class Store {
       delete s.meta.subgroups;
     }
 
-    for (const x of merged.extras) {
+    for (const x of normalizeExtras ? merged.extras : []) {
       x.id = String(x.id || uid('x_'));
       x.name = String(x.name || '未命名补番');
       x.source = x.source === 'file' ? 'file' : 'magnet';
@@ -304,34 +323,40 @@ class Store {
       delete x.buffer;
     }
 
-    for (const d of merged.downloads) {
+    for (const d of normalizeDownloads ? merged.downloads : []) {
       d.id = String(d.id || uid('d_'));
       d.status = String(d.status || 'failed');
       d.dedupe = d.dedupe !== false;
     }
 
-    this.data = merged;
+    return merged;
   }
 
-  save() {
-    this.rev++;
-    this.data.updatedAt = nowMs();
-    const json = JSON.stringify(this.data, null, 2);
-    const tmp = `${this.file}.tmp`;
-    const fd = fs.openSync(tmp, 'w', 0o600);
+  _writeFileAtomic(json) {
+    const tmp = `${this.file}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+    const fd = fs.openSync(tmp, 'wx', 0o600);
     try {
-      fs.writeFileSync(fd, json, 'utf8');
-      try { fs.fsyncSync(fd); } catch { /* 部分虚拟文件系统不支持 */ }
-    } finally {
-      fs.closeSync(fd);
-    }
-    try {
+      try {
+        fs.writeFileSync(fd, json, 'utf8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
       fs.renameSync(tmp, this.file);
-    } catch {
-      fs.copyFileSync(tmp, this.file);
+    } catch (err) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      throw err;
     }
-    try { fs.chmodSync(this.file, 0o600); } catch { /* Windows 上可能不支持 */ }
+  }
+
+  save(data = this.data) {
+    const nextUpdatedAt = nowMs();
+    const diskPayload = this.secrets.prepareForDisk({ ...data, updatedAt: nextUpdatedAt });
+    const json = JSON.stringify(diskPayload, null, 2);
+    this._writeFileAtomic(json);
+    this.data = data;
+    this.rev++;
+    this.data.updatedAt = nextUpdatedAt;
   }
 
   /** 只递增 rev（不写盘）：内存态变化（如日志）要反映到 /api/state 的 ETag 上 */

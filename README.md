@@ -154,7 +154,7 @@ docker compose pull && docker compose up -d
 
 | 容器内路径 | 宿主机路径（示例） | 权限 | 用途 |
 | --- | --- | --- | --- |
-| `/data` | `/vol1/1000/docker/anirss/data` | 读写 | `config.json`（连接、追番、媒体库预设、记录、日志）和 `subtitles/<补番 id>/` 外挂字幕库；配置损坏时同目录生成 `config.json.corrupt-*` |
+| `/data` | `/vol1/1000/docker/anirss/data` | 读写 | `config.json`（连接、追番、媒体库预设、记录、日志）、`sessions.json`、`.secret.key`（未提供外部密钥时生成）和 `subtitles/<补番 id>/` 外挂字幕库 |
 | qB 返回的 `savepath`（如 `/downloads`） | `/vol1/1000/downloads` | 只读即可 | 硬链接的源文件 |
 | 你在 AniRSS 里填的硬链接目标（如 `/media`） | `/vol1/1000/media` | 读写 | 应用在这里建 `Season n`，创建硬链接 |
 
@@ -187,7 +187,7 @@ docker compose pull && docker compose up -d
 
 - 镜像以 `node`（uid/gid 1000）运行；`/data`、媒体库等宿主机目录要给这个 uid 读写权限。
 - 容器自带健康检查（`GET /api/health`），`docker ps` 里状态显示 `(healthy)` 即正常；`curl http://<NAS-IP>:8777/api/health` 也能直接看。
-- 备份：停容器后打包 `data` 目录即可；`config.json` 里 qB 和代理密码是明文，「导出配置」不会带出密码。
+- 备份：停容器后备份 `data` 目录。使用本地 `.secret.key` 时，将它从数据归档中排除并单独备份。使用外部密钥时，单独备份对应的变量值或密钥文件。旧版备份可能仍含明文密码。
 - 升级：`docker compose pull && docker compose up -d`（或 `docker rm -f anirss` 后重新 `docker run`）。`/data` 是 bind mount，删容器不丢数据。
 - 卸载：`docker rm -f anirss` 只删容器，数据目录要自己删。
 
@@ -219,9 +219,9 @@ docker run -d --name anirss -p 8777:8777 -v "$PWD/data:/data" anirss:local
 
 - 配置与持久化会话存放在 `$TRIM_PKGVAR`（fnOS）、`$ANIRSS_DATA`（独立运行）或 `/data`（Docker），文件权限 `0600`（`config.json` 与 `sessions.json`）；管理员密码以带独立随机盐的 `scrypt` 哈希保存，不存明文。
 - **强制访问鉴权**：首次部署或旧版升级后打开网页设定管理员密码（映射公网前建议先在内网完成初始化，或通过 `ANIRSS_AUTH_USER` / `ANIRSS_AUTH_PASS` 预置）。支持在「设置 → 安全与访问控制」修改密码、注销全部设备、按需配置指定 IP/CIDR 免密白名单与可信反代（`ANIRSS_TRUST_PROXIES`）。
-- **忘记密码无损找回**：停服后运行 `node app/server/index.js --reset-auth`（Docker 下可 `docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`）重设管理员密码并吊销全部旧会话，**完整保留所有追番、补番与媒体库数据**。
+- **忘记密码无损找回**：停服后运行 `node app/server/index.js --reset-auth`（Docker 下可 `docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`）重设管理员密码并吊销全部旧会话，**完整保留所有追番、补番与媒体库数据**。如果使用外部密钥，重置进程也需要原密钥。Docker 部署的参数见 [使用指南](docs/USAGE.md#安全忘记密码与反向代理)。
 - **公网反代与升级兼容**：独立运行默认监听 `127.0.0.1`，fnOS 独立端口 18181 为 HTTP 入口；公网访问请经由反向代理启用 HTTPS（并建议对 `/api/cover/`、`/api/image` 关闭共享缓存）。当 qBittorrent 或代理连接目标变化时，保存/导入不会沿用旧密码；公网直连抓取会校验目标为公网地址。详情见 [docs/USAGE.md](docs/USAGE.md#安全忘记密码与反向代理)。
-- qBittorrent 和代理的密码当前仍存于本机配置文件中，「导出配置」不会带出任何密码、鉴权配置或会话。
+- **凭据静态加密与备份回滚**：落盘的 qBittorrent 与代理密码采用 AES-256-GCM 静态加密（旧版明文配置首次启动时自动原子迁移），加密密钥独立于管理员登录密码（`--reset-auth` 重置登录密码不影响凭据解密）。密钥优先读取 `ANIRSS_SECRET_KEY` 或 `ANIRSS_SECRET_KEY_FILE`，未配置且现有配置不含密文时在数据目录自动创建 `.secret.key`（类 Unix `0600`，Windows 受限访问权限）。缺钥、错钥或密文损坏时服务会显式报错退出并保留原文件。整目录备份请单独保管密钥；旧版本备份可能仍含明文密码，如需回滚到未支持加密的旧版本，请保留升级前的明文备份（或使用「导出配置」/ 清空加密密码字段后重填）。「导出配置」始终不会带出任何密码、鉴权配置或会话。
 
 ## 开发
 

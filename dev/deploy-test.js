@@ -339,9 +339,13 @@ async function runContract(spec) {
 
   const configPath = path.join(spec.dataDir, 'config.json');
   assert.ok(fs.existsSync(configPath), `退出后应落盘 ${configPath}`);
-  const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const onDiskRaw = fs.readFileSync(configPath, 'utf8');
+  assert.ok(!onDiskRaw.includes('"secret"'), '落盘 config.json 不得明文包含 qB 密码');
+  const onDisk = JSON.parse(onDiskRaw);
   assert.strictEqual(onDisk.qb.username, 'deploy-check', '退出后配置应已落盘');
-  ok('退出落盘');
+  assert.strictEqual(onDisk.qb.password.$anirssSecret, 1, '落盘 qB 密码应为静态加密信封');
+  assert.ok(fs.existsSync(path.join(spec.dataDir, '.secret.key')), '无外部密钥时应生成 .secret.key');
+  ok('退出落盘 · 凭据静态加密');
 
   const logAfterStop = tailFile(handle.serverLog, 6000);
   if (!IS_WIN) {
@@ -357,6 +361,7 @@ async function runContract(spec) {
     assert.strictEqual(againRes.status, 200, '重启后持久化会话应保持有效');
     const again = againRes.body;
     assert.strictEqual(again.qb.username, 'deploy-check', '重启后配置应保持');
+    assert.strictEqual(again.qb.hasPassword, true, '重启后加密凭据应正常解密');
     assert.strictEqual(again.app.version, VERSION);
     ok('重启后配置与会话保持');
   } finally {
@@ -545,7 +550,7 @@ async function runMigration() {
   fs.mkdirSync(legacy, { recursive: true });
   fs.writeFileSync(path.join(legacy, 'config.json'), JSON.stringify({
     version: 1,
-    qb: { baseUrl: 'http://127.0.0.1:18099', username: 'legacy-user', password: '', skipTlsVerify: false },
+    qb: { baseUrl: 'http://127.0.0.1:18099', username: 'legacy-user', password: 'legacy-plain-password', skipTlsVerify: false },
     subs: [],
     paths: [],
     bases: [],
@@ -572,10 +577,15 @@ async function runMigration() {
     await migClient.ensureAuthenticated({ username: 'admin', password: 'migration-pass-123' });
     const state = (await migClient.json('/api/state')).body;
     assert.strictEqual(state.qb.username, 'legacy-user', '应迁移旧配置');
+    assert.strictEqual(state.qb.hasPassword, true, '旧版明文密码迁移后应保持有效');
     const log = tailFile(proc.logPath, 8000);
     assert.match(log, /已从旧数据目录迁移/, '日志里应说明迁移来源');
-    assert.ok(fs.existsSync(path.join(dataDir, 'config.json')), '迁移后新目录应有 config.json');
-    return ['旧数据目录迁移', '迁移后配置生效'];
+    assert.match(log, /静态加密存储/, '日志里应说明明文凭据迁移');
+    const migratedRaw = fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8');
+    assert.ok(!migratedRaw.includes('legacy-plain-password'), '迁移后的 config.json 不得保留明文密码');
+    assert.strictEqual(JSON.parse(migratedRaw).qb.password.$anirssSecret, 1, '迁移后的 qB 密码应为密文');
+    assert.ok(fs.existsSync(path.join(dataDir, '.secret.key')), '迁移后应生成本地 .secret.key');
+    return ['旧数据目录迁移', '迁移后配置生效', '旧版明文凭据自动加密'];
   } finally {
     await stopDirect(proc, true);
   }

@@ -182,7 +182,7 @@ function sizeFields(src) {
 class Engine {
   /**
    * 始终取 store 的最新数据对象。
-   * store._normalize() 会整体替换 store.data（导入配置时也会调用），
+   * 配置变更提交后可能整体替换 store.data，
    * 这里不能缓存引用，否则导入后引擎会一直读写 normalize 之前的旧对象。
    */
   get data() {
@@ -302,12 +302,11 @@ class Engine {
     }
     const next = normalizeProxy(src, prev);
     const changed = JSON.stringify(next) !== JSON.stringify(prev);
-    this.data.proxy = next;
-    setProxy(next);
     if (changed) {
+      this.store.save({ ...this.data, proxy: next });
+      setProxy(next);
       this.coverCache.clear();
       this.imageCache.clear();
-      this.store.save();
       this.log('info', `网络代理设置已保存：${next.enabled && next.host ? proxyLabel(next) : '未启用'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
     }
     return { ...this.publicProxyConfig(), passwordCleared };
@@ -503,16 +502,13 @@ class Engine {
 
     const changed = nextBase !== qb.baseUrl || nextUser !== qb.username ||
       nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
-    qb.baseUrl = nextBase;
-    qb.username = nextUser;
-    qb.password = nextPass;
-    qb.skipTlsVerify = nextSkip;
+    const next = { ...qb, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
     if (changed) {
-      qb.verifiedAt = 0;
-      qb.lastTest = null;
+      next.verifiedAt = 0;
+      next.lastTest = null;
     }
+    this.store.save({ ...this.data, qb: next });
     this.resetQb();
-    this.store.save();
     this.log('info', `qBittorrent 连接设置已保存：${nextBase || '(未设置)'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
     return { ...this.publicQb(), passwordCleared };
   }
@@ -2163,7 +2159,7 @@ class Engine {
 
   /**
    * 导入配置：接受 /api/export 的导出文件，或直接是旧的 config.json。
-   * 站点、路径、追番、补番、代理会被覆盖；qBittorrent 与代理的密码保留本机现有值（导出文件里本来就没有）。
+   * 导入业务配置。qBittorrent 和代理目标一致时沿用本机密码。
    */
   importConfig(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -2175,14 +2171,16 @@ class Engine {
       throw badRequest('配置文件里没有可导入的配置项（站点 / 路径 / 追番 / 补番 / 连接 / 硬链接）', 'EMPTY_IMPORT');
     }
 
+    const next = { ...this.data };
     const counts = {};
     const passwordsCleared = { qb: false, proxy: false };
-    if (Array.isArray(src.bases)) { this.data.bases = src.bases; counts.bases = src.bases.length; }
-    if (Array.isArray(src.paths)) { this.data.paths = src.paths; counts.paths = src.paths.length; }
-    if (Array.isArray(src.subs)) { this.data.subs = src.subs; counts.subs = src.subs.length; }
-    if (Array.isArray(src.extras)) { this.data.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
+    if (Array.isArray(src.bases)) { next.bases = src.bases; counts.bases = src.bases.length; }
+    if (Array.isArray(src.paths)) { next.paths = src.paths; counts.paths = src.paths.length; }
+    if (Array.isArray(src.subs)) { next.subs = src.subs; counts.subs = src.subs.length; }
+    if (Array.isArray(src.extras)) { next.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
     if (src.qb && typeof src.qb === 'object') {
-      const qb = this.data.qb;
+      const qb = { ...next.qb };
+      next.qb = qb;
       const prevTarget = { baseUrl: qb.baseUrl, username: qb.username };
       const nextBaseUrl = src.qb.baseUrl ? normalizeBaseUrl(src.qb.baseUrl) : qb.baseUrl;
       const nextUsername = src.qb.username !== undefined ? String(src.qb.username || '').slice(0, 120) : qb.username;
@@ -2206,19 +2204,17 @@ class Engine {
       const keepPass = sameTarget ? prevProxy.password : '';
       if (!sameTarget && prevProxy.password) passwordsCleared.proxy = true;
       const incoming = Object.assign({}, src.proxy, { password: keepPass });
-      const nextProxy = normalizeProxy(incoming, prevProxy);
-      this.data.proxy = nextProxy;
-      setProxy(nextProxy); // 立即生效，别等到重启
+      next.proxy = normalizeProxy(incoming, prevProxy);
       counts.proxy = 1;
     }
     if (src.hardlink && typeof src.hardlink === 'object') {
-      this.extras.importHardlinkConfig(src.hardlink);
+      next.hardlink = this.extras.importedHardlinkConfig(src.hardlink);
       counts.hardlink = 1;
     }
 
-    this.store._normalize();
-    // 站点已内置：导入文件里的站点会被 _normalize 替换成内置站点，计数按替换后的来。
-    // 注意 this.data 是 getter，读的是 normalize 之后的新对象。
+    this.store.save(this.store.normalize(next));
+    if (counts.proxy) setProxy(this.data.proxy);
+    // 站点计数以归一化后的配置为准。
     if (src.bases !== undefined) counts.bases = this.data.bases.length;
     this.cache.clear();
     this.coverCache.clear();
@@ -2228,7 +2224,6 @@ class Engine {
     this.searchFeedCache.clear();
     // qB 连接信息可能整体换了一台机器，清掉旧客户端与状态缓存
     this.resetQb();
-    this.store.save();
     const clearedList = [];
     if (passwordsCleared.qb) clearedList.push('qBittorrent');
     if (passwordsCleared.proxy) clearedList.push('网络代理');

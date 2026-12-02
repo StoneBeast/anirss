@@ -979,7 +979,7 @@ async function runOfflineResetAuth(argv) {
   }
 
   const out = await auth.offlineResetPassword(newPassword, username);
-  console.log(`[anirss] 管理员密码已重置（用户：${out.username}），已吊销全部旧会话，现有追番与媒体库数据保持不变。`);
+  console.log(`[anirss] 管理员密码已重置（用户：${out.username}），已吊销全部旧会话，现有追番、媒体库与已加密凭据保持不变。`);
 }
 
 function createHttpServer(handler) {
@@ -997,6 +997,11 @@ async function start() {
   store = new Store(path.join(DATA_DIR, 'config.json'));
   engine = new Engine(store);
   auth = new AuthManager(store, { logger: (level, msg) => engine.log(level, msg) });
+  if (store.secretInfo && store.secretInfo.migratedFields.length) {
+    const fieldText = store.secretInfo.migratedFields.join('、');
+    console.log(`[anirss] 已将旧版明文凭据原子迁移为静态加密存储（${fieldText}）`);
+    engine.log('info', `已将旧版明文凭据迁移为静态加密存储（${fieldText}）`);
+  }
 
   if (process.argv.includes('--reset-auth')) {
     await runOfflineResetAuth(process.argv.slice(2));

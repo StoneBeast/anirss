@@ -128,11 +128,16 @@ fnOS 的目录浏览从「已授权目录」开始，可以直接进入单独授
 
 - **首次初始化与旧版升级**：新部署或旧版本升级后，访问 WebUI 会自动进入「首次设置管理员密码」页面（用户名默认 `admin`，密码至少 8 位）。旧版升级保留全部追番、补番与配置；等待初始化期间后台定时追番与硬链接巡检照常运行。自动化/Docker 部署可在首次启动前注入环境变量 `ANIRSS_AUTH_USER`、`ANIRSS_AUTH_PASS`（仅首次未初始化时生效，落盘哈希后可移除，不满足 8 位会报错退出）。
 - **配置损坏恢复**：数据目录的 `config.json` 无法读取或解析时，AniRSS 会停止启动并保留文件。恢复有效配置后再启动。仅管理员密码或鉴权记录损坏时，可以停服后通过离线命令重置。
+- **凭据静态加密、备份恢复与回滚**：
+  - 落盘的 `qb.password` 与 `proxy.password` 使用 AES-256-GCM 静态加密并绑定字段身份，与旧版明文字符串无歧义区分；旧版明文配置升级后首次启动会自动原子迁移为密文。
+  - **密钥来源与独立性**：加密密钥独立于管理员登录密码（忘记密码并通过 `--reset-auth` 重置后，已加密的 qB 与代理凭据仍可正常解密）。密钥按 `ANIRSS_SECRET_KEY`（64 位十六进制或 43/44 位 Base64）> `ANIRSS_SECRET_KEY_FILE`（独立挂载密钥文件，亦支持 32 字节原始二进制）> `<DATA_DIR>/.secret.key` 优先读取；仅当未提供外部密钥、本地无密钥且配置不含密文时才自动生成 `.secret.key`（类 Unix 下 `0600`，Windows 下仅授予当前用户与 `SYSTEM` 权限）。自动生成密钥要求数据所在文件系统支持硬链接。共享卷无法安全创建密钥时，使用外部密钥。
+  - **故障保护与恢复**：若配置文件包含密文但密钥缺失、密钥错误或密文损坏，AniRSS 会拒绝启动并完整保留原配置文件，绝不自动生成替代密钥、覆盖密文或将鉴权降级为匿名访问。整目录备份时请单独保管密钥（推荐使用外部 `ANIRSS_SECRET_KEY` / `ANIRSS_SECRET_KEY_FILE` 或将 `.secret.key` 另行安全保管），恢复时携带原密钥即可；若原密钥已永久遗失，可停服后将 `config.json` 中的加密密码字段手动清空为 `""`，启动后再重新填写连接密码（追番、补番、媒体库与管理员鉴权保持不变）。
+  - **旧备份与回滚旧版本**：旧版本生成的 `config.json` 备份仍可能包含明文密码，请妥善保管；加密后的 `config.json` 不能被不支持静态加密的旧版本直接读取，如需回滚旧版本，请使用升级前保留的明文 `config.json` 备份，或使用「导出配置」/ 清空加密密码字段后在旧版本中重新填写密码。
 - **持久化会话与防暴破**：勾选「记住此设备」后会话 30 天有效（7 天无交互过期，后台轮询不续期），升级镜像或重启 NAS 无需重新登录；连续输错 5 次密码触发按来源 IP 的 30 秒 / 2 分钟 / 10 分钟递进冷却。在「设置 → 安全与访问控制」可修改密码或一键「注销全部设备」。
 - **可选 IP / 网段免密白名单**：默认关闭；可在「设置 → 安全与访问控制」启用并填写单 IP 或 CIDR（如 `127.0.0.1`、`192.168.1.0/24`、`100.64.0.0/10`）。**切勿将反向代理服务器 IP 或整个 Docker 网桥（如 `172.17.0.0/16`）填入免密白名单**；即使命中免密，修改密码、免密白名单或可信反代仍需验证当前密码。免密会话点「退出」后会在当前浏览器会话内暂停自动免密，刷新仍停留在登录页，可随时点「使用当前网络免密进入」。
-- **忘记密码无损找回**：停服后执行离线重置命令即可重设密码并吊销旧会话，**所有追番、补番、下载记录、字幕库与连接配置完整保留**：
+- **忘记密码无损找回**：停服后执行离线重置命令即可重设密码并吊销旧会话，**所有追番、补番、下载记录、字幕库与连接配置完整保留**。若已使用外部密钥，重置进程须使用相同的密钥配置。
   - 本机：`ANIRSS_DATA=/你的数据目录 node app/server/index.js --reset-auth`（亦支持 `--password-file <受限文件>` 或 `--username <用户名>`）
-  - Docker（停掉旧容器后）：`docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`
+  - Docker（停掉旧容器后）：`docker run --rm -it -v /你的数据目录:/data stonebeast/anirss node app/server/index.js --reset-auth`。使用环境变量密钥时，在镜像名之前加 `-e ANIRSS_SECRET_KEY`，由当前 shell 传入已有变量。使用密钥文件时，同时传入 `-e ANIRSS_SECRET_KEY_FILE=/run/secrets/anirss.key` 和 `-v /原密钥文件:/run/secrets/anirss.key:ro`。
   - fnOS（SSH）：`ANIRSS_DATA=/var/apps/anirss/var /var/apps/nodejs_v24/target/bin/node /var/apps/anirss/target/server/index.js --reset-auth`
 - **反向代理配置**：群晖反代、Lucky、Nginx Proxy Manager、Tailscale Serve 等标准 TLS 终结反代（外部 `https://域名` 转发到内部 `http://ip:8777`）透传 `Host` 头即可直接登录使用。如需按真实客户端 IP 限流、启用反代后的免密白名单或让 Cookie 附加 `Secure`，请在「可信反向代理」或环境变量 `ANIRSS_TRUST_PROXIES` 中填入反代服务器 IP/CIDR，并在反代边界覆写 `X-Forwarded-For` / `X-Forwarded-Host` / `X-Forwarded-Proto`，同时对 `/api/cover/` 与 `/api/image` 禁用共享缓存。
 - **升级行为变更提醒**：

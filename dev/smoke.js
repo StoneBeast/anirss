@@ -803,14 +803,37 @@ async function securityLifecycleChecks() {
     await c1.ensureAuthenticated({ username: 'admin', password: 'init-pass-1234', remember: true });
     const addedPath = await c1.json('/api/paths', { method: 'POST', body: { name: '保留测试库', root: SEC_DATA, layout: '' } });
     assert.strictEqual(addedPath.status, 201);
+    const savedQb = await c1.json('/api/qb/config', {
+      method: 'PUT',
+      body: { baseUrl: 'http://127.0.0.1:18099', username: 'sec-qb', password: 'sec-qb-password-!@#', skipTlsVerify: false },
+    });
+    assert.strictEqual(savedQb.status, 200);
+    const savedProxy = await c1.json('/api/proxy', {
+      method: 'PUT',
+      body: { enabled: false, type: 'http', host: '127.0.0.1', port: 17890, username: 'sec-proxy', password: 'sec-proxy-password-!@#' },
+    });
+    assert.strictEqual(savedProxy.status, 200);
 
-    // 3) 持久化会话重启后保持有效
+    // 验证磁盘配置为 AES-256-GCM 密文且不含明文密码
+    const secCfgPath = path.join(SEC_DATA, 'config.json');
+    const secKeyPath = path.join(SEC_DATA, '.secret.key');
+    assert.ok(fs.existsSync(secKeyPath), '保存凭据后应在数据目录生成 .secret.key');
+    const diskRawAfterSave = fs.readFileSync(secCfgPath, 'utf8');
+    assert.ok(!diskRawAfterSave.includes('sec-qb-password-!@#'), 'config.json 不得明文保存 qB 密码');
+    assert.ok(!diskRawAfterSave.includes('sec-proxy-password-!@#'), 'config.json 不得明文保存代理密码');
+    const diskObjAfterSave = JSON.parse(diskRawAfterSave);
+    assert.strictEqual(diskObjAfterSave.qb.password.$anirssSecret, 1);
+    assert.strictEqual(diskObjAfterSave.proxy.password.$anirssSecret, 1);
+
+    // 3) 持久化会话与加密凭据重启后保持有效
     await stopChild(child);
     child = spawnSec();
     await waitUp();
     const afterRestart = await c1.json('/api/state');
     assert.strictEqual(afterRestart.status, 200, '重启后持久化会话应继续有效');
     assert.strictEqual(afterRestart.body.paths.length, 1);
+    assert.strictEqual(afterRestart.body.qb.hasPassword, true, '重启后加密 qB 凭据应正常加载');
+    assert.strictEqual(afterRestart.body.proxy.hasPassword, true, '重启后加密代理凭据应正常加载');
 
     // 4) 免密白名单：开启 -> 免密登录 -> 退出暂停自动免密 -> 主动免密重进 -> 删除白名单条目后原免密会话立即失效
     const secSave = await c1.json('/api/auth/security', {
@@ -906,6 +929,36 @@ async function securityLifecycleChecks() {
     assert.strictEqual(afterResetState.status, 200);
     assert.strictEqual(afterResetState.body.paths.length, 1, '离线重置密码不应损毁业务数据');
     assert.strictEqual(afterResetState.body.paths[0].name, '保留测试库');
+    assert.strictEqual(afterResetState.body.qb.hasPassword, true, '离线重置登录密码后加密 qB 凭据仍须保持有效');
+    assert.strictEqual(afterResetState.body.proxy.hasPassword, true, '离线重置登录密码后加密代理凭据仍须保持有效');
+
+    // 8.5) P1 缺钥与错钥启动必须 fail-fast 退出，保留原配置且不生成替代密钥；通过外部密钥环境变量可正常恢复
+    await stopChild(child);
+    const savedKeyHex = fs.readFileSync(secKeyPath, 'utf8').trim();
+    const cfgBeforeKeyLoss = fs.readFileSync(secCfgPath, 'utf8');
+    fs.unlinkSync(secKeyPath);
+
+    const missingKeyProc = spawnSec();
+    const missingKeyCode = await new Promise((resolve) => missingKeyProc.on('exit', resolve));
+    assert.notStrictEqual(missingKeyCode, 0, '缺少密钥时服务必须拒绝启动');
+    assert.strictEqual(fs.existsSync(secKeyPath), false, '缺钥失败时不得自动生成替代 .secret.key');
+    assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '缺钥失败时不得改写 config.json');
+
+    const wrongKeyProc = spawnSec({ ANIRSS_SECRET_KEY: 'a'.repeat(64) });
+    const wrongKeyCode = await new Promise((resolve) => wrongKeyProc.on('exit', resolve));
+    assert.notStrictEqual(wrongKeyCode, 0, '错误密钥时服务必须拒绝启动');
+    assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '错误密钥时不得改写 config.json');
+
+    // 通过 ANIRSS_SECRET_KEY 恢复启动
+    child = spawnSec({ ANIRSS_SECRET_KEY: savedKeyHex });
+    await waitUp();
+    assert.strictEqual(fs.existsSync(secKeyPath), false, '通过外部环境变量恢复时不应写入本地 .secret.key');
+    const afterKeyRestore = await c3.json('/api/state');
+    assert.strictEqual(afterKeyRestore.status, 200);
+    assert.strictEqual(afterKeyRestore.body.qb.hasPassword, true);
+    assert.strictEqual(afterKeyRestore.body.proxy.hasPassword, true);
+    // 放回 .secret.key 供后续鉴权损坏场景使用
+    fs.writeFileSync(secKeyPath, `${savedKeyHex}\n`, { mode: 0o600 });
 
     // 9) 鉴权状态损坏时禁止降级为匿名访问
     await stopChild(child);
@@ -1009,7 +1062,9 @@ async function main() {
     state = await api('/api/state');
     assert.strictEqual(state.qb.hasPassword, true);
     assert.strictEqual(state.qb.baseUrl, QB);
-    console.log('✓ qBittorrent 配置保存 / 密码不明文回传');
+    const qbDisk = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
+    assert.strictEqual(qbDisk.qb.password.$anirssSecret, 1, 'qB 密码落盘应为加密信封而非明文');
+    console.log('✓ qBittorrent 配置保存 / 密码不明文回传 / 静态加密落盘');
 
     const pathRes = await api('/api/paths', {
       method: 'POST',
