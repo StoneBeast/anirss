@@ -585,7 +585,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
   }
 
-  /** 追番弹窗草稿：切换页面时暂存，切回来再原样恢复 */
+  /** 切页时暂存追番草稿，手动打开对应表单时恢复。 */
   function captureSubModalDraft() {
     const form = $('#sub-form');
     if (!form || !S.modalDirty) return null;
@@ -3800,6 +3800,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     S.modalDirty = !!draft;
     clearTimeout(S.nameTimer);
     openModal(subFormHTML(values, mode, !!sub), 'sub');
+    if (draft) S.modalEdited = true;
     if (draft && S.nameTouched) setNameHint('使用自定义名称');
     updateSubUrlPreview();
     if (opts.example) fillSubExample(true);

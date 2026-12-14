@@ -97,8 +97,8 @@ async function main() {
   }
   async function page(name, length) {
     const hash = `#/${name}`;
-    check(`切换到 ${name}`, await waitFor(`location.hash === ${JSON.stringify(hash)
-    } && document.querySelector(\`#nav a[data-nav="${name}"]\`).classList.contains("active")`), true);
+    const active = `#nav a[data-nav="${name}"].active`;
+    check(`切换到 ${name}`, await waitFor(`location.hash === ${JSON.stringify(hash)} && !!document.querySelector('${active}')`), true);
     check('历史长度', (await snapshot()).length, length);
   }
   await click('#nav a[data-nav="subs"]');
@@ -122,11 +122,18 @@ async function main() {
   await evaluate('history.back()');
   await page('subs', length);
   await click('[data-action="open-sub"]');
+  await evaluate(`(() => {
+    const field = document.querySelector('#f-name');
+    field.value = '测试草稿';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
   await evaluate('history.back()');
   await page('overview', length);
   await evaluate('history.forward()');
   await page('subs', length);
   check('前进不恢复弹层', await evaluate('document.querySelectorAll("#modal-root > *, #drawer-root > *").length'), 0);
+  await click('[data-action="open-sub"]');
+  check('手动重开恢复草稿', await evaluate('document.querySelector("#f-name").value'), '测试草稿');
 
   console.log(failures === 0 ? `\n全部通过（${checks} 项）` : `\n失败 ${failures} 项`);
   await fetch(`${CDP}/json/close/${created.id}`).catch(() => {});
