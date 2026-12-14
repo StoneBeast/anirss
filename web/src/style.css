@@ -24,3 +24,16 @@ time,p { color:#536579 }
   nav { order:3; width:100% }
   section { padding:16px }
 }
+.secondary { background:transparent; color:inherit; border:1px solid #82939f }
+[data-theme=dark] { color-scheme:dark }
+[data-theme=dark] body { background:#101923; color:#e5edf8 }
+[data-theme=dark] :is(header, form, section) { background:#192635; border-color:#35475b }
+[data-theme=dark] :is(small,a) { color:#74e3cc }
+[data-theme=dark] :is(time,p) { color:#b3c3d6 }
+[data-theme=dark] [role=alert] { color:#ffafa9 }
+[data-theme=dark] .row { border-color:#35475b }
+@media(max-width:480px) {
+  header { gap:8px }
+  header button { padding:6px 9px; font-size:14px }
+  nav { gap:16px }
+}

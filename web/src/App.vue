@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import AppHeader from './AppHeader.vue'
 import { useSession } from './session'
 
 const session = useSession()
@@ -13,14 +14,7 @@ async function login() {
 </script>
 
 <template>
-  <header>
-    <strong>AniRSS <small>NEXT</small></strong>
-    <nav v-if="session.data">
-      <RouterLink to="/overview">总览</RouterLink>
-      <RouterLink to="/downloads">下载记录</RouterLink>
-    </nav>
-    <button v-if="session.auth?.authenticated" :disabled="session.busy" @click="session.sync('logout')">退出登录</button>
-  </header>
+  <AppHeader />
   <main>
     <p v-if="session.error" role="alert">{{ session.error }}</p>
     <template v-if="session.data">

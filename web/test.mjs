@@ -36,7 +36,13 @@ try {
   await page.getByRole('button',{name:'登录'}).click()
   const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   await title('总览')
+  const theme = page.locator('html')
+  const before = await theme.getAttribute('data-theme')
+  await page.locator('header .secondary').click()
+  const after = before === 'dark' ? 'light' : 'dark'
+  await expect(theme).toHaveAttribute('data-theme', after)
   await page.reload()
+  await expect(theme).toHaveAttribute('data-theme', after)
   await title('总览')
   await page.getByText('全部记录 →').click()
   await title('下载记录')
