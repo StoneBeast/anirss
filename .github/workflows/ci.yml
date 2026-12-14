@@ -1,22 +1,76 @@
 name: CI
 
-# 每次推到 main / PR 都会跑：代码风格、单元测试、烟测、性能自检、部署矩阵，并真的构建、
-# 启动一次 FPK 与 Docker 镜像，保证「风格统一」「能打包」「打得开」在合并前就被验证过。
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Push checks compare adjacent commits. A later docs push must not cancel a code check.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  scope:
+    name: 选择检查范围
+    runs-on: ubuntu-latest
+    outputs:
+      lint: ${{ steps.paths.outputs.lint }}
+      test: ${{ steps.paths.outputs.test }}
+      deploy: ${{ steps.paths.outputs.deploy }}
+      ui: ${{ steps.paths.outputs.ui }}
+      quick: ${{ steps.paths.outputs.quick }}
+      package: ${{ steps.paths.outputs.package }}
+      docker: ${{ steps.paths.outputs.docker }}
+      next: ${{ steps.paths.outputs.next }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 dev/test_ci_scope.py
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: python3 dev/ci_scope.py
+
+  next:
+    name: Next FPK 与 Chrome 网关测试
+    needs: scope
+    if: needs.scope.outputs.next == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix web
+      - run: npm --prefix web run build:next
+      - run: cd dist && sha256sum anirss-next-*.fpk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anirss-next-fpk
+          path: |
+            dist/anirss-next-*.fpk
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
   lint:
+    needs: scope
+    if: needs.scope.outputs.lint == 'true'
     name: 代码风格（Lint）
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +88,8 @@ jobs:
         run: npm run lint
 
   test:
+    needs: scope
+    if: needs.scope.outputs.test == 'true'
     name: 测试（Node ${{ matrix.node }}）
     runs-on: ubuntu-latest
     strategy:
@@ -58,9 +114,10 @@ jobs:
         run: node dev/perf-check.js
 
   deploy:
+    needs: scope
+    if: needs.scope.outputs.deploy == 'true'
     name: 部署矩阵（release / docker / FPK / 旧数据迁移）
     runs-on: ubuntu-latest
-    needs: test
     steps:
       - uses: actions/checkout@v4
 
@@ -78,10 +135,10 @@ jobs:
         run: node dev/deploy-test.js
 
   ui:
+    needs: scope
+    if: needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true'
     name: 浏览器交互（headless Chrome）
     runs-on: ubuntu-latest
-    needs: test
-    # 5 个交互脚本串行跑，实测约 3~4 分钟；超时给足余量
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -92,9 +149,18 @@ jobs:
 
       # run-ui.js 自己起演示数据、8777 实例和 headless Chrome，跑完回收
       - name: 交互用例
-        run: node dev/run-ui.js
+        env:
+          QUICK: ${{ needs.scope.outputs.quick }}
+        run: |
+          if [[ "$QUICK" == true ]]; then
+            node dev/run-ui.js --only ui-history-check,ui-modal-check,ui-subs-check
+          else
+            node dev/run-ui.js
+          fi
 
   package:
+    needs: scope
+    if: needs.scope.outputs.package == 'true'
     name: 构建 FPK
     runs-on: ubuntu-latest
     steps:
@@ -122,6 +188,8 @@ jobs:
           retention-days: 7
 
   docker:
+    needs: scope
+    if: needs.scope.outputs.docker == 'true'
     name: 镜像能构建也能跑
     runs-on: ubuntu-latest
     steps:

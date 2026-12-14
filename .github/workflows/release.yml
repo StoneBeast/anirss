@@ -53,9 +53,20 @@ jobs:
       - name: 部署矩阵（打包产物真跑）
         run: node dev/deploy-test.js
 
+  ui:
+    name: 发布前完整浏览器回归
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node dev/run-ui.js
+
   fpk:
     name: 构建并发布 FPK
-    needs: test
+    needs: [test, ui]
     runs-on: ubuntu-latest
     permissions:
       contents: write
