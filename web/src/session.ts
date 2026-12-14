@@ -63,5 +63,18 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  return { auth, data, busy, error, sync }
+  async function setEnabled(id: string, enabled: boolean) {
+    if (!data.value || busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      await request('subs/' + encodeURIComponent(id) + '/toggle', { enabled })
+      data.value = await request<Snapshot>('state')
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '无法更新追番状态，请刷新核对'
+    } finally {
+      busy.value = false
+    }
+  }
+  return { auth, data, busy, error, sync, setEnabled }
 })

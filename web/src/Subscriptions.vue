@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Snapshot } from './session'
+import { useSession, type Snapshot } from './session'
 
+const session = useSession()
 const props = defineProps<{ data: Snapshot }>()
 const query = ref('')
 const status = ref('all')
@@ -35,6 +36,10 @@ const results = computed(() => {
         <p v-if="sub.lastCheck?.ok === false">上次检查失败 · {{ sub.lastCheck.error }}</p>
         <p v-if="sub.enabled">下次检查 · {{ sub.nextCheckAt ? new Date(sub.nextCheckAt).toLocaleString() : '等待检查' }}</p>
       </div>
+      <button :class="{ secondary: sub.enabled }" :disabled="session.busy"
+        @click="session.setEnabled(sub.id, !sub.enabled)">
+        {{ sub.enabled ? '暂停' : '启用' }}
+      </button>
     </article>
   </section>
 </template>
