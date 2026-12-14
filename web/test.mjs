@@ -1,0 +1,64 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { preview } from 'vite'
+import { chromium, expect } from '@playwright/test'
+
+const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
+const password = 'Aa1!' + randomUUID()
+const backend = spawn(process.execPath, ['../app/server/index.js'], {
+  env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
+    ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:password },
+  stdio: ['ignore','pipe','inherit']
+})
+let server, browser, page
+try {
+  await new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => reject(Error('Server timeout')), 10000)
+    backend.stdout.on('data', chunk => {
+      if (chunk.toString().includes('listening on http://127.0.0.1:18778')) {
+        clearTimeout(timeout)
+        resolve()
+      }
+    })
+    backend.once('exit', () => { clearTimeout(timeout); reject(Error('Server exited')) })
+  })
+  server = await preview({preview:{proxy:{'/api/':{target:'http://127.0.0.1:18778'}}}})
+  browser = await chromium.launch({channel:'chrome'})
+  page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto(server.resolvedUrls.local[0])
+  await page.getByLabel('用户名').fill('admin')
+  await page.getByLabel('密码').fill(password)
+  await page.getByRole('button',{name:'登录'}).click()
+  const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
+  await title('总览')
+  await page.reload()
+  await title('总览')
+  await page.getByText('全部记录 →').click()
+  await title('下载记录')
+  await page.goBack()
+  await title('总览')
+  await page.goForward()
+  await title('下载记录')
+  await page.getByText('退出登录').click()
+  await title('登录 AniRSS')
+  await page.reload()
+  await title('登录 AniRSS')
+  console.log('PASS login, session, history, logout')
+} catch (error) {
+  if (page) console.log(await page.locator('body').innerText())
+  throw error
+} finally {
+  await browser?.close()
+  await server?.close()
+  if (backend.exitCode === null) {
+    const exit = once(backend,'exit')
+    backend.kill()
+    await exit
+  }
+  await rm(dir,{recursive:true,force:true,maxRetries:3})
+}
