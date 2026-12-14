@@ -18,14 +18,12 @@ export interface SubInput {
 }
 export interface Snapshot {
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
-  subs: {
+  subs: (SubInput & {
     id: string
-    name: string
-    enabled: boolean
     nextCheckAt?: number
     totalDownloads: number
     lastCheck?: { ok: boolean; error?: string } | null
-  }[]
+  })[]
   downloads: { title: string; createdAt: number; status: string }[]
 }
 
@@ -35,14 +33,14 @@ export const useSession = defineStore('session', () => {
   const busy = ref(false)
   const error = ref('')
 
-  async function request<T>(path: string, body?: object): Promise<T> {
+  async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
     const headers = new Headers()
     if (body) {
       headers.set('Content-Type', 'application/json')
       if (auth.value?.csrfToken) headers.set('X-CSRF-Token', auth.value.csrfToken)
     }
     const res = await fetch('./api/' + path, {
-      headers, method: body ? 'POST' : 'GET', cache: 'no-store',
+      headers, method, cache: 'no-store',
       body: JSON.stringify(body)
     })
     if (res.status === 401 || res.status === 503) {
@@ -85,12 +83,16 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  async function saveSub(input: SubInput) {
+  async function saveSub(input: SubInput, original?: Snapshot['subs'][number]) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     error.value = ''
     try {
-      const result = await request<{ warning?: string }>('subs', input)
+      const { url, ...settings } = input
+      const result = original
+        ? await request<{ warning?: string }>('subs/' + encodeURIComponent(original.id),
+          url === original.url ? settings : { ...settings, url, baseId: '', path: '' }, 'PUT')
+        : await request<{ warning?: string }>('subs', input)
       try {
         data.value = await request<Snapshot>('state')
         error.value = result.warning || ''

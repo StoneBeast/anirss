@@ -3,9 +3,9 @@ import { computed, ref } from 'vue'
 import { useSession, type Snapshot } from './session'
 
 import SubForm from './SubForm.vue'
-const adding = ref(false)
+const editor = ref<Snapshot['subs'][number] | null>()
 function saved() {
-  adding.value = false
+  editor.value = undefined
   query.value = ''
   status.value = 'all'
 }
@@ -25,9 +25,9 @@ const results = computed(() => {
 <template>
   <div class="row">
     <h1>追番</h1>
-    <button :disabled="session.busy" @click="adding = true">新增追番</button>
+    <button :disabled="session.busy" @click="editor = null">新增追番</button>
   </div>
-  <SubForm v-if="adding" @close="adding = false" @saved="saved" />
+  <SubForm v-if="editor !== undefined" :original="editor ?? undefined" @close="editor = undefined" @saved="saved" />
   <section>
     <div class="filters">
       <input v-model="query" type="search" aria-label="搜索追番" placeholder="按名称搜索">
@@ -47,6 +47,7 @@ const results = computed(() => {
         <p v-if="sub.lastCheck?.ok === false">上次检查失败 · {{ sub.lastCheck.error }}</p>
         <p v-if="sub.enabled">下次检查 · {{ sub.nextCheckAt ? new Date(sub.nextCheckAt).toLocaleString() : '等待检查' }}</p>
       </div>
+      <button class="secondary" :disabled="session.busy" @click="editor = sub">编辑</button>
       <button :class="{ secondary: sub.enabled }" :disabled="session.busy"
         @click="session.setEnabled(sub.id, !sub.enabled)">
         {{ sub.enabled ? '暂停' : '启用' }}
