@@ -57,7 +57,7 @@ export const useSession = defineStore('session', () => {
     return result
   }
 
-  async function sync(action?: 'login' | 'logout', credentials?: object) {
+  async function sync(action?: 'setup' | 'login' | 'logout', credentials?: object) {
     if (busy.value) return
     busy.value = true
     error.value = ''

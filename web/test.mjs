@@ -30,7 +30,7 @@ rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
 const backend = spawn(process.execPath, ['../app/server/index.js'], {
   env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
-    ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:password },
+    ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
   stdio: ['ignore','pipe','inherit']
 })
 let server, browser, page
@@ -50,6 +50,14 @@ try {
   page = await browser.newPage()
   page.setDefaultTimeout(5000)
   await page.goto(server.resolvedUrls.local[0])
+  await page.getByLabel('用户名').fill('admin')
+  await page.getByLabel('密码', {exact:true}).fill(password)
+  await page.getByLabel('确认密码').fill('mismatch')
+  await page.getByText('创建管理员').click()
+  await expect(page.getByRole('alert')).toHaveText('两次密码不一致')
+  await page.getByLabel('确认密码').fill(password)
+  await page.getByText('创建管理员').click()
+  await page.getByText('退出登录').click()
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'登录'}).click()
