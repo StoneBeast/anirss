@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { useSession, type Site } from './session'
+import { useSession, type Site, type SubPreset } from './session'
 
 const props = defineProps<{ sites: Site[] }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; pick: [preset: SubPreset] }>()
 const session = useSession()
 const dialog = ref<HTMLDialogElement>()
 const query = ref('')
@@ -12,6 +12,16 @@ const result = ref<Awaited<ReturnType<typeof session.search>>>()
 const error = ref('')
 const pending = ref(false)
 let controller: AbortController | undefined
+
+function pick(title: string, bangumiId: string, subgroupid: string) {
+  const source = result.value
+  if (!source) return
+  emit('pick', {
+    name: title,
+    baseId: source.baseId,
+    path: 'RSS/Bangumi?' + new URLSearchParams({ bangumiId, subgroupid })
+  })
+}
 
 function reset() {
   controller?.abort()
@@ -59,7 +69,12 @@ async function search() {
       <article v-for="show in result?.results" :key="show.bangumiId">
         <h3>{{ show.title || '番剧 ' + show.bangumiId }}</h3>
         <p v-if="!show.subgroups.length">暂无字幕组</p>
-        <span v-for="group in show.subgroups" :key="group.id">{{ group.name }} </span>
+        <button v-for="group in show.subgroups" :key="group.id" class="secondary"
+          @click="pick(show.title, show.bangumiId, group.id)">
+          {{ group.name }}
+          <small v-if="group.episodeCount"> · {{ group.episodeCount }} 集</small>
+          <small v-else-if="group.matched"> · 匹配 {{ group.matched }} 条</small>
+        </button>
       </article>
     </section>
   </dialog>
@@ -71,5 +86,6 @@ section { margin:0; overflow-wrap:anywhere }
 .close { float:right }
 form { border:0; margin:0; padding:0; max-width:none }
 select { display:block; width:100%; padding:9px; margin:6px 0 12px; border-radius:9px; font:inherit }
+article button { margin:0 8px 8px 0 }
 article { border-top:1px solid #82939f66; margin-top:18px }
 </style>

@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { useSession, type Snapshot } from './session'
+import { useSession, type Snapshot, type SubPreset } from './session'
 
 const emit = defineEmits<{ close: []; saved: [] }>()
 const session = useSession()
 const dialog = ref<HTMLDialogElement>()
-const { original } = defineProps<{ original?: Snapshot['subs'][number] }>()
+const { original, preset } = defineProps<{ preset?: SubPreset; original?: Snapshot['subs'][number] }>()
 const form = reactive(original ? {
   baseId: original.baseId, path: original.path,
   name: original.name, url: original.url, include: original.include, exclude: original.exclude,
   intervalMin: original.intervalMin, maxPerCheck: original.maxPerCheck, enabled: original.enabled
 } : {
-  baseId: '', path: '', name: '', url: '', include: '', exclude: '', intervalMin: 10, maxPerCheck: 5, enabled: true
+  baseId: '', path: '', name: '', url: '', include: '', exclude: '', intervalMin: 10, maxPerCheck: 5, enabled: true,
+  ...preset
 })
 const error = ref('')
 onMounted(() => dialog.value?.showModal())

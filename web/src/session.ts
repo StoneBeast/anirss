@@ -19,6 +19,7 @@ export interface SubInput {
   maxPerCheck: number
   enabled: boolean
 }
+export type SubPreset = Pick<SubInput, 'name' | 'baseId' | 'path'>
 export interface Snapshot {
   bases: Site[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
