@@ -556,7 +556,7 @@ async function main() {
   await ev("location.hash = '#/subs'");
   await sleep(700);
 
-  // 8i. 追番弹窗草稿：切页回来要原样恢复
+  // 8i. 切页不自动打开追番弹窗，手动重开时恢复草稿
   await click('[data-action="open-sub"]', 700);
   await setValue('#f-name', '切页弹窗追番');
   await setValue('#f-path', 'RSS/Bangumi?bangumiId=987654&subgroupid=1');
@@ -565,6 +565,8 @@ async function main() {
   await sleep(900);
   await ev("location.hash = '#/subs'");
   await sleep(1300);
+  ok('切页回来不自动弹出追番表单', await ev("!document.querySelector('#sub-form')"));
+  await click('[data-action="open-sub"]', 700);
   const modalDraft = await ev(`(() => ({
     open: !!document.querySelector('#sub-form'),
     name: document.querySelector('#f-name') ? document.querySelector('#f-name').value : '',
