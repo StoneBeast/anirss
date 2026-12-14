@@ -9,7 +9,14 @@ interface Auth {
 }
 export interface Snapshot {
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
-  subs: { id: string; name: string; enabled: boolean; nextCheckAt?: number }[]
+  subs: {
+    id: string
+    name: string
+    enabled: boolean
+    nextCheckAt?: number
+    totalDownloads: number
+    lastCheck?: { ok: boolean; error?: string } | null
+  }[]
   downloads: { title: string; createdAt: number; status: string }[]
 }
 

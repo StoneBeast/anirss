@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -9,9 +10,15 @@ import { chromium, expect } from '@playwright/test'
 
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
+const rss = createServer((_req, res) => {
+  res.setHeader('Content-Type', 'application/rss+xml')
+  res.end('<rss version="2.0"><channel><title>Demo</title></channel></rss>')
+})
+rss.listen(0, '127.0.0.1')
+await once(rss, 'listening')
 const backend = spawn(process.execPath, ['../app/server/index.js'], {
   env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
-    ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:password },
+    ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:password },
   stdio: ['ignore','pipe','inherit']
 })
 let server, browser, page
@@ -50,6 +57,24 @@ try {
   await title('总览')
   await page.goForward()
   await title('下载记录')
+  await page.getByRole('link', {name:'追番'}).click()
+  await expect(page.getByText('暂无追番')).toBeVisible()
+  const auth = await (await page.request.get(server.resolvedUrls.local[0] + 'api/auth/status')).json()
+  const created = await page.request.post(server.resolvedUrls.local[0] + 'api/subs', {
+    headers: { 'X-CSRF-Token': auth.csrfToken },
+    data: { name:'Demo 追番', url:'http://127.0.0.1:' + rss.address().port + '/feed', enabled:false }
+  })
+  if (!created.ok()) throw Error(await created.text())
+  await page.getByText('刷新数据').click()
+  await title('Demo 追番')
+  const search = page.getByLabel('搜索追番')
+  await search.fill('missing')
+  await expect(page.locator('article')).toHaveCount(0)
+  await search.fill('demo')
+  await page.getByLabel('追番状态').selectOption('enabled')
+  await expect(page.locator('article')).toHaveCount(0)
+  await page.getByLabel('追番状态').selectOption('paused')
+  await title('Demo 追番')
   await page.getByText('退出登录').click()
   await title('登录 AniRSS')
   await page.reload()
@@ -59,6 +84,7 @@ try {
   if (page) console.log(await page.locator('body').innerText())
   throw error
 } finally {
+  rss.close()
   await browser?.close()
   await server?.close()
   if (backend.exitCode === null) {

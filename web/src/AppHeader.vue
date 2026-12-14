@@ -20,6 +20,7 @@ function toggleTheme() {
     <strong>AniRSS <small>NEXT</small></strong>
     <nav v-if="session.data" aria-label="主导航">
       <RouterLink to="/overview">总览</RouterLink>
+      <RouterLink to="/subs">追番</RouterLink>
       <RouterLink to="/downloads">下载记录</RouterLink>
     </nav>
     <button class="secondary" @click="toggleTheme">{{ dark ? '浅色' : '深色' }}</button>
