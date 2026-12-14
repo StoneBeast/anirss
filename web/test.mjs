@@ -28,7 +28,8 @@ const rss = createServer((_req, res) => {
 })
 rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
-const backend = spawn(process.execPath, ['../app/server/index.js'], {
+const packaged = process.env.NEXT_PACKAGED_SERVER
+const backend = spawn(process.execPath, [packaged || '../app/server/index.js'], {
   env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
   stdio: ['ignore','pipe','inherit']
@@ -45,11 +46,17 @@ try {
     })
     backend.once('exit', () => { clearTimeout(timeout); reject(Error('Server exited')) })
   })
-  server = await preview({preview:{proxy:{'/api/':{target:'http://127.0.0.1:18778'}}}})
+  if (!packaged) server = await preview({preview:{proxy:{'/api/':{target:'http://127.0.0.1:18778'}}}})
   browser = await chromium.launch({channel:'chrome'})
   page = await browser.newPage()
   page.setDefaultTimeout(5000)
-  await page.goto(server.resolvedUrls.local[0])
+  const root = 'http://127.0.0.1:18778/'
+  const baseUrl = packaged ? root + 'app/anirss-next/' : server.resolvedUrls.local[0]
+  if (packaged) {
+    await page.goto(root)
+    await expect(page.getByText('创建管理员')).toBeVisible()
+  }
+  await page.goto(baseUrl)
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', {exact:true}).fill(password)
   await page.getByLabel('确认密码').fill('mismatch')
@@ -63,6 +70,11 @@ try {
   await page.getByRole('button',{name:'登录'}).click()
   const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   await title('总览')
+  if (packaged) {
+    const cookies = await page.context().cookies()
+    expect(cookies.some(c => c.name === 'anirss_next_sid')).toBeTruthy()
+    expect(cookies.some(c => c.name === 'anirss_sid')).toBeFalsy()
+  }
   const theme = page.locator('html')
   const before = await theme.getAttribute('data-theme')
   await page.locator('header .secondary').click()
@@ -79,7 +91,7 @@ try {
   await title('下载记录')
   await page.getByRole('link', {name:'追番'}).click()
   await expect(page.getByText('暂无追番')).toBeVisible()
-  const api = server.resolvedUrls.local[0] + 'api/'
+  const api = baseUrl + 'api/'
   const { csrfToken } = await (await page.request.get(api + 'auth/status')).json()
   const response = await page.request.post(api + 'bases', {
     headers: { 'X-CSRF-Token': csrfToken },

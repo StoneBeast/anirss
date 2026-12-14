@@ -10,6 +10,14 @@
 
 请使用空数据或演示数据。后端仍会执行启用的任务，不要复制生产配置。与其他本地实例并行使用时建议使用独立浏览器配置文件，避免同主机的会话 Cookie 相互覆盖。
 
+## Next 测试包
+
+在 web 目录运行 `npm run build:next`。需要 Python 3.12、Node 24 和 Chrome。
+输出为仓库 dist 目录下的 anirss-next-2.0.1.fpk。升级测试时使用
+`npm run build:next -- --version 2.0.2` 递增版本。脚本在临时目录组装，检查包内容后启动解包服务，
+用 Chrome 测试直连入口及 /app/anirss-next/ 路径。测试通过后才替换输出文件。
+独立账号 anirss-next，端口 18183，首次安装只使用新数据。没有禁用下载引擎，请勿导入生产任务。
+
 ## 验证
 
 npm test 会运行 vue-tsc、Vite 构建和 Playwright 测试。需要已安装的 Chrome，测试使用临时目录、随机管理员密码和独立端口 18778 与 4173。
