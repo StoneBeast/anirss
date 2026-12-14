@@ -1,0 +1,28 @@
+{
+  "name": "anirss-next-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "npm run build && node test.mjs",
+    "runtime": "node -p process.execPath",
+    "server": "node server.mjs"
+  },
+  "dependencies": {
+    "pinia": "^3.0.4",
+    "vue": "^3.5.47",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@playwright/test": "^1.66.0",
+    "vitest": "^5.1.2",
+    "@vue/test-utils": "^2.6.0",
+    "typescript": "^5.9.3",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "vue-tsc": "^3.4.1",
+    "vite": "^8.4.3"
+  }
+}
