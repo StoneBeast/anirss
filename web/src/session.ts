@@ -33,14 +33,14 @@ export const useSession = defineStore('session', () => {
   const busy = ref(false)
   const error = ref('')
 
-  async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
+  async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal): Promise<T> {
     const headers = new Headers()
     if (body) {
       headers.set('Content-Type', 'application/json')
       if (auth.value?.csrfToken) headers.set('X-CSRF-Token', auth.value.csrfToken)
     }
     const res = await fetch('./api/' + path, {
-      headers, method, cache: 'no-store',
+      headers, method, signal, cache: 'no-store',
       body: JSON.stringify(body)
     })
     if (res.status === 401 || res.status === 503) {
@@ -103,5 +103,13 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub }
+  function preview(id: string, signal: AbortSignal) {
+    return request<{
+      total: number
+      matched: number
+      truncated: boolean
+      items: { title: string; matched: boolean }[]
+    }>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview }
 })

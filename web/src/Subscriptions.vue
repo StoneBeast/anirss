@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import { useSession, type Snapshot } from './session'
 
 import SubForm from './SubForm.vue'
+import SubPreview from './SubPreview.vue'
+const preview = ref<Snapshot['subs'][number]>()
 const editor = ref<Snapshot['subs'][number] | null>()
 function saved() {
   editor.value = undefined
@@ -27,6 +29,7 @@ const results = computed(() => {
     <h1>追番</h1>
     <button :disabled="session.busy" @click="editor = null">新增追番</button>
   </div>
+  <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
   <SubForm v-if="editor !== undefined" :original="editor ?? undefined" @close="editor = undefined" @saved="saved" />
   <section>
     <div class="filters">
@@ -47,6 +50,7 @@ const results = computed(() => {
         <p v-if="sub.lastCheck?.ok === false">上次检查失败 · {{ sub.lastCheck.error }}</p>
         <p v-if="sub.enabled">下次检查 · {{ sub.nextCheckAt ? new Date(sub.nextCheckAt).toLocaleString() : '等待检查' }}</p>
       </div>
+      <button class="secondary" @click="preview = sub">预览</button>
       <button class="secondary" :disabled="session.busy" @click="editor = sub">编辑</button>
       <button :class="{ secondary: sub.enabled }" :disabled="session.busy"
         @click="session.setEnabled(sub.id, !sub.enabled)">
