@@ -59,13 +59,11 @@ try {
   await title('下载记录')
   await page.getByRole('link', {name:'追番'}).click()
   await expect(page.getByText('暂无追番')).toBeVisible()
-  const auth = await (await page.request.get(server.resolvedUrls.local[0] + 'api/auth/status')).json()
-  const created = await page.request.post(server.resolvedUrls.local[0] + 'api/subs', {
-    headers: { 'X-CSRF-Token': auth.csrfToken },
-    data: { name:'Demo 追番', url:'http://127.0.0.1:' + rss.address().port + '/feed', enabled:false }
-  })
-  if (!created.ok()) throw Error(await created.text())
-  await page.getByText('刷新数据').click()
+  await page.getByText('新增追番').click()
+  await page.getByLabel('追番名称').fill('Demo 追番')
+  await page.getByLabel('完整 RSS 地址').fill('http://127.0.0.1:' + rss.address().port + '/feed')
+  await page.getByLabel('启用自动检查').uncheck()
+  await page.getByText('保存').click()
   await title('Demo 追番')
   const search = page.getByLabel('搜索追番')
   await search.fill('missing')

@@ -7,6 +7,15 @@ interface Auth {
   csrfToken?: string
   corrupt?: boolean
 }
+export interface SubInput {
+  name: string
+  url: string
+  include: string
+  exclude: string
+  intervalMin: number
+  maxPerCheck: number
+  enabled: boolean
+}
 export interface Snapshot {
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
   subs: {
@@ -76,5 +85,21 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  return { auth, data, busy, error, sync, setEnabled }
+  async function saveSub(input: SubInput) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      const result = await request<{ warning?: string }>('subs', input)
+      try {
+        data.value = await request<Snapshot>('state')
+        error.value = result.warning || ''
+      } catch {
+        error.value = '已保存，请刷新列表'
+      }
+    } finally {
+      busy.value = false
+    }
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub }
 })

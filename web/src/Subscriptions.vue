@@ -2,6 +2,13 @@
 import { computed, ref } from 'vue'
 import { useSession, type Snapshot } from './session'
 
+import SubForm from './SubForm.vue'
+const adding = ref(false)
+function saved() {
+  adding.value = false
+  query.value = ''
+  status.value = 'all'
+}
 const session = useSession()
 const props = defineProps<{ data: Snapshot }>()
 const query = ref('')
@@ -16,7 +23,11 @@ const results = computed(() => {
 </script>
 
 <template>
-  <h1>追番</h1>
+  <div class="row">
+    <h1>追番</h1>
+    <button :disabled="session.busy" @click="adding = true">新增追番</button>
+  </div>
+  <SubForm v-if="adding" @close="adding = false" @saved="saved" />
   <section>
     <div class="filters">
       <input v-model="query" type="search" aria-label="搜索追番" placeholder="按名称搜索">
