@@ -1,0 +1,60 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+interface Auth {
+  initialized: boolean
+  authenticated: boolean
+  csrfToken?: string
+  corrupt?: boolean
+}
+export interface Snapshot {
+  stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
+  subs: { id: string; name: string; enabled: boolean; nextCheckAt?: number }[]
+  downloads: { title: string; createdAt: number; status: string }[]
+}
+
+export const useSession = defineStore('session', () => {
+  const auth = ref<Auth>()
+  const data = ref<Snapshot>()
+  const busy = ref(false)
+  const error = ref('')
+
+  async function request<T>(path: string, body?: object): Promise<T> {
+    const headers = new Headers()
+    if (body) {
+      headers.set('Content-Type', 'application/json')
+      if (auth.value?.csrfToken) headers.set('X-CSRF-Token', auth.value.csrfToken)
+    }
+    const res = await fetch('./api/' + path, {
+      headers, method: body ? 'POST' : 'GET', cache: 'no-store',
+      body: JSON.stringify(body)
+    })
+    if (res.status === 401 || res.status === 503) {
+      data.value = undefined
+      auth.value = { initialized: true, authenticated: false }
+    }
+    const result = await res.json()
+    if (!res.ok) throw new Error(result.error || '请求失败')
+    return result
+  }
+
+  async function sync(action?: 'login' | 'logout', credentials?: object) {
+    if (busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      if (action) await request('auth/' + action, credentials ?? {})
+      if (action === 'logout') {
+        data.value = undefined
+        auth.value = undefined
+      }
+      auth.value = await request<Auth>('auth/status')
+      data.value = auth.value.authenticated ? await request<Snapshot>('state') : undefined
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '无法连接服务'
+    } finally {
+      busy.value = false
+    }
+  }
+  return { auth, data, busy, error, sync }
+})
