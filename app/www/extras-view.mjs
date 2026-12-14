@@ -68,11 +68,41 @@ function hardlinkRowHTML(x) {
   return `<div class="extra-hl ${cls}">${icon('link', 14)}<span class="extra-hl-state">${esc(state)}</span></div>`;
 }
 
-function extraCardHTML(x) {
+function extraDisplay(x) {
   const qb = x.qb;
   const progress = Number(qb?.progress) || 0;
   const pct = Math.max(0, Math.min(progress >= 0.9999 ? 100 : 99, Math.round(progress * 100)));
   const state = qb?.state || (x.paused ? 'pausedDL' : '');
+  const badge = `<span class="badge ${x.ok ? qbStateBadge(state) : 'red'}">${x.ok ? esc(qbStateText(state)) : '提交失败'}</span>`;
+  return { pct, badge, state };
+}
+
+export function overviewExtras(extras) {
+  const rows = extras.slice(0, 5).map((x) => {
+    const { pct, badge } = extraDisplay(x);
+    return `<div class="next-item">
+      <div style="flex:1;min-width:0">
+        <div class="t-title" title="${esc(x.name)}">${esc(x.name)}</div>
+        ${x.ok && x.qb ? `<div class="extra-progress"><div class="progress" role="progressbar" aria-label="下载进度" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>${pct}%</div>` : ''}
+      </div>
+      <span class="t-time">${relTime(x.createdAt)}</span>${badge}
+    </div>`;
+  });
+  return `<section class="card">
+    <div class="card-head">
+      <div class="card-title">最近补番</div>
+      <button class="btn extra-refresh" type="button" data-action="extras-status" aria-label="刷新补番状态" title="刷新补番状态">${icon('refresh')}</button>
+      <a class="card-link" href="#/extras">全部补番 ${icon('chevron-right')}</a>
+    </div>
+    <div class="card-body" style="padding-top:10px">
+      ${rows.join('') || '<div class="qb-empty">暂无补番记录，可在补番页添加磁力链接或种子文件。</div>'}
+    </div>
+  </section>`;
+}
+
+function extraCardHTML(x) {
+  const qb = x.qb;
+  const { pct, badge, state } = extraDisplay(x);
   const h = x.hardlink;
   const details = [
     ['来源', x.source === 'file' ? '种子文件' : '磁力链接'],
@@ -91,7 +121,7 @@ function extraCardHTML(x) {
       <div class="extra-title-row">
         <h3 class="extra-name">${esc(x.name)}</h3>
         ${x.episodeLabel ? `<span class="extra-episode">${esc(x.episodeLabel)}</span>` : ''}
-        <span class="badge ${x.ok ? qbStateBadge(state) : 'red'}">${x.ok ? esc(qbStateText(state)) : '提交失败'}</span>
+        ${badge}
       </div>
       <div class="extra-status">
         ${x.ok && qb && pct < 100 ? `<div class="extra-progress"><div class="progress" role="progressbar" aria-label="下载进度" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div><span>${pct}%${qb.dlspeed ? ` · ${fmtSpeed(qb.dlspeed)}` : ''}</span></div>` : ''}

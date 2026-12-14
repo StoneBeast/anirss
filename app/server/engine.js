@@ -2149,7 +2149,7 @@ class Engine {
       bases: this.data.bases.map((b) => ({ ...b })),
       paths: this.data.paths.map((p) => ({ ...p })),
       subs: this.data.subs.map((s) => this.publicSub(s)),
-      extras: this.extras.extrasPublic(200),
+      extras: this.extras.extrasPublic(),
       stats: this.stats(),
       downloads,
       logs: this.data.logs.slice(0, 80),

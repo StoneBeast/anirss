@@ -1,5 +1,5 @@
 import { esc, fmtBytes, fmtDate, fmtSpeed, icon, pageHeader, relTime, untilTime } from './ui.mjs';
-import { extraFormHTML, extraSettingsHTML, viewExtras } from './extras-view.mjs';
+import { extraFormHTML, extraSettingsHTML, overviewExtras, viewExtras } from './extras-view.mjs';
 import { authGateHTML, recoveryCodeModalHTML, recoveryCodeSectionHTML, securityCardHTML } from './auth-view.mjs';
 import { createMediaLibrary } from './media-library.mjs';
 import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths, previewLibraryFields, seriesOptions } from './library-fields.mjs';
@@ -799,9 +799,13 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     const d = S.data;
     const st = d.stats;
     const verified = !!((d.qb.lastTest && d.qb.lastTest.ok) || d.qb.verifiedAt);
+    const extras = d.extras || [];
+    const abnormal = (x) => !x.ok || /error|missing/i.test(x.qb?.state || '');
+    const failedExtras = extras.filter(abnormal).length;
+    const completed = extras.filter((x) => !abnormal(x) && x.qb?.progress >= 0.9999).length;
     const summary = st.subs
       ? st.enabled ? `${fmtCount(st.enabled)} 个追番已启用自动检查` : '当前没有启用的追番。'
-      : '添加第一个追番，开始自动检查 RSS。';
+      : extras.length ? '暂无自动追番，补番任务可在下方查看。' : '添加第一个追番，开始自动检查 RSS。';
     const recent = (d.downloads || []).slice(0, 6);
     const upcoming = d.subs
       .filter((s) => s.enabled)
@@ -818,44 +822,46 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       ${renderSetup(verified)}
 
       <section class="stats">
-        ${statCard('rss', 'hue-blue', st.subs, '追番总数', `${st.enabled} 个启用`)}
-        ${statCard('download', 'hue-green', st.downloadsToday, '今日提交', `累计 ${st.downloadsTotal}`)}
-        ${statCard('clock', 'hue-amber', st.due, '待检查', '每 15 秒扫描一次')}
-        ${statCard('alert', 'hue-red', st.failed, '失败记录', st.pending ? `${st.pending} 条提交中` : '可在下载记录重试')}
+        ${statCard('rss', 'hue-blue', st.subs, '追番总数', `${st.enabled} 启用 · ${st.due} 待检查`)}
+        ${statCard('nav-extras', 'hue-amber', extras.length, '补番总数', `${completed} 已下载 · ${failedExtras} 异常`)}
+        ${statCard('download', 'hue-green', st.downloadsToday, '今日追番提交', `累计成功 ${st.downloadsTotal}`)}
+        ${statCard('alert', st.failed ? 'hue-red' : 'hue-green', st.failed, '追番提交失败', st.pending ? `${st.pending} 条提交中` : st.failed ? '可在下载记录重试' : '暂无失败记录')}
       </section>
 
       <div class="layout-2">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">最近下载</div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">最近追番下载</div>
+              </div>
+              <a class="card-link" href="#/downloads">全部记录 ${icon('chevron-right')}</a>
             </div>
-            <a class="card-link" href="#/downloads">全部记录 ${icon('chevron-right')}</a>
+            <div class="card-body" style="padding-top:10px">
+              ${recent.length ? `
+                <div class="table-wrap">
+                  <table class="table recent-table">
+                    <thead><tr><th>条目</th><th>时间</th><th>状态</th></tr></thead>
+                    <tbody>${recent.map((x) => `
+                      <tr>
+                        <td><div class="t-title" title="${esc(x.title)}">${x.episodeLabel ? `<span class="chip accent t-ep">${esc(x.episodeLabel)}</span> ` : ''}${esc(x.title)}</div><div class="t-sub">${esc(x.savePath || 'qBittorrent 默认路径')}</div></td>
+                        <td class="t-time">${relTime(x.createdAt)}</td>
+                        <td>${downloadBadge(x.status)}</td>
+                      </tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>` : `
+                <div class="qb-empty">还没有下载记录。添加追番后，匹配到的新条目会自动出现在这里。</div>`}
+            </div>
           </div>
-          <div class="card-body" style="padding-top:10px">
-            ${recent.length ? `
-              <div class="table-wrap">
-                <table class="table recent-table">
-                  <thead><tr><th>条目</th><th>时间</th><th>状态</th></tr></thead>
-                  <tbody>${recent.map((x) => `
-                    <tr>
-                      <td><div class="t-title" title="${esc(x.title)}">${x.episodeLabel ? `<span class="chip accent t-ep">${esc(x.episodeLabel)}</span> ` : ''}${esc(x.title)}</div><div class="t-sub">${esc(x.savePath || 'qBittorrent 默认路径')}</div></td>
-                      <td class="t-time">${relTime(x.createdAt)}</td>
-                      <td>${downloadBadge(x.status)}</td>
-                    </tr>`).join('')}
-                  </tbody>
-                </table>
-              </div>` : `
-              <div class="qb-empty">还没有下载记录。添加追番后，匹配到的新条目会自动出现在这里。</div>`}
-          </div>
+          ${overviewExtras(extras)}
         </div>
-
         <div class="stack">
           ${qbCardHTML()}
           <div class="card">
             <div class="card-head">
               <div>
-                <div class="card-title">接下来</div>
+                <div class="card-title">下次追番检查</div>
               </div>
             </div>
             <div class="card-body" style="padding-top:10px">
@@ -1423,7 +1429,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
         if (r && Array.isArray(r.extras)) {
           S.data.extras = r.extras;
           renderChrome();
-          if (S.view === 'extras') softRenderView();
+          if (S.view === 'extras' || S.view === 'overview') softRenderView();
         }
         if (!silent) toast(r && r.error ? `刷新失败：${r.error}` : '补番状态已刷新', r && r.error ? 'error' : 'success');
       } catch (e) {
