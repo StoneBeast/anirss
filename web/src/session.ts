@@ -7,7 +7,10 @@ interface Auth {
   csrfToken?: string
   corrupt?: boolean
 }
+export interface Site { id: string; name: string; url: string }
 export interface SubInput {
+  baseId: string
+  path: string
   name: string
   url: string
   include: string
@@ -17,6 +20,7 @@ export interface SubInput {
   enabled: boolean
 }
 export interface Snapshot {
+  bases: Site[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
   subs: (SubInput & {
     id: string
@@ -88,11 +92,15 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const { url, ...settings } = input
+      const { url, path, baseId, ...settings } = input
+      const source = baseId ? { baseId, path } : { baseId: '', path: '', url }
+      const unchanged = original && original.baseId === baseId &&
+        (baseId ? original.path === path : original.url === url)
+      const payload = unchanged ? settings : { ...settings, ...source }
       const result = original
         ? await request<{ warning?: string }>('subs/' + encodeURIComponent(original.id),
-          url === original.url ? settings : { ...settings, url, baseId: '', path: '' }, 'PUT')
-        : await request<{ warning?: string }>('subs', input)
+          payload, 'PUT')
+        : await request<{ warning?: string }>('subs', payload)
       try {
         data.value = await request<Snapshot>('state')
         error.value = result.warning || ''

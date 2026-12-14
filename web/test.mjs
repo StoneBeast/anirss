@@ -59,9 +59,20 @@ try {
   await title('下载记录')
   await page.getByRole('link', {name:'追番'}).click()
   await expect(page.getByText('暂无追番')).toBeVisible()
+  const api = server.resolvedUrls.local[0] + 'api/'
+  const { csrfToken } = await (await page.request.get(api + 'auth/status')).json()
+  const response = await page.request.post(api + 'bases', {
+    headers: { 'X-CSRF-Token': csrfToken },
+    data: { name: '本地站点', url: 'http://127.0.0.1:' + rss.address().port }
+  })
+  expect(response.ok()).toBeTruthy()
+  const { base } = await response.json()
+  await page.reload()
   await page.getByText('新增追番').click()
   await page.getByLabel('追番名称').fill('Demo 追番')
-  await page.getByLabel('完整 RSS 地址').fill('http://127.0.0.1:' + rss.address().port + '/feed')
+  await expect(page.getByLabel('完整 RSS 地址')).toBeVisible()
+  await page.getByLabel('订阅来源').selectOption(base.id)
+  await page.getByLabel('追番路径').fill('feed')
   await page.getByLabel('启用自动检查').uncheck()
   await page.getByText('保存').click()
   await title('Demo 追番')
@@ -93,6 +104,8 @@ try {
   await title('Demo 更新')
   await page.reload()
   await button('编辑').click()
+  await expect(page.getByLabel('订阅来源')).toHaveValue(base.id)
+  await expect(page.getByLabel('追番路径')).toHaveValue('feed')
   await expect(page.getByLabel('包含正则')).toHaveValue('1080p')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
