@@ -11,7 +11,19 @@ import { chromium, expect } from '@playwright/test'
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const rss = createServer((_req, res) => {
+  const url = new URL(_req.url, 'http://localhost')
+  if (url.pathname === '/Home/Search') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    return res.end('<div class="list"><a href="/Home/Bangumi/4059"><div class="an-text" title="星空纪行">星空纪行</div></a></div>')
+  }
+  if (url.pathname === '/Home/Bangumi/4059') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    return res.end(`<p class="bangumi-title">星空纪行</p>
+      <div class="subgroup-text" id="203"><a href="/Home/PublishGroup/70">星空字幕组</a>
+      <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=203" class="mikan-rss">RSS</a></div>`)
+  }
   res.setHeader('Content-Type', 'application/rss+xml')
+  if (url.pathname === '/RSS/Search') return res.end('<rss version="2.0"><channel><title>Demo</title></channel></rss>')
   res.end('<rss version="2.0"><channel><title>Demo</title><item><title>Demo 1080p</title><link>https://example.org/a.torrent</link></item><item><title>Demo 720p</title><link>https://example.org/b.torrent</link></item></channel></rss>')
 })
 rss.listen(0, '127.0.0.1')
@@ -115,6 +127,13 @@ try {
   await expect(page.getByText('Demo 720p')).toBeVisible()
   await button('关闭').click()
   expect(await page.evaluate(() => history.length)).toBe(length)
+  await button('搜索番剧').click()
+  await page.getByLabel('搜索站点').selectOption(base.id)
+  await page.getByLabel('番剧名', { exact:true }).fill('星空纪行')
+  await button('搜索').click()
+  await title('星空纪行')
+  await expect(page.getByText('星空字幕组')).toBeVisible()
+  await button('关闭').click()
   await page.getByText('退出登录').click()
   await title('登录 AniRSS')
   await page.reload()

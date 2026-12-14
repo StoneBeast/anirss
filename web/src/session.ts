@@ -119,5 +119,16 @@ export const useSession = defineStore('session', () => {
       items: { title: string; matched: boolean }[]
     }>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview }
+  function search(q: string, baseId: string, signal: AbortSignal) {
+    const params = new URLSearchParams({ q, baseId, phase: 'core' })
+    return request<{
+      baseId: string
+      results: {
+        bangumiId: string
+        title: string
+        subgroups: { id: string; name: string; episodeCount?: number; matched?: number }[]
+      }[]
+    }>('search?' + params, undefined, 'GET', signal)
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search }
 })

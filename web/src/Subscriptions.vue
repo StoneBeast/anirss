@@ -4,6 +4,8 @@ import { useSession, type Snapshot } from './session'
 
 import SubForm from './SubForm.vue'
 import SubPreview from './SubPreview.vue'
+import BangumiSearch from './BangumiSearch.vue'
+const searching = ref(false)
 const preview = ref<Snapshot['subs'][number]>()
 const editor = ref<Snapshot['subs'][number] | null>()
 function saved() {
@@ -27,8 +29,10 @@ const results = computed(() => {
 <template>
   <div class="row">
     <h1>追番</h1>
+    <button class="secondary" :disabled="!data.bases.length" @click="searching = true">搜索番剧</button>
     <button :disabled="session.busy" @click="editor = null">新增追番</button>
   </div>
+  <BangumiSearch v-if="searching" :sites="data.bases" @close="searching = false" />
   <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
   <SubForm v-if="editor !== undefined" :original="editor ?? undefined" @close="editor = undefined" @saved="saved" />
   <section>
