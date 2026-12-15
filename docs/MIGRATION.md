@@ -38,9 +38,9 @@
 | --- | --- | --- | --- | --- |
 | SUB-001 | 已验收 | viewSubs、toggle-sub | Subscriptions | 按名称和启停状态筛选，切换状态后刷新仍正确 |
 | SUB-002 | 已验收 | sub-view、refresh-meta | Subscriptions、SubCard | 切换封面与列表，刷新元数据，封面缺失时仍能操作 |
-| SUB-003 | 有界面 | setSubMode | SubForm | 分别用完整 URL 和站点相对路径保存，重新打开核对来源 |
+| SUB-003 | 有断言 | setSubMode | SubForm | 分别用完整 URL 和站点相对路径保存，重新打开核对来源 |
 | SUB-004 | 有断言 | saveSub | SubForm | 新增后编辑，重新打开核对站点、路径和包含正则 |
-| SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
+| SUB-005 | 有断言 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
 | SUB-006 | 有断言 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
 | SUB-007 | 有断言 | insert-regex、previewSubForm | SubForm | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 有断言 | subFormHTML、library-fields.mjs | SubForm | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-003、SUB-005 · web 运行 mise exec -- npm test 通过。Chrome 以完整 URL 和站点路径往返保存、重载回读，验证多行排除正则、暂停状态、间隔 1～1440、单次 1～50、越界阻止提交和清空后恢复默认 10/5。
 
 - 2026-12-15 · 在 web 运行 mise exec -- npm run build:next -- --version 2.0.10 通过。验证 FPK 清单 2.0.10，解包服务的应用版本 2.0.0。测试包仍使用 anirss-next，未发布正式版。
 - CFG-001、SUB-011～014、DL-004、EX-001～006 · Ubuntu 22 隔离 Docker 网络中使用解包后的 Next、两个 qBittorrent 5.2.3 实例和 FFmpeg 自制视频，通过网关 API 验证。仅测试容器启用本地 RSS 抓取，私有网络内指定做种端。首次检查只记录历史，发布新 1080p 条目后定时检查提交 1 条，再检查提交 0 条。移除测试任务并保留原文件，允许重下后重新传输成功，SHA-256 相同。

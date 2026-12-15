@@ -187,7 +187,8 @@ async function save() {
   error.value = ''
   try {
     await session.saveSub({
-      ...form, libraryId: libraryId.value, savePath: savePath.value,
+      ...form, intervalMin: Number(form.intervalMin) || 10, maxPerCheck: Number(form.maxPerCheck) || 5,
+      libraryId: libraryId.value, savePath: savePath.value,
       librarySeason: season.value, seriesName: seriesName.value,
       category: category.value, tags: tags.value, resetSeen: !!original && resetSeen.value
     }, original)
@@ -325,10 +326,10 @@ onBeforeUnmount(() => {
             <input class="input" v-model.trim="tags" placeholder="rss,1080p" maxlength="120">
           </label>
           <label class="field"><span class="field-label">检查间隔（分钟）</span>
-            <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440" required>
+            <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440">
           </label>
-          <label class="field"><span class="field-label">每次最多下载</span>
-            <input class="input" v-model.number="form.maxPerCheck" type="number" min="1" max="50" required>
+          <label class="field"><span class="field-label">单次最多提交 <span class="tip">防止刷屏</span></span>
+            <input class="input" v-model.number="form.maxPerCheck" type="number" min="1" max="50">
           </label>
         </div>
         <label class="check"><input v-model="form.enabled" type="checkbox"><strong>启用自动检查</strong></label>
