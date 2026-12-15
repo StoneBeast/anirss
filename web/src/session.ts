@@ -1,6 +1,6 @@
 import type { newExtraDraft } from './extras-helpers'
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 export interface AuthSecurity {
   username: string
@@ -689,6 +689,7 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     try {
       const { qb } = await request<{ qb: QbConfig & { passwordCleared: boolean } }>('qb/config', input, 'PUT')
+      clearQbLive()
       data.value.qb = qb
       return qb
     } finally {
@@ -704,27 +705,39 @@ export const useSession = defineStore('session', () => {
     if (snapshot && current && data.value === current) current.qb = snapshot.qb
     return result
   }
-  function qbStatus(signal?: AbortSignal, force = true) {
-    return request<QbLiveStatus>(
-      'qb/status' + (force ? '?force=1' : ''), undefined, 'GET', signal)
-  }
   let qbRevision = 0
-  async function loadQbLive(force = false, signal?: AbortSignal) {
+  function clearQbLive() {
+    qbRevision++
+    qbLive.value = undefined
+  }
+  watch([
+    () => data.value?.qb.baseUrl, () => data.value?.qb.username,
+    () => data.value?.qb.verifiedAt, () => data.value?.qb.lastTest?.at
+  ], clearQbLive, { flush: 'sync' })
+
+  async function qbStatus(signal?: AbortSignal, force = true) {
     const revision = ++qbRevision
-    const current = data.value
-    if (!current?.qb.baseUrl || (!current.qb.verifiedAt && !current.qb.lastTest)) {
-      qbLive.value = undefined
-      return
-    }
     const epoch = authEpoch.value
+    const current = () => revision === qbRevision && epoch === authEpoch.value && !signal?.aborted
     try {
-      const result = await qbStatus(signal, force)
-      if (revision === qbRevision && epoch === authEpoch.value && !signal?.aborted) qbLive.value = result
+      const result = await request<QbLiveStatus>(
+        'qb/status' + (force ? '?force=1' : ''), undefined, 'GET', signal)
+      if (current()) qbLive.value = result
+      return result
     } catch (e) {
-      if (revision === qbRevision && epoch === authEpoch.value && !signal?.aborted) {
+      if (current()) {
         qbLive.value = { ok: false, error: e instanceof Error ? e.message : '无法连接 qBittorrent', at: Date.now() }
       }
+      throw e
     }
+  }
+  async function loadQbLive(force = false, signal?: AbortSignal) {
+    const qb = data.value?.qb
+    if (!qb?.baseUrl || (!qb.verifiedAt && !qb.lastTest)) {
+      clearQbLive()
+      return
+    }
+    try { await qbStatus(signal, force) } catch { /* 状态已由 qbStatus 更新 */ }
   }
   function previewExtraPaths(body: object, signal?: AbortSignal) {
     return request<{ entries: ExtraPreviewEntry[] }>('extras/preview-paths', body, 'POST', signal)
@@ -837,7 +850,7 @@ export const useSession = defineStore('session', () => {
         passwordsCleared: { qb: boolean; proxy: boolean }
         totals: { paths: number; subs: number; extras: number }
       }>('import', payload as object)
-      if (result.imported.qb) qbLive.value = undefined
+      if (result.imported.qb) clearQbLive()
       data.value = await request<Snapshot>('state')
       return result
     } finally {

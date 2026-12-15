@@ -515,9 +515,11 @@ try {
   offline = true
   await button('检查状态').click()
   await expect(connForm.getByText(/^无法连接 ·/)).toBeVisible()
+  await expect(page.locator('header .status-pill')).toHaveText('qB 异常')
   offline = false
   await button('检查状态').click()
   await expect(connForm.getByText('已连接 v5.0')).toBeVisible()
+  await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
   await testQb()
   await expect(page.locator('header .status-pill')).toHaveText('已验证')
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
@@ -1006,6 +1008,8 @@ try {
   await title('总览')
   await expect(page.locator('#overview-qb-card')).toContainText('v5.0')
   await expect(page.locator('#overview-qb-card')).toContainText('2.0 MB/s')
+  await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
+  await expect(page.locator('.side-conn small')).toContainText('2.0 MB/s')
   await expect(page.locator('#overview-qb-card')).toContainText('补番甲 S01')
   await expect(page.getByLabel('最近补番')).toContainText('valid')
   let failQbStatus = true
@@ -1016,6 +1020,8 @@ try {
   await button('刷新数据').click()
   await expect(page.locator('#overview-qb-card')).toContainText('连接异常')
   await expect(page.locator('#overview-qb-card')).toContainText('连接超时')
+  await expect(page.locator('header .status-pill .dot')).toHaveClass(/red/)
+  await expect(page.locator('.side-conn small')).toContainText('连接异常')
   failQbStatus = false
 
   // MEDIA-001～005：本地媒体库整理工具

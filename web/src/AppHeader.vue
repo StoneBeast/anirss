@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { useSession } from './session'
 import { isClassic } from './appearance'
 import ThemeToggle from './ThemeToggle.vue'
-import { icon } from '../../app/www/ui.mjs'
+import { fmtSpeed, icon } from '../../app/www/ui.mjs'
 import logo from '../../app/www/favicon.png'
 
 const session = useSession()
@@ -48,7 +48,22 @@ async function checkAll() {
   }
 }
 const qb = computed(() => session.data?.qb)
-const verified = computed(() => Boolean(qb.value?.verifiedAt))
+const connection = computed(() => {
+  const live = session.qbLive
+  const saved = qb.value
+  if (live?.ok) return {
+    color: 'green', label: live.version ? 'qB ' + live.version : 'qB 已连接',
+    detail: (live.version || '已连接') + ' · ↓ ' + fmtSpeed(live.dlSpeed || 0)
+  }
+  if (live && !live.ok) return { color: 'red', label: 'qB 异常', detail: 'qBittorrent 连接异常' }
+  if (saved?.lastTest?.ok === false) return { color: 'red', label: '连接失败', detail: 'qBittorrent 连接失败' }
+  const verified = saved?.verifiedAt || saved?.lastTest?.ok
+  return {
+    color: verified ? 'green' : 'amber',
+    label: !saved?.baseUrl ? '未配置' : verified ? '已验证' : '未验证',
+    detail: saved?.baseUrl?.replace(/^https?:\/\//, '') || '尚未配置'
+  }
+})
 const showUpdateBanner = computed(() => {
   const r = session.updateResult
   return route.path !== '/connection' && Boolean(r?.updateAvailable && r.latestVersion) && session.dismissedUpdate !== r?.latestVersion
@@ -90,9 +105,9 @@ const entries = [
       </nav>
       <div class="side-bottom">
         <RouterLink class="side-conn" to="/connection">
-          <span class="dot" :class="verified ? 'green' : 'amber'"></span>
+          <span class="dot" :class="connection.color"></span>
           <span class="side-conn-main"><strong>qBittorrent</strong>
-            <small>{{ qb?.baseUrl?.replace(/^https?:\/\//, '') || '尚未配置' }}</small>
+            <small>{{ connection.detail }}</small>
           </span>
           <span class="side-conn-arrow" v-html="icon('arrow-up-right')"></span>
         </RouterLink>
@@ -113,9 +128,9 @@ const entries = [
         </div>
         <div class="topbar-right">
           <ThemeToggle />
-          <RouterLink class="status-pill" to="/connection" title="下载器配置验证状态">
-            <span class="dot" :class="verified ? 'green' : 'amber'"></span>
-            {{ !qb?.baseUrl ? '未配置' : verified ? '已验证' : '未验证' }}
+          <RouterLink class="status-pill" to="/connection" :title="connection.detail">
+            <span class="dot" :class="connection.color"></span>
+            {{ connection.label }}
           </RouterLink>
           <button class="btn btn-ghost refresh-data" aria-label="刷新数据" title="刷新数据" :disabled="session.busy" @click="refreshAll">
             <span v-html="icon('refresh')"></span><span>刷新数据</span>
