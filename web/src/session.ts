@@ -40,16 +40,17 @@ interface ProxyConfig {
 export type ProxyInput = Omit<ProxyConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
 export interface Snapshot {
   proxy: ProxyConfig
-  qb: QbConfig
+  qb: QbConfig & { verifiedAt?: number; lastTest?: { ok: boolean } | null }
   bases: Site[]
-  stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
+  stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
+  extras: { ok: boolean; qb?: { state?: string; progress?: number } }[]
   subs: (SubInput & {
     id: string
     nextCheckAt?: number
     totalDownloads: number
     lastCheck?: { ok: boolean; error?: string } | null
   })[]
-  downloads: { title: string; createdAt: number; status: string }[]
+  downloads: { title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string }[]
 }
 
 export const useSession = defineStore('session', () => {
