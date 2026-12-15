@@ -30,7 +30,7 @@
 | UI-004 | 有断言 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
 | UI-005 | 有断言 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
 | UI-006 | 有断言 | refresh、startPolling | AppHeader、Overview、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
-| UI-007 | 有断言 | captureViewDraft、restoreViewDraft | SubForm、Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
+| UI-007 | 有断言 | captureViewDraft、restoreViewDraft | SubForm、Subscriptions、ExtraForm、backdrop.ts | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
 
 ## 追番与 RSS
 
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- UI-006、UI-007、EX-001～004 · 基于 fdaad4b。web 目录 npm test 使用 Chrome 触发可见性事件并检查 state 和 qb/status 请求，验证补番草稿切页、Esc 关闭、手动清空、详情展开和空白遮罩关闭、已编辑表单防误关。草稿与详情只在当前会话内保存。尚未逐个弹窗核验触屏拖动和滚动条操作。
 
 - EX-001～003 · 本地对照 aa33f80，Next 自定义下载目录按单条任务最终名称展开。Chrome 解包测试覆盖批量磁力自动取名预览、非法种子重试及有效种子提交后路径回读。使用 2.0.1 作为升级来源，本地临时包 2.0.10001 通过升级和重启测试，核对 seen 键并重查同一 RSS，无新增、提交或失败。未进行 fnOS 真机升级。
 
