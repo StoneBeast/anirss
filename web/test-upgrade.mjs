@@ -1,0 +1,111 @@
+// 只运行调用者指定的可信 Next 解包服务，共用本次测试创建的临时数据目录。
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, request } from '@playwright/test'
+
+const [previous, current, expectedVersion] = process.argv.slice(2)
+assert(previous && current && expectedVersion)
+const dir = await mkdtemp(join(tmpdir(), 'anirss-upgrade-'))
+const rss = createServer((_, res) => {
+  res.setHeader('Content-Type', 'application/rss+xml')
+  res.end('<rss version="2.0"><channel><title>Upgrade</title><item><guid>one</guid><title>Episode 01</title></item></channel></rss>')
+})
+const host = '127.0.0.1'
+const origin = 'http://' + host + ':18778'
+const credentials = { username: 'upgrade-admin', password: randomUUID() + 'Aa1!' }
+const client = await request.newContext({ baseURL: origin + '/app/anirss-next/api/', extraHTTPHeaders: { Origin: origin } })
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_)/i.test(key)))
+Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_HOST: host, ANIRSS_PORT: '18778', ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
+
+async function run(server, check) {
+  const child = spawn(process.execPath, [server], { env, stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = once(child, 'close')
+  let timer
+  try {
+    await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('升级测试服务启动超时')), 10000)
+      child.once('error', reject)
+      child.once('exit', () => reject(new Error('升级测试服务提前退出')))
+      child.stdout.on('data', chunk => {
+        if (chunk.toString().includes('listening on ' + origin)) resolve()
+      })
+    })
+    await check()
+  } finally {
+    clearTimeout(timer)
+    child.kill()
+    await closed
+  }
+}
+
+async function api(path, data) {
+  const options = { timeout: 10000 }
+  if (data) {
+    options.method = 'POST'
+    options.data = data
+    options.headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+  }
+  const response = await client.fetch(path, options)
+  assert(response.ok(), path + ' HTTP ' + response.status())
+  return response.json()
+}
+
+try {
+  rss.listen(0, host)
+  await once(rss, 'listening')
+  const url = 'http://' + host + ':' + rss.address().port + '/feed'
+  let subId, pathId
+  await run(previous, async () => {
+    assert.equal((await api('auth/status')).initialized, false)
+    await api('auth/setup', credentials)
+    const { path } = await api('paths', { name: '升级预设', root: dir, layout: '' })
+    pathId = path.id
+    const { sub, warning } = await api('subs', {
+      name: '升级追番', url, libraryId: pathId, enabled: false, include: 'Episode', fetchMeta: false
+    })
+    assert(!warning)
+    subId = sub.id
+    assert.equal(sub.seenCount, 1)
+    // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
+    await expect.poll(async () => {
+      const config = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
+      const stored = config.subs.find(item => item.id === subId)
+      return Object.keys(stored?.seen ?? {}).length
+    }).toBe(1)
+  })
+  async function verify() {
+    const status = await api('auth/status')
+    assert.equal(status.authenticated, true)
+    assert.equal(status.username, credentials.username)
+    const state = await api('state')
+    assert.equal(state.app.version, expectedVersion)
+    assert.equal(state.paths.find(p => p.id === pathId)?.root, dir)
+    assert.equal(state.subs.length, 1)
+    const [sub] = state.subs
+    assert.equal(sub.id, subId)
+    assert.equal(sub.libraryId, pathId)
+    assert.equal(sub.url, url)
+    assert.equal(sub.include, 'Episode')
+    assert.equal(sub.enabled, false)
+    assert.equal(sub.seenCount, 1)
+  }
+  await run(current, async () => {
+    await verify()
+    await api('auth/logout', {})
+    assert.equal((await api('auth/status')).authenticated, false)
+    await api('auth/login', credentials)
+    await verify()
+  })
+  await run(current, verify)
+  console.log('PASS Next upgrade and restart: session, login, library, subscription, seen records')
+} finally {
+  rss.close()
+  await client.dispose()
+  await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+}

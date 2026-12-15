@@ -58,9 +58,23 @@ def stage(root, package_version):
     patch(root / "app/server/auth.js", r"(?<=')anirss_(?=sid'|csrf'|bypass_paused')", "anirss_next_")
 
 
+def unpack(package, target):
+    with tarfile.open(package) as outer:
+        manifest = outer.extractfile("manifest").read().decode("utf8")
+        fields = dict(re.findall(r"^([a-z_]+)[ \t]*=[ \t]*([^\r\n]+)", manifest, re.M))
+        version = fields.get("version", "").strip()
+        if fields.get("appname", "").strip() != APP or not re.fullmatch(r"2\.0\.[0-9]+", version):
+            raise ValueError("Expected an anirss-next 2.0.N package")
+        payload = outer.extractfile("app.tgz").read()
+    with tarfile.open(fileobj=io.BytesIO(payload)) as inner:
+        inner.extractall(target, filter="data")
+    return version
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default="2.0.1")
+    parser.add_argument("--upgrade-from", type=Path, help="Trusted earlier Next FPK for isolated upgrade testing")
     args = parser.parse_args()
     if not re.fullmatch(r"2\.0\.[0-9]+", args.version):
         parser.error("Expected 2.0.N")
@@ -72,14 +86,16 @@ def main():
         candidate = root / output.name
         subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "dev/build-fpk.py"),
                         "--root", str(root), "-o", str(candidate)], check=True)
-        with tarfile.open(candidate) as outer:
-            manifest = outer.extractfile("manifest").read().decode("utf8")
-            if not re.search(rf"^version[ \t]*=[ \t]*{re.escape(args.version)}[ \t]*$", manifest, re.M):
-                raise ValueError("Wrong FPK package version")
-            payload = outer.extractfile("app.tgz").read()
         target = root / "unpacked"
-        with tarfile.open(fileobj=io.BytesIO(payload)) as inner:
-            inner.extractall(target, filter="data")
+        if unpack(candidate, target) != args.version:
+            raise ValueError("Wrong FPK package version")
+        if args.upgrade_from:
+            previous = root / "previous"
+            old_version = unpack(args.upgrade_from, previous)
+            if int(old_version.split(".")[-1]) >= int(args.version.split(".")[-1]):
+                raise ValueError("Upgrade requires a higher package version")
+            subprocess.run(["node", "test-upgrade.mjs", str(previous / "server/index.js"),
+                            str(target / "server/index.js"), APP_VERSION], cwd=WEB, check=True)
         if (target / "www/index.html").read_bytes() != (WEB / "dist/index.html").read_bytes():
             raise ValueError("Wrong UI in FPK")
         subprocess.run(["node", "test.mjs"], cwd=WEB, check=True,
