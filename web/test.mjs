@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -16,6 +16,7 @@ let offline = false
 const submitted = []
 const extraDeleted = []
 const extraTorrents = new Map()
+const extraFiles = new Map()
 let torrentPresent = false
 let rejectAdd = false
 const hash = '0123456789012345678901234567890123456789'
@@ -43,6 +44,11 @@ const qb = createServer(async (req, res) => {
     extraDeleted.push({ hashes: params.get('hashes'), deleteFiles: params.get('deleteFiles') })
     for (const h of (params.get('hashes') || '').split('|')) extraTorrents.delete(h)
     return res.end('Ok.')
+  }
+  if (req.url.startsWith('/api/v2/torrents/files')) {
+    const u = new URL(req.url, 'http://localhost')
+    const h = (u.searchParams.get('hash') || '').toLowerCase()
+    return res.end(JSON.stringify(extraFiles.get(h) || []))
   }
   if (req.url === '/api/v2/torrents/info?hashes=' + hash && torrentPresent) return res.end(JSON.stringify([{hash}]))
   if (req.url.startsWith('/api/v2/torrents/info')) {
@@ -100,6 +106,10 @@ const rss = createServer((_req, res) => {
       <div class="bangumi-poster" style="background-image:url(/missing.jpg)"></div>
       <div class="subgroup-text" id="203"><a href="/Home/PublishGroup/70">星空字幕组</a>
       <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=203" class="mikan-rss">RSS</a></div>`)
+  }
+  if (url.pathname.startsWith('/subtitles/')) {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+    return res.end('1\n00:00:01,000 --> 00:00:02,000\n中文字幕测试\n')
   }
   res.setHeader('Content-Type', 'application/rss+xml')
   if (url.pathname === '/RSS/Search') return res.end('<rss version="2.0"><channel><title>Demo</title></channel></rss>')
@@ -722,7 +732,68 @@ try {
   await expect(page.locator('.extra-card')).toHaveCount(2)
   expect(extraDeleted).toHaveLength(0)
   const cardB = page.locator('.extra-card').filter({ hasText: '补番乙' })
+  // EX-006：全局入库设置与目录探测
+  const dlDir = join(dir, 'dl')
+  const linkedRoot = join(dir, 'linked')
+  await mkdir(dlDir, { recursive: true })
+  await mkdir(linkedRoot, { recursive: true })
+  await writeFile(join(dlDir, 'Show - 01.mkv'), 'video-payload')
+  await button('全局入库设置').click()
+  await page.locator('#hl-default-dest').fill(linkedRoot)
+  await button('检测目录').click()
+  await expect(page.locator('#hl-probe-result')).toContainText('可写')
+  await page.locator('#hl-default-dest').fill(join(linkedRoot, '${series}', 'Season ${season}'))
+  await page.locator('#hl-rename-pattern').fill('${name} S${season}E${episode2}')
+  await page.getByRole('dialog').getByRole('button', { name: '保存设置' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await button('全局入库设置').click()
+  await expect(page.locator('#hl-rename-pattern')).toHaveValue('${name} S${season}E${episode2}')
+  await button('取消').click()
+  // EX-007：单任务入库规则修改与手动立即入库（重复执行不覆盖）
+  extraTorrents.get(hashB).save_path = dlDir
+  extraFiles.set(hashB, [{ name: 'Show - 01.mkv', size: 13 }])
+  await button('刷新状态').click()
   await cardB.locator('summary').click()
+  await cardB.getByRole('button', { name: '入库设置' }).click()
+  await page.locator('#eh-dest').fill(join(linkedRoot, '${series}', 'Season ${season}'))
+  await page.locator('#eh-series').fill('补番乙系列')
+  await page.locator('#eh-season').fill('2')
+  await page.locator('#eh-episode-details summary').click()
+  await page.locator('#eh-rename').check()
+  await page.getByRole('dialog').getByRole('button', { name: '保存' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  if (!(await cardB.locator('details').evaluate(el => el.open))) await cardB.locator('summary').click()
+  await cardB.getByRole('button', { name: '立即入库' }).click()
+  await expect(page.getByRole('status')).toContainText('新建 1 个')
+  const linkedFiles = await readdir(join(linkedRoot, '补番乙系列', 'Season 2'))
+  expect(linkedFiles).toEqual(['补番乙 S2E01.mkv'])
+  await cardB.getByRole('button', { name: '立即入库' }).click()
+  await expect(page.getByRole('status')).toContainText('1 个已存在')
+  // EX-008、EX-009：外挂字幕上传、链接抓取、中文名、单项删除与清空隔离
+  const cardValid = page.locator('.extra-card').filter({ hasText: 'valid' })
+  await cardValid.locator('summary').click()
+  await cardValid.getByRole('button', { name: /字幕管理/ }).click()
+  await page.locator('#extra-subs-file').setInputFiles({ name: '保留字幕01.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\n') })
+  await expect(page.locator('.subs-list')).toContainText('保留字幕01.ass')
+  await button('关闭').click()
+  await cardB.getByRole('button', { name: /字幕管理/ }).click()
+  await page.locator('#extra-subs-file').setInputFiles({ name: '中文第01集.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\n') })
+  await expect(page.locator('.subs-list')).toContainText('中文第01集.ass')
+  await page.locator('#extra-subs-url').fill(`http://127.0.0.1:${rss.address().port}/subtitles/${encodeURIComponent('外挂简体02.srt')}`)
+  await button('抓取').click()
+  await expect(page.locator('.subs-list')).toContainText('外挂简体02.srt')
+  await page.getByRole('button', { name: '删除 中文第01集.ass' }).click()
+  await expect(page.locator('.subs-list')).not.toContainText('中文第01集.ass')
+  await expect(page.locator('.subs-list')).toContainText('外挂简体02.srt')
+  await button('全部删除').click()
+  await expect(page.locator('.subs-list')).toHaveCount(0)
+  await button('关闭').click()
+  await cardValid.getByRole('button', { name: /字幕管理/ }).click()
+  await expect(page.locator('.subs-list')).toContainText('保留字幕01.ass')
+  await button('关闭').click()
+
+  if (!(await cardB.locator('details').evaluate(el => el.open))) await cardB.locator('summary').click()
   await cardB.getByRole('button', { name: '删除任务和文件' }).click()
   await expect(page.getByRole('dialog')).toContainText('包含已下载文件')
   await page.getByRole('dialog').getByRole('button', { name: '删除任务和文件' }).click()

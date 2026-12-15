@@ -90,10 +90,10 @@
 | EX-003 | 有断言 | extras/preview-paths | ExtraForm | 切换预设，核对批量任务的下载位置与入库目标 |
 | EX-004 | 有断言 | openExtraRecords、extras/status | Extras | 区分进行中和历史任务，刷新进度、速度、预计时间与失败状态 |
 | EX-005 | 有断言 | extra-copy、deleteExtra | Extras | 复制来源，分别验证仅删记录和同时删除下载器任务的确认范围 |
-| EX-006 | 待迁移 | hardlink、hardlink/probe | — | 保存全局入库设置，探测目标，跨文件系统时显示失败原因 |
-| EX-007 | 待迁移 | editExtraHardlink、linkExtraNow | — | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
-| EX-008 | 待迁移 | extraSubsUpload、extraSubsFetch | — | 分别上传和通过链接获取字幕、字体及压缩包，核对中文文件名 |
-| EX-009 | 待迁移 | renderExtraSubsModal | — | 查看字幕库，单项删除及清空只影响选中任务 |
+| EX-006 | 有断言 | hardlink、hardlink/probe | HardlinkSettingsModal | 保存全局入库设置，探测目标，跨文件系统时显示失败原因 |
+| EX-007 | 有断言 | editExtraHardlink、linkExtraNow | ExtraHardlinkModal、Extras | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
+| EX-008 | 有断言 | extraSubsUpload、extraSubsFetch | ExtraSubsModal | 分别上传和通过链接获取字幕、字体及压缩包，核对中文文件名 |
+| EX-009 | 有断言 | renderExtraSubsModal | ExtraSubsModal | 查看字幕库，单项删除及清空只影响选中任务 |
 
 ## 本地媒体库整理
 
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- EX-006～009 · mise exec -- npm test 通过。验证全局入库设置保存回读与目标目录权限探测、单任务入库规则编辑、手动硬链接创建实际目标文件及重复执行跳过已有文件，以及外挂字幕中文名上传、链接抓取、单项删除与清空仅影响选中任务。
 
 - EX-001～005、UI-005 · mise exec -- npm test 通过。模拟 qB 验证批量磁力与种子上传（含非法种子拒绝与重试）、媒体库预设批量路径预览、进行中与历史筛选、状态刷新（进度/速度/ETA）、复制磁力、仅删记录与删任务和文件确认，以及总览实时 qB 卡片（未配置/在线速度与活动任务/连接异常）和最近补番。
 

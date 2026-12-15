@@ -3,11 +3,17 @@ import { computed, ref } from 'vue'
 import { fmtBytes, fmtSpeed, icon, relTime } from '../../app/www/ui.mjs'
 import { etaText, extraDisplay, hardlinkSummary } from './extras-helpers'
 import ExtraForm from './ExtraForm.vue'
+import HardlinkSettingsModal from './HardlinkSettingsModal.vue'
+import ExtraHardlinkModal from './ExtraHardlinkModal.vue'
+import ExtraSubsModal from './ExtraSubsModal.vue'
 import { useSession, type ExtraItem, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
 const creating = ref(false)
+const editingGlobal = ref(false)
+const editingHardlink = ref<ExtraItem>()
+const managingSubsId = ref('')
 const refreshing = ref(false)
 const statusMessage = ref('')
 const statusError = ref('')
@@ -112,6 +118,35 @@ function onSubmitted(msg: string) {
   statusError.value = ''
   statusMessage.value = msg
 }
+
+function onGlobalSaved(msg: string) {
+  editingGlobal.value = false
+  statusError.value = ''
+  statusMessage.value = msg
+}
+
+function onHardlinkSaved(msg: string) {
+  editingHardlink.value = undefined
+  statusError.value = ''
+  statusMessage.value = msg
+}
+
+async function linkNow(x: ExtraItem) {
+  statusMessage.value = ''
+  statusError.value = ''
+  try {
+    const res = await session.linkExtraNow(x.id)
+    const bits: string[] = []
+    if (res.linked) bits.push(`新建 ${res.linked} 个`)
+    if (res.existed) bits.push(`${res.existed} 个已存在`)
+    if (res.conflicts) bits.push(`${res.conflicts} 个被占用`)
+    const text = bits.length ? `硬链接完成：${bits.join('，')}` : (res.note || res.error || '硬链接完成')
+    if (res.ok === false) statusError.value = text
+    else statusMessage.value = text
+  } catch (e) {
+    statusError.value = e instanceof Error ? e.message : '硬链接失败'
+  }
+}
 </script>
 
 <template>
@@ -129,6 +164,9 @@ function onSubmitted(msg: string) {
       </button>
       <button class="btn extra-refresh" type="button" :disabled="refreshing || session.busy" aria-label="刷新状态" title="刷新状态" @click="refreshStatus">
         <span v-html="icon('refresh')"></span><span>{{ refreshing ? '刷新中…' : '刷新状态' }}</span>
+      </button>
+      <button class="btn" type="button" :disabled="session.busy" aria-haspopup="dialog" @click="editingGlobal = true">
+        <span v-html="icon('nav-settings')"></span>全局入库设置
       </button>
     </div>
   </header>
@@ -188,6 +226,16 @@ function onSubmitted(msg: string) {
               </div>
             </dl>
             <div class="extra-actions">
+              <button class="btn btn-sm" type="button" :disabled="session.busy" @click="managingSubsId = x.id">
+                <span v-html="icon('upload', 14)"></span>字幕管理
+                <span v-if="x.subs?.length" class="chip">{{ x.subs.length }} 个外挂字幕</span>
+              </button>
+              <button v-if="x.ok" class="btn btn-sm" type="button" :disabled="session.busy" @click="editingHardlink = x">
+                <span v-html="icon('edit', 14)"></span>入库设置
+              </button>
+              <button v-if="x.hardlink?.dest && x.hardlink.enabled !== false" class="btn btn-sm" type="button" :disabled="session.busy" @click="linkNow(x)">
+                <span v-html="icon('link', 14)"></span>立即入库
+              </button>
               <button v-if="x.magnet || x.hash" class="btn btn-sm" type="button" @click="copySource(x)">
                 <span v-html="icon('copy', 14)"></span>复制磁力链接
               </button>
@@ -211,6 +259,10 @@ function onSubmitted(msg: string) {
   </section>
 
   <ExtraForm v-if="creating" :data="data" @close="creating = false" @submitted="onSubmitted" />
+  <HardlinkSettingsModal v-if="editingGlobal" :config="data.hardlink" @close="editingGlobal = false" @saved="onGlobalSaved" />
+  <ExtraHardlinkModal v-if="editingHardlink" :extra="editingHardlink" :mirror-mode="data.hardlink?.mode === 'mirror'"
+    @close="editingHardlink = undefined" @saved="onHardlinkSaved" />
+  <ExtraSubsModal v-if="managingSubsId" :extra-id="managingSubsId" @close="managingSubsId = ''" />
 
   <dialog ref="deleteDialog" class="modal sm" aria-labelledby="delete-extra-title"
     @close="deleteTarget = undefined; deleteError = ''" @cancel="session.busy && $event.preventDefault()">
