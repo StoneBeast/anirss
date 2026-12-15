@@ -14,16 +14,20 @@ const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
 let offline = false
 const submitted = []
+let torrentPresent = false
+let rejectAdd = false
 const hash = '0123456789012345678901234567890123456789'
 const qb = createServer(async (req, res) => {
   if (offline) return res.destroy()
   if (req.url === '/api/v2/torrents/add') {
     let body = ''
     for await (const chunk of req) body += chunk
+    if (rejectAdd) return res.writeHead(415).end()
+    torrentPresent = true
     submitted.push(new URLSearchParams(body).get('urls'))
     return res.end('Ok.')
   }
-  if (req.url === '/api/v2/torrents/info?hashes=' + hash && submitted.length) return res.end(JSON.stringify([{hash}]))
+  if (req.url === '/api/v2/torrents/info?hashes=' + hash && torrentPresent) return res.end(JSON.stringify([{hash}]))
   if (req.url.startsWith('/api/v2/torrents/info')) return res.end('[]')
   if (req.url === '/api/v2/transfer/info') return res.end('{}')
   if (req.url === '/api/v2/auth/login') {
@@ -402,6 +406,32 @@ try {
   await expect(episode.getByRole('button',{name:'下载',exact:true})).toBeVisible()
   await button('关闭').click()
   expect(submitted).toHaveLength(1)
+  torrentPresent = false
+  rejectAdd = true
+  await page.getByRole('article').filter({hasText:'Demo 更新'}).getByLabel('预览').click()
+  await episode.getByRole('button',{name:'下载',exact:true}).click()
+  await expect(page.getByRole('dialog')).toContainText('415')
+  await button('关闭').click()
+  await downloadsLink.click()
+  await page.getByRole('button',{name:/^失败/}).click()
+  await expect(page.locator('.download-table')).toContainText('415')
+  rejectAdd = false
+  await button('重试').click()
+  await expect(page.getByText('已重新提交到 qBittorrent')).toBeVisible()
+  expect(submitted).toHaveLength(2)
+  await button('查看全部').click()
+  await button('允许重下').click()
+  await expect(page.getByText(/已允许重新下载该条目/)).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.download-table')).toBeVisible()
+  await expect(button('允许重下')).toHaveCount(0)
+  torrentPresent = false
+  await page.getByRole('navigation').getByRole('link',{name:'追番'}).click()
+  await search.fill('Demo 更新')
+  await button('立即检查并下载').click()
+  await expect(page.getByText(/检查完成，新增 .*提交 1 条/)).toBeVisible()
+  expect(submitted).toHaveLength(3)
+  await button('关闭检查提示').click()
   await page.getByRole('link', {name:'设置'}).click()
   await page.getByLabel('清除已保存密码').check()
   await button('测试连接').click()

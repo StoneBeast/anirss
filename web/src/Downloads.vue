@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { fmtDate, icon } from '../../app/www/ui.mjs'
-import type { Snapshot } from './session'
+import { useSession, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
+const session = useSession()
+const message = ref('')
+async function update(id: string, action: 'retry' | 'allow-redownload') {
+  message.value = ''
+  message.value = await session.updateDownload(id, action) ?? ''
+}
 const filter = ref('all')
 const filters = { all: '全部', ok: '已提交', failed: '失败', pending: '提交中' }
 const badges = new Map([
@@ -39,10 +45,11 @@ const rows = computed(() => props.data.downloads
     </div>
     <div class="small faint">今日 {{ data.stats.downloadsToday }} 条 · 累计 {{ data.stats.downloadsTotal }} 条成功</div>
   </div>
+  <div v-if="message" class="notice" role="status">{{ message }}</div>
   <div v-if="!data.downloads.length" class="empty">
     <div class="empty-icon" v-html="icon('download',30)"></div>
     <h3>还没有下载记录</h3>
-    <p>追番检查到新匹配条目并成功提交后，会在这里留下记录。</p>
+    <p>追番检查到新匹配条目并成功提交后，会在这里留下记录。失败的条目可以手动重试。</p>
     <div class="empty-actions"><RouterLink class="btn btn-primary" to="/subs"><span v-html="icon('rss')"></span>去管理追番</RouterLink></div>
   </div>
   <div v-else-if="!rows.length" class="empty">
@@ -55,7 +62,7 @@ const rows = computed(() => props.data.downloads
     <div class="card-body" style="padding:4px 0 0">
       <div class="table-wrap download-table">
         <table class="table">
-          <thead><tr><th>条目</th><th>追番</th><th>下载目录</th><th>时间</th><th>状态</th></tr></thead>
+          <thead><tr><th>条目</th><th>追番</th><th>下载目录</th><th>时间</th><th>状态</th><th class="t-actions">操作</th></tr></thead>
           <tbody>
             <tr v-for="x in rows" :key="x.id">
               <td>
@@ -67,6 +74,15 @@ const rows = computed(() => props.data.downloads
               <td><div class="cell-path" :title="x.savePath">{{ x.savePath || 'qB 默认' }}</div></td>
               <td class="t-time">{{ fmtDate(x.createdAt) }}</td>
               <td><span class="badge" :class="x.badge[0]">{{ x.badge[1] }}</span></td>
+              <td class="t-actions">
+                <button v-if="x.status === 'failed'" class="btn btn-sm" :disabled="session.busy" @click="update(x.id, 'retry')">
+                  <span v-html="icon('refresh',13)"></span>重试
+                </button>
+                <button v-if="['ok','duplicate'].includes(x.status) && x.dedupe !== false" class="btn btn-sm btn-ghost"
+                  :disabled="session.busy" @click="update(x.id, 'allow-redownload')" title="qB 里删掉任务后，点这里让该条目可以重新下载">
+                  <span v-html="icon('refresh',13)"></span>允许重下
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -83,7 +99,15 @@ const rows = computed(() => props.data.downloads
             <span class="dc-path"><i v-html="icon('folder',11)"></i>{{ x.savePath || 'qB 默认路径' }}</span>
           </div>
           <div v-if="x.error" class="dc-error">{{ x.error }}</div>
-          <div class="dc-foot"><span class="faint">{{ x.method }}</span></div>
+          <div class="dc-foot"><span class="faint">{{ x.method }}</span>
+            <button v-if="x.status === 'failed'" class="btn btn-sm" :disabled="session.busy" @click="update(x.id, 'retry')">
+              <span v-html="icon('refresh',13)"></span>重试
+            </button>
+            <button v-if="['ok','duplicate'].includes(x.status) && x.dedupe !== false" class="btn btn-sm btn-ghost"
+              :disabled="session.busy" @click="update(x.id, 'allow-redownload')" title="qB 里删掉任务后，点这里让该条目可以重新下载">
+              <span v-html="icon('refresh',13)"></span>允许重下
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -260,6 +260,22 @@ export const useSession = defineStore('session', () => {
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
+  async function updateDownload(id: string, action: 'retry' | 'allow-redownload') {
+    if (!data.value || busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      const response = await request<{ ok: boolean; record: { error?: string } }>(
+        'downloads/' + encodeURIComponent(id) + '/' + action, {})
+      data.value = await request<Snapshot>('state')
+      if (!response.ok) throw new Error(response.record.error || '重试失败')
+      return action === 'retry' ? '已重新提交到 qBittorrent' : '已允许重新下载该条目（下次检查会重新提交）'
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '操作失败'
+    } finally {
+      busy.value = false
+    }
+  }
   async function downloadItem(id: string, key: string, force: boolean) {
     const { record } = await request<{ record: { status: string; error?: string } }>(
       'subs/' + encodeURIComponent(id) + '/download', { key, force })
@@ -339,7 +355,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 
