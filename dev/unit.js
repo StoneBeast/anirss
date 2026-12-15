@@ -597,6 +597,27 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.notStrictEqual(engine.searchJobFor(base, '缺页', 4), partial);
   });
 
+  await testAsync('搜索：缺页后中断再搜应补页，搜索页超时不能当作无匹配', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'test', url: 'https://example.org' });
+    engine.fetchSearchFeed = async () => ({ items: [] });
+    engine.fetchSearchWorks = async () => { throw new Error('timeout'); };
+    const search = () => engine.searchBangumi({ q: '示例', phase: 'core' });
+    await assert.rejects(search(), { code: 'SEARCH_TIMEOUT' });
+    engine.fetchSearchWorks = async () => [];
+    await assert.rejects(search(), { code: 'SEARCH_EMPTY' });
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchHomeMetaFor = async () => { throw new Error('timeout'); };
+    assert.strictEqual((await search()).partial, true);
+    engine.fetchHomeMetaFor = async () => ({ title: '补全标题', subgroups: [] });
+    const retry = await search();
+    assert.strictEqual(retry.partial, false);
+    assert.strictEqual(retry.results[0].title, '补全标题');
+  });
+
   await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     const { APP_VERSION } = require('../app/server/util');

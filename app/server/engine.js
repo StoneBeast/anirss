@@ -1710,14 +1710,15 @@ class Engine {
    * `enrich()` 再补字幕组 RSS（体积 / 精确集数）。core 与 full 两次请求共享同一批抓取，
    * 不会把同样的页面抓两遍。
    */
-  searchJobFor(base, q, limit) {
+  searchJobFor(base, q, limit, phase) {
     const key = `${base.id}|${q.toLowerCase()}|${limit}`;
     const now = nowMs();
     for (const [k, job] of this.searchJobs) {
       if (now - job.at > SEARCH_JOB_TTL) this.searchJobs.delete(k);
     }
     const existing = this.searchJobs.get(key);
-    if (existing) return existing;
+    // full 接续当前结果；用户重新发起 core 时，即使上次 full 未送达也能补页。
+    if (existing && !(phase === 'core' && existing.data?.partial)) return existing;
 
     const job = {
       key,
@@ -1947,6 +1948,9 @@ class Engine {
     // 一条单集页都没抓到（站点超时/被限速）时，别把它当成「没有匹配的番剧」返回
     if (!groups.size) {
       const unfetched = episodes.length - details.length;
+      if (job.timings.worksIncomplete) {
+        throw httpError(504, '站点搜索页未能加载，请稍后重试', 'SEARCH_TIMEOUT');
+      }
       if (pageFailures > 0 || unfetched > 0 || job.timings.episodesTruncated) {
         throw httpError(504, '站点单集页面响应过慢，请稍后重试（搜索未完成）', 'SEARCH_TIMEOUT');
       }
@@ -2046,7 +2050,7 @@ class Engine {
     const base = this.pickSearchBase(src.baseId);
     const limit = Math.min(24, Math.max(4, Number(src.limit) || 12));
     const phase = src.phase === 'core' ? 'core' : 'full';
-    const job = this.searchJobFor(base, q, limit);
+    const job = this.searchJobFor(base, q, limit, phase);
     await job.core;
     if (phase === 'core') return this.searchCoreView(job);
     return this.enrichSearch(job);
