@@ -36,12 +36,12 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| SUB-001 | 有断言 | viewSubs、toggle-sub | Subscriptions | 按名称和启停状态筛选，切换状态后刷新仍正确 |
-| SUB-002 | 待迁移 | sub-view、refresh-meta | — | 切换封面与列表，刷新元数据，封面缺失时仍能操作 |
+| SUB-001 | 已验收 | viewSubs、toggle-sub | Subscriptions | 按名称和启停状态筛选，切换状态后刷新仍正确 |
+| SUB-002 | 已验收 | sub-view、refresh-meta | Subscriptions、SubCard | 切换封面与列表，刷新元数据，封面缺失时仍能操作 |
 | SUB-003 | 有界面 | setSubMode | SubForm | 分别用完整 URL 和站点相对路径保存，重新打开核对来源 |
 | SUB-004 | 有断言 | saveSub | SubForm | 新增后编辑，重新打开核对站点、路径和包含正则 |
 | SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
-| SUB-006 | 待迁移 | resolveSubName、fillSubExample | — | 示例可填入，解析名称时不覆盖用户手填值 |
+| SUB-006 | 部分 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
 | SUB-007 | 待迁移 | insert-regex、previewSubForm | — | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 待迁移 | subFormHTML、library-fields.mjs | — | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
 | SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
@@ -122,3 +122,5 @@
 - CFG-003 · 同上两组测试通过。核对生产接口禁止站点增删改，验证内置站点、切换取消和模拟站点引用计数。提交 eb25a6d。
 - UI-002、UI-003 · Chrome 开发服务、npm test 和 npm run build:next -- --version 2.0.3 通过。验证漫画与经典、深浅切换和刷新保持，390px 设置页无横向溢出。提交 48d8987。
 - UI-004、UI-005 · 对照原版与 Next 漫画浅色空数据总览（1280×720、390×844），核对标题、引导、四项统计和导航。其余主题未逐图比对。待验非空列表，待补实时下载器状态、补番、全部检查和对应导航。提交 0e7eec4、4ed23d8。
+- SUB-001、SUB-002 · npm test 及 npm run build:next -- --version 2.0.4 通过。Chrome 模拟 RSS 验证状态筛选、启停、封面与列表记忆、元数据刷新、无效封面回退和键盘预览。提交 2baef6f、5eeb434、54fd1bd。
+- SUB-003、SUB-006、SEARCH-001 · 同上测试验证示例、地址切换保留草稿、搜索预填和编辑回读。漫画深色下对照桌面和窄屏截图，保留 Next 名称搜索框。待补自动解析名称、保存前匹配预览和完整下载字段。未逐图核对其他主题或真实站点封面。提交 e8af72c、6e582b6、7754333。
