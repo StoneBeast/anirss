@@ -112,6 +112,12 @@ const rss = createServer((_req, res) => {
     return res.end('1\n00:00:01,000 --> 00:00:02,000\n中文字幕测试\n')
   }
   res.setHeader('Content-Type', 'application/rss+xml')
+  if (url.pathname === '/overview-feed') {
+    const id = Number(url.searchParams.get('id'))
+    const magnet = 'magnet:?xt=urn:btih:' + String(id).padStart(40, '0')
+    return res.end('<rss version="2.0"><channel><title>Overview</title><item><title>Overview ' + id +
+      '</title><enclosure type="application/x-bittorrent" url="' + magnet + '"/></item></channel></rss>')
+  }
   if (url.pathname === '/RSS/Search') return res.end('<rss version="2.0"><channel><title>Demo</title></channel></rss>')
   if (url.pathname === '/RSS/Bangumi') {
     return res.end(`<rss version="2.0"><channel><title>星空纪行</title>
@@ -184,6 +190,9 @@ try {
   await expect(theme).toHaveAttribute('data-theme', after)
   await title('总览')
   await expect(page.locator('.stat-value')).toHaveText(['0', '0', '0', '0'])
+  await expect(page.locator('.stat-label')).toHaveText(['追番总数', '补番总数', '今日追番提交', '追番提交失败'])
+  await expect(page.getByText('暂无启用的追番')).toBeVisible()
+  await expect(page.getByText(/^还没有下载记录。/)).toBeVisible()
   await page.locator('.page-actions').getByText('新增追番').click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -739,6 +748,33 @@ try {
   await qbPassword.fill(qbSecret)
   await saveQb()
   await testQb()
+  // UI-004：真实后端按不同检查间隔排期，下载器拒绝最后一条。
+  const overviewIds = []
+  const overviewHeaders = { 'X-CSRF-Token': (await (await page.request.get(api + 'auth/status')).json()).csrfToken }
+  for (const minutes of [40, 60, 20, 50, 10, 30, 5]) {
+    rejectAdd = minutes === 5
+    const created = await page.request.post(api + 'subs', {
+      headers: overviewHeaders,
+      data: { name: '排期 ' + minutes, url: base.url + '/overview-feed?id=' + minutes,
+        intervalMin: minutes, enabled: !rejectAdd, downloadExisting: true, fetchMeta: false }
+    })
+    expect(created.ok()).toBeTruthy()
+    overviewIds.push((await created.json()).sub.id)
+  }
+  rejectAdd = false
+  await page.getByRole('navigation').getByRole('link', {name:'总览'}).click()
+  await page.reload()
+  await expect(page.locator('.stat-value')).toHaveText(['8','0','6','1'])
+  await expect(page.locator('.next-name')).toHaveText(['排期 10','排期 20','排期 30','排期 40','排期 50'])
+  const recentRows = page.locator('.recent-table tbody tr')
+  await expect(recentRows.locator('.t-title')).toHaveText([5,30,10,50,20,60].map(id => '第 ' + id + ' 集 Overview ' + id))
+  await expect(recentRows.first().locator('.badge')).toHaveText('失败')
+  await expect(recentRows.last().locator('.badge')).toHaveText('已提交')
+  for (const id of overviewIds) {
+    expect((await page.request.delete(api + 'subs/' + id, { headers: overviewHeaders })).ok()).toBeTruthy()
+  }
+  await page.reload()
+  await expect(page.getByText('暂无启用的追番')).toBeVisible()
   const hashA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   await page.getByRole('navigation').getByRole('link', { name: '补番' }).click()

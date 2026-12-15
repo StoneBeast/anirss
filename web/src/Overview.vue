@@ -51,7 +51,7 @@ async function refreshExtras() {
 const upcoming = computed(() => props.data.subs.filter(s => s.enabled)
   .sort((a, b) => (a.nextCheckAt ?? 0) - (b.nextCheckAt ?? 0)).slice(0, 5))
 const steps = computed(() => [
-  { done: Boolean(props.data.qb.verifiedAt), title: '连接 qBittorrent', desc: '填写 WebUI 地址和账号，确保能添加种子' },
+  { done: Boolean(props.data.qb.verifiedAt || props.data.qb.lastTest?.ok), title: '连接 qBittorrent', desc: '填写 WebUI 地址和账号，确保能添加种子' },
   { done: props.data.stats.subs > 0, title: '新增追番', desc: '选内置站点 + 路径，配合包含/排除正则' }
 ])
 const cards = computed(() => {
@@ -77,7 +77,8 @@ const badges = new Map([['ok', ['green', '已提交']], ['failed', ['red', '失�
       <div>
         <h1 class="page-title">总览</h1>
         <p class="page-sub">{{ data.stats.enabled ? data.stats.enabled + ' 个追番已启用自动检查'
-          : data.stats.subs ? '当前没有启用的追番。' : '添加第一个追番，开始自动检查 RSS。' }}</p>
+          : data.stats.subs ? '当前没有启用的追番。'
+          : data.extras.length ? '暂无自动追番，补番任务可在下方查看。' : '添加第一个追番，开始自动检查 RSS。' }}</p>
       </div>
     </div>
     <div class="page-actions">
@@ -123,9 +124,9 @@ const badges = new Map([['ok', ['green', '已提交']], ['failed', ['red', '失�
             <table class="table recent-table">
               <thead><tr><th>条目</th><th>时间</th><th>状态</th></tr></thead>
               <tbody>
-                <tr v-for="(x,i) in data.downloads.slice(0,6)" :key="i">
+                <tr v-for="x in data.downloads.slice(0,6)" :key="x.id">
                   <td>
-                    <div class="t-title" :title="x.title"><span v-if="x.episodeLabel" class="chip accent t-ep">{{ x.episodeLabel }}</span>{{ x.title }}</div>
+                    <div class="t-title" :title="x.title"><span v-if="x.episodeLabel" class="chip accent t-ep">{{ x.episodeLabel }}</span> {{ x.title }}</div>
                     <div class="t-sub">{{ x.savePath || 'qBittorrent 默认路径' }}</div>
                   </td>
                   <td class="t-time">{{ relTime(x.createdAt) }}</td>

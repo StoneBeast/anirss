@@ -27,7 +27,7 @@
 | UI-001 | 有断言 | onRoute | main.ts | 从总览进入下载记录，浏览器后退和前进均回到正确页面 |
 | UI-002 | 已验收 | toggle-theme | ThemeToggle | 切换深浅色后刷新，主题保持 |
 | UI-003 | 已验收 | set-appearance | AppHeader、appearance.ts | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
-| UI-004 | 有界面 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
+| UI-004 | 有断言 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
 | UI-005 | 有断言 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
 | UI-006 | 有断言 | refresh、startPolling | AppHeader、Overview、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
 | UI-007 | 有断言 | captureViewDraft、restoreViewDraft | SubForm、Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- UI-004 · web 运行 mise exec -- npm test 通过。隔离后端建立 7 条不同间隔订阅，模拟下载器拒绝其中 1 条。Chrome 验证四项统计、最近 6 条下载顺序与状态、排除暂停任务后最早 5 条检查及空态。
 
 - SUB-003、SUB-005 · web 运行 mise exec -- npm test 通过。Chrome 以完整 URL 和站点路径往返保存、重载回读，验证多行排除正则、暂停状态、间隔 1～1440、单次 1～50、越界阻止提交和清空后恢复默认 10/5。
 
