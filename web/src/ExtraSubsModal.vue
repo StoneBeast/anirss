@@ -8,6 +8,7 @@ const props = defineProps<{ extraId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
 const dialog = ref<HTMLDialogElement>()
+const clearDialog = ref<HTMLDialogElement>()
 const fileInput = ref<HTMLInputElement>()
 const subUrl = ref('')
 const busy = ref(false)
@@ -100,6 +101,7 @@ async function clearAll() {
   try {
     await session.deleteExtraSubs(props.extraId, { all: true })
     message.value = '已清空该补番的外挂字幕'
+    clearDialog.value?.close()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '清空失败'
   } finally {
@@ -135,7 +137,7 @@ async function clearAll() {
         </div>
         <div v-else class="field-hint">字幕会跟随补番一起链接到媒体库；支持 .ass / .srt / .ssa / .vtt / .sup 与字体文件</div>
         <div v-if="subs.length" class="btn-row" style="margin-top:8px">
-          <button class="btn btn-sm btn-ghost" type="button" :disabled="busy" @click="clearAll">
+          <button class="btn btn-sm btn-ghost" type="button" :disabled="busy" @click="error = ''; clearDialog?.showModal()">
             <span v-html="icon('trash', 13)"></span>全部删除
           </button>
         </div>
@@ -159,6 +161,17 @@ async function clearAll() {
         </div>
         <div v-if="!extra?.hardlink?.dest" class="field-hint">这条补番还没有设置硬链接目录：字幕会先入库，设置目录并链接时会一起带上</div>
       </div>
+    </div>
+  </dialog>
+  <dialog ref="clearDialog" class="modal sm" aria-labelledby="clear-subs-title" @cancel="busy && $event.preventDefault()">
+    <div class="modal-head"><h2 class="modal-title" id="clear-subs-title">清空字幕库</h2></div>
+    <div class="modal-body">
+      删除「{{ extra?.name }}」入库的全部字幕和字体文件。已经链接到媒体库的副本会保留。
+      <p v-if="error" class="notice red" role="alert">{{ error }}</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" autofocus :disabled="busy" @click="clearDialog?.close()">取消</button>
+      <button class="btn btn-danger" type="button" :disabled="busy" @click="clearAll">全部删除</button>
     </div>
   </dialog>
 </template>
