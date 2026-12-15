@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import PathForm from './PathForm.vue'
 import { icon } from '../../app/www/ui.mjs'
-import type { LibraryPath } from './session'
+import { useSession, type LibraryPath } from './session'
 import { computed, ref } from 'vue'
 import type { Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
+const session = useSession()
 const modal = ref<{ preset?: LibraryPath; removing?: boolean }>()
 function used(id?: string) {
   return id ? props.data.subs.filter(sub => sub.libraryId === id).length : 0
@@ -52,6 +53,9 @@ const counts = computed(() => {
             <div v-if="!p.root" class="preset-meta">请编辑并修正旧目录</div>
           </div>
           <div class="preset-actions">
+            <button v-if="p.root" class="icon-btn" :disabled="session.busy"
+              :title="p.isDefault ? '取消默认下载目录' : '设为默认下载目录'"
+              @click="session.setDefaultPath(p.isDefault ? '' : p.id)" v-html="icon('bookmark')"></button>
             <button class="icon-btn" title="编辑" @click="modal = { preset: p }" v-html="icon('edit')"></button>
             <button class="icon-btn danger" title="删除" @click="modal = { preset: p, removing: true }" v-html="icon('trash')"></button>
           </div>

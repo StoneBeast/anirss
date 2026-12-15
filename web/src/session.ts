@@ -167,6 +167,19 @@ export const useSession = defineStore('session', () => {
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
   }
+  async function setDefaultPath(libraryId: string) {
+    if (busy.value || !data.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      const saved = await request<{ libraryId: string }>('paths/default-download', { libraryId }, 'PUT')
+      for (const path of data.value.paths) path.isDefault = path.id === saved.libraryId
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '设置默认目录失败'
+    } finally {
+      busy.value = false
+    }
+  }
   async function changePath(id: string, input?: PathInput) {
     if (busy.value || !data.value) throw new Error('请稍后重试')
     busy.value = true
@@ -247,7 +260,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 

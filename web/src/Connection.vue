@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onUnmounted, reactive, ref } from 'vue'
+import PathForm from './PathForm.vue'
+import { watch, onUnmounted, reactive, ref } from 'vue'
 import { useSession, type QbInput, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
@@ -9,8 +10,13 @@ function draft(qb: Snapshot['qb']): QbInput {
   return { baseUrl, username, skipTlsVerify, password: '', clearPassword: false }
 }
 const form = reactive(draft(props.data.qb))
+const defaultPath = ref('')
+const adding = ref(false)
 const message = ref('')
 const error = ref('')
+watch(message, value => {
+  if (!value) defaultPath.value = ''
+})
 const testing = ref(false)
 const checking = ref(false)
 const status = ref('')
@@ -35,6 +41,7 @@ async function test() {
   message.value = error.value = ''
   try {
     const result = await session.testQb(form, controller.signal)
+    defaultPath.value = result.defaultSavePath
     message.value = '连接成功 · qBittorrent ' + result.version + ' · Web API ' + result.webapi
       + (result.defaultSavePath ? ' · 默认目录 ' + result.defaultSavePath : '')
   } catch (e) {
@@ -92,8 +99,11 @@ async function save() {
       </div>
     </fieldset>
     <p v-if="message" role="status">{{ message }}</p>
+    <button v-if="defaultPath && !data.paths.some(p => p.root?.replaceAll('\\', '/') === defaultPath && !p.layout)"
+      class="btn btn-sm" type="button" @click="adding = true">添加为媒体库预设</button>
     <p v-if="error" role="alert">{{ error }}</p>
   </form>
+  <PathForm v-if="adding" :preset="{ id: '', name: 'qB 默认', root: defaultPath, layout: '' }" @close="adding = false" />
 </template>
 
 <style scoped>
