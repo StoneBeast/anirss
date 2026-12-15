@@ -15,6 +15,7 @@ const baseId = ref(props.sites.find(s => /mikan/i.test(s.url))?.id ?? props.site
 const result = ref<SearchResponse>()
 const error = ref('')
 const enrichWarning = ref('')
+const lastTerm = ref('')
 const pending = ref(false)
 const enriching = ref(false)
 const brokenCovers = ref(new Set<string>())
@@ -123,7 +124,8 @@ async function search() {
   const runSeq = ++seq
   controller = new AbortController()
   const { signal } = controller
-  result.value = undefined
+  if (lastTerm.value !== term || result.value?.baseId !== site) result.value = undefined
+  lastTerm.value = term
   error.value = ''
   enrichWarning.value = ''
   brokenCovers.value = new Set()
@@ -141,6 +143,11 @@ async function search() {
     return
   }
   if (signal.aborted || runSeq !== seq) return
+  if (!core.results.length && result.value?.results.length) {
+    pending.value = false
+    error.value = '本次未找到匹配，仍显示上次的结果。'
+    return
+  }
   result.value = core
   pending.value = false
   if (!core.pending || !core.results.length) return
@@ -149,7 +156,10 @@ async function search() {
   try {
     const full = await session.search(term, site, signal, 'full')
     if (signal.aborted || runSeq !== seq) return
-    result.value = full
+    if (full.results.length) result.value = full
+    if (!full.results.length || full.enriched === false) {
+      enrichWarning.value = '部分字幕组统计未完成，集数和体积可能不完整。'
+    }
   } catch (e) {
     if (signal.aborted || runSeq !== seq) return
     const msg = e instanceof Error ? e.message : '请求超时'
@@ -189,7 +199,7 @@ async function search() {
         <button class="icon-btn search-history-clear" type="button" title="清除搜索历史" aria-label="清除搜索历史"
           @click="clearHistory" v-html="icon('trash', 13)"></button>
       </div>
-      <template v-if="pending">
+      <template v-if="pending && !result?.results.length">
         <div class="search-progress">
           <div class="search-progress-head">
             <span class="spinner"></span>
@@ -207,12 +217,22 @@ async function search() {
           </div>
         </div>
       </template>
-      <div v-else-if="error" class="notice red" role="alert"><span v-html="icon('alert')"></span><div>{{ error }}</div></div>
-      <div v-else-if="result && !result.results.length" class="qb-empty" role="status">没有找到匹配的番剧，换个关键词或到站点确认名字。</div>
+      <div v-if="error" class="notice red" role="alert">
+        <span v-html="icon('alert')"></span><div>{{ error }}</div>
+        <button v-if="query.trim() === lastTerm" type="button" class="btn btn-sm" @click="search">重试搜索</button>
+      </div>
+      <div v-if="!error && !pending && result && !result.results.length" class="qb-empty" role="status">没有找到匹配的番剧，换个关键词或到站点确认名字。</div>
       <template v-else-if="result?.results.length">
         <div class="search-summary small faint">搜索「{{ result.query }}」：{{ result.results.length }} 部番剧 / {{ result.totalEpisodes }} 条单集 · {{ result.baseName || '' }}</div>
         <div v-if="enriching" class="search-pending small"><span class="spinner"></span> 正在补齐字幕组精确体积…</div>
-        <div v-if="enrichWarning" class="notice amber" role="status"><span v-html="icon('alert')"></span><div>{{ enrichWarning }}</div></div>
+        <div v-if="!pending && !error && (result.partial || enrichWarning)" class="notice amber" role="status">
+          <span v-html="icon('alert')"></span>
+          <div>
+            <div v-if="result.partial">部分站点页面未加载，番剧或字幕组可能不全。</div>
+            <div v-if="enrichWarning">{{ enrichWarning }}</div>
+          </div>
+          <button v-if="!enriching && query.trim() === lastTerm" type="button" class="btn btn-sm" @click="search">重试搜索</button>
+        </div>
         <div class="search-list">
           <article v-for="show in result.results" :key="show.bangumiId" class="search-hit">
             <img v-if="show.cover && !brokenCovers.has(show.bangumiId)" class="search-cover"

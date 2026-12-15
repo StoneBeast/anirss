@@ -960,6 +960,8 @@ export interface SearchResponse {
   baseId: string
   baseName?: string
   totalEpisodes: number
+  partial?: boolean
+  enriched?: boolean
   pending?: boolean
   results: SearchShow[]
 }
