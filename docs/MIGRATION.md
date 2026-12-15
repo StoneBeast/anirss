@@ -57,7 +57,7 @@
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
 | SEARCH-001 | 有断言 | runSearch、pickSubgroup | BangumiSearch | 模拟站点选字幕组，预填名称、站点和带字幕组 ID 的 RSS 路径 |
-| SEARCH-002 | 有断言 | searchResultsHTML、subgroupSizeText | BangumiSearch | 现有请求仅取 core，补验第二阶段集数、体积区间、合集和超时降级 |
+| SEARCH-002 | 有断言 | searchResultsHTML、subgroupSizeText | BangumiSearch | 核对两阶段集数、体积区间、合集和超时降级，切站取消旧请求 |
 | SEARCH-003 | 有断言 | rememberSearch、clearSearchHistory | BangumiSearch | 复用搜索历史并清空，重开后核对 |
 
 ## 下载记录
@@ -114,6 +114,11 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- 2026-12-15 · 2.0.9 回归验证。在 web 运行 mise exec -- npm test 和 mise exec -- npm run build:next -- --version 2.0.9 通过。UI-006、CFG-005 覆盖手动刷新保留未保存目录、延迟真实轮询响应后新增追番仍选择刚保存的默认目录。OPS 导入后核对下载器和代理用户名。SEARCH-002 切站清除旧结果和提示。
+- EX-001～003、EX-009 · 模拟批量提交单项失败，确认重试只保留失败项、季号 7 及对应目录。补番与追番共用名称替换，验证旧模板 {{ name }}。清空字幕前验证取消与确认。无效种子返回 HTTP 400 和 BAD_TORRENT。
+- 共享后端 · 本机 npm run lint、npm test、npm run test:ui（6/6）和 npm run test:deploy（4/4）通过。Ubuntu 22 上使用无外网临时容器及 Node 20.20.2 运行单元测试、烟测，并解包 2.0.9 验证直连与网关入口、首次设置、Next 会话 Cookie 和无效种子响应。Windows 跳过 POSIX 生命周期，容器内 cmd/main 验证受执行策略限制。未验证飞牛真机、真实订阅或实际下载。
+
 
 - 2026-12-15 · web 目录使用 Node 24.24.0，mise exec -- npm run build:next -- --version 2.0.8 通过打包自检与解包测试（含直连与 `/app/anirss-next/` 子路径及 `anirss_next_sid` Cookie 隔离）。2.0.8 覆盖 SEARCH-002～003、AUTH-002～006、OPS-001～003、EX-001～009、MEDIA-001～005 及 UI-005～007。Chrome 使用临时数据、回环 RSS 和模拟 qBittorrent。未逐图核验漫画及经典的深浅色组合，未测试飞牛真机、真实下载器及真实站点。
 
