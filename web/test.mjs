@@ -457,6 +457,7 @@ try {
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
   await search.fill('Demo 更新')
   const state = async () => (await page.request.get(api + 'state')).json()
+  if (packaged) expect((await state()).app.version).toBe('2.0.0')
   const beforeReset = await state()
   const target = beforeReset.subs.find(s => s.name === 'Demo 更新')
   const other = beforeReset.subs.find(s => s.id !== target.id)

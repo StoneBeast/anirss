@@ -14,7 +14,9 @@
 
 在 web 目录运行 `npm run build:next`。需要 Python 3.12、Node 24 和 Chrome。
 输出为仓库 dist 目录下的 anirss-next-2.0.1.fpk。升级测试时使用
-`npm run build:next -- --version 2.0.2` 递增版本。脚本在临时目录组装，检查包内容后启动解包服务，
+`mise exec -- npm run build:next -- --version 2.0.10` 递增测试包版本。该参数只控制 FPK 文件名与清单中的升级版本，应用内版本及更新比较使用 [build-next.py](../dev/build-next.py) 中的 `APP_VERSION`，本轮迁移目标为 `2.0.0`。正式版继续沿用独立的发布入口。
+
+脚本在临时目录组装，检查包内容后启动解包服务，
 用 Chrome 测试直连入口及 /app/anirss-next/ 路径。测试通过后才替换输出文件。
 独立账号 anirss-next，端口 18183，首次安装只使用新数据。没有禁用下载引擎，请勿导入生产任务。
 
