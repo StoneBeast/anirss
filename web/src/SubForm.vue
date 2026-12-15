@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
@@ -16,6 +16,24 @@ const form = reactive(original ? {
   ...preset
 })
 const error = ref('')
+const lastSite = ref(form.baseId)
+const siteUrl = computed(() => session.data?.bases.find(b => b.id === form.baseId)?.url ?? '')
+const finalUrl = computed(() => {
+  if (!form.baseId) return form.url
+  if (!form.path) return siteUrl.value
+  if (/^https?:/i.test(form.path)) return form.path
+  return siteUrl.value.replace(/\/+$/, '') + '/' + form.path.replace(/^\/+/, '')
+})
+function changeMode(full: boolean) {
+  if (full && form.baseId) {
+    lastSite.value = form.baseId
+    if (!form.url && form.path) form.url = finalUrl.value
+    form.baseId = ''
+  } else if (!full && !form.baseId) {
+    form.baseId = lastSite.value || session.data?.bases[0]?.id || ''
+  }
+  error.value = ''
+}
 onMounted(() => dialog.value?.showModal())
 
 async function save() {
@@ -60,23 +78,34 @@ onBeforeUnmount(() => dialog.value?.close())
           <label class="field full"><span class="field-label">追番名称</span>
             <input class="input" v-model.trim="form.name" autofocus required maxlength="160">
           </label>
-          <label class="field"><span class="field-label">订阅来源</span>
+          <div class="field full">
+            <span class="field-label">追番地址</span>
+            <div class="seg">
+              <button class="seg-btn" :class="{active:form.baseId}" type="button" :disabled="!session.data?.bases.length"
+                :aria-pressed="!!form.baseId" @click="changeMode(false)">站点 + 追番路径</button>
+              <button class="seg-btn" :class="{active:!form.baseId}" type="button" :aria-pressed="!form.baseId" @click="changeMode(true)">完整 URL</button>
+            </div>
+          </div>
+          <label v-if="form.baseId" class="field"><span class="field-label">订阅来源</span>
             <select class="select" v-model="form.baseId">
-              <option value="">完整地址</option>
               <option v-for="site in session.data?.bases" :key="site.id" :value="site.id">{{ site.name }}</option>
             </select>
+            <span class="field-hint">{{ siteUrl }}</span>
           </label>
           <label v-if="form.baseId" class="field"><span class="field-label">追番路径</span>
             <input class="input mono" v-model.trim="form.path" required placeholder="RSS/Bangumi?…">
           </label>
-          <label v-else class="field"><span class="field-label">完整 RSS 地址</span>
+          <label v-else class="field full"><span class="field-label">完整 RSS 地址</span>
             <input class="input mono" v-model.trim="form.url" type="url" required placeholder="https://…">
           </label>
+          <div class="field full"><div class="url-preview"><span class="label">最终地址</span><code>{{ finalUrl }}</code></div></div>
           <label class="field"><span class="field-label">包含正则</span>
             <textarea class="textarea mono" v-model="form.include" rows="3" placeholder="例如 1080p"></textarea>
+            <span class="field-hint">每行一条，任意一条命中即匹配。留空接收全部。</span>
           </label>
           <label class="field"><span class="field-label">排除正则</span>
             <textarea class="textarea mono" v-model="form.exclude" rows="3" placeholder="例如 合集"></textarea>
+            <span class="field-hint">每行一条，任意一条命中即跳过，优先于包含。</span>
           </label>
           <label class="field"><span class="field-label">检查间隔（分钟）</span>
             <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440" required>
