@@ -7,7 +7,14 @@ const emit = defineEmits<{ close: []; saved: [] }>()
 const session = useSession()
 const dialog = ref<HTMLDialogElement>()
 const { original, preset, example } = defineProps<{ example?: boolean; preset?: SubPreset; original?: Snapshot['subs'][number] }>()
-const form = reactive(original ? {
+const draftId = original?.id ?? ''
+const savedDraft = !preset && !example && session.subDraft?.id === draftId ? session.subDraft : null
+if (savedDraft) session.subDraft = null
+const form = reactive(savedDraft ? {
+  baseId: savedDraft.baseId, path: savedDraft.path,
+  name: savedDraft.name, url: savedDraft.url, include: savedDraft.include, exclude: savedDraft.exclude,
+  intervalMin: savedDraft.intervalMin, maxPerCheck: savedDraft.maxPerCheck, enabled: savedDraft.enabled
+} : original ? {
   baseId: original.baseId, path: original.path,
   name: original.name, url: original.url, include: original.include, exclude: original.exclude,
   intervalMin: original.intervalMin, maxPerCheck: original.maxPerCheck, enabled: original.enabled
@@ -16,14 +23,16 @@ const form = reactive(original ? {
   ...preset
 })
 const resetSeen = ref(false)
-const category = ref(original?.category ?? '')
-const tags = ref(original?.tags ?? '')
+const category = ref(savedDraft ? savedDraft.category : (original?.category ?? ''))
+const tags = ref(savedDraft ? savedDraft.tags : (original?.tags ?? ''))
 const libraries = computed(() => session.data?.paths.filter(p => p.root) ?? [])
-const libraryId = ref(original ? original.libraryId : libraries.value.find(p => p.isDefault)?.id ?? '')
+const libraryId = ref(savedDraft ? savedDraft.libraryId : (original ? original.libraryId : libraries.value.find(p => p.isDefault)?.id ?? ''))
 const library = computed(() => libraries.value.find(p => p.id === libraryId.value))
-const directory = ref(original?.savePath ?? '')
-const season = ref<number | ''>(original?.librarySeason || '')
-const seriesName = ref(original?.seriesName || original?.name || '')
+const directory = ref(savedDraft ? savedDraft.savePath : (original?.savePath ?? ''))
+const season = ref<number | ''>(savedDraft ? savedDraft.librarySeason : (original?.librarySeason || ''))
+const seriesName = ref(savedDraft ? savedDraft.seriesName : (original?.seriesName || original?.name || ''))
+const dirty = ref(Boolean(savedDraft))
+let settled = false
 const series = computed(() => {
   const names = session.data?.subs.map(s => s.seriesName || s.name) ?? []
   for (const extra of session.data?.extras ?? []) if (extra.seriesName) names.push(extra.seriesName)
@@ -68,7 +77,7 @@ const finalUrl = computed(() => {
   if (/^https?:/i.test(form.path)) return form.path
   return siteUrl.value.replace(/\/+$/, '') + '/' + form.path.replace(/^\/+/, '')
 })
-const customName = ref(!!form.name)
+const customName = ref(savedDraft ? savedDraft.customName : !!form.name)
 const hint = ref('')
 const kind = ref('')
 watch([finalUrl, customName], ([url, custom], _, cleanup) => {
@@ -185,10 +194,17 @@ async function save() {
       librarySeason: season.value, seriesName: seriesName.value,
       category: category.value, tags: tags.value, resetSeen: !!original && resetSeen.value
     }, original)
+    settled = true
+    session.subDraft = null
     emit('saved')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
   }
+}
+function discardAndClose() {
+  settled = true
+  session.subDraft = null
+  emit('close')
 }
 function fillExample() {
   const site = session.data?.bases.find(b => /mikan/i.test(b.url))
@@ -201,18 +217,41 @@ function fillExample() {
   error.value = ''
 }
 if (example) fillExample()
-onBeforeUnmount(() => dialog.value?.close())
+onBeforeUnmount(() => {
+  if (!settled && dirty.value && session.data) {
+    session.subDraft = {
+      id: draftId,
+      baseId: form.baseId,
+      path: form.path,
+      name: form.name,
+      url: form.url,
+      include: form.include,
+      exclude: form.exclude,
+      intervalMin: form.intervalMin,
+      maxPerCheck: form.maxPerCheck,
+      enabled: form.enabled,
+      libraryId: libraryId.value,
+      savePath: directory.value,
+      librarySeason: season.value,
+      seriesName: seriesName.value,
+      category: category.value,
+      tags: tags.value,
+      customName: customName.value
+    }
+  }
+  dialog.value?.close()
+})
 </script>
 
 <template>
-  <dialog ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && emit('close')">
-    <form @submit.prevent="save">
+  <dialog ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && discardAndClose()">
+    <form @submit.prevent="save" @input="dirty = true" @change="dirty = true">
       <div class="modal-head">
         <div>
           <h2 class="modal-title" id="form-title">{{ original ? '编辑追番' : '新增追番' }}</h2>
           <div class="modal-sub">{{ original ? '修改地址后首次检查只记录现有条目，不会批量补下历史内容' : '创建时默认只记录现有条目，之后自动下载新增匹配项' }}</div>
         </div>
-        <button class="icon-btn modal-close" type="button" aria-label="关闭" :disabled="session.busy" @click="emit('close')" v-html="icon('x')"></button>
+        <button class="icon-btn modal-close" type="button" aria-label="关闭" :disabled="session.busy" @click="discardAndClose" v-html="icon('x')"></button>
       </div>
       <fieldset class="modal-body form" :disabled="session.busy">
         <div class="form-grid">
@@ -325,7 +364,7 @@ onBeforeUnmount(() => dialog.value?.close())
       </fieldset>
       <div class="modal-foot">
         <div class="foot-left"><button class="btn btn-ghost btn-sm" type="button" :disabled="session.busy" @click="fillExample"><span v-html="icon('zap')"></span>填入 Mikan 示例</button></div>
-        <button type="button" class="btn" :disabled="session.busy" @click="emit('close')">取消</button>
+        <button type="button" class="btn" :disabled="session.busy" @click="discardAndClose">取消</button>
         <button type="button" class="btn" :disabled="session.busy || loading || !!regexError" @click="previewDraft"><span v-html="icon('eye')"></span>预览匹配</button>
         <button class="btn btn-primary" :disabled="session.busy">{{ original ? '保存修改' : '创建追番' }}</button>
       </div>

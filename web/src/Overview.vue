@@ -11,10 +11,19 @@ const adding = ref(false)
 const refreshingExtras = ref(false)
 const controller = new AbortController()
 
+let qbTimer: number | undefined
 onMounted(() => {
   void session.loadQbLive(false, controller.signal)
+  qbTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && session.auth?.authenticated) {
+      void session.loadQbLive(false, controller.signal)
+    }
+  }, 30000)
 })
-onUnmounted(() => controller.abort())
+onUnmounted(() => {
+  clearInterval(qbTimer)
+  controller.abort()
+})
 
 function safeUrl(value?: string) {
   try {

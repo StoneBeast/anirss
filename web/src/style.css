@@ -23,6 +23,6 @@
 }
 .row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; justify-content:space-between; overflow-wrap:anywhere }
 dialog.modal { color:var(--text); padding:0; margin:auto; max-width:calc(100vw - 32px); max-height:90dvh; overflow-wrap:anywhere }
-dialog.modal::backdrop { background:rgb(2 6 11 / 72%); backdrop-filter:blur(7px) }
-html[data-theme=light] dialog.modal::backdrop { background:rgb(22 36 54 / 32%) }
+dialog.modal::backdrop, dialog.drawer::backdrop { background:rgb(2 6 11 / 72%); backdrop-filter:blur(7px) }
+html[data-theme=light] dialog.modal::backdrop, html[data-theme=light] dialog.drawer::backdrop { background:rgb(22 36 54 / 32%) }
 body:has(dialog[open]) { overflow:hidden }

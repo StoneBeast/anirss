@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSession } from './session'
 import { isClassic } from './appearance'
@@ -12,7 +12,23 @@ const route = useRoute()
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
 const time = ref(clock.format())
 const timer = window.setInterval(() => { time.value = clock.format() }, 1000)
-onUnmounted(() => clearInterval(timer))
+const pollTimer = window.setInterval(() => {
+  if (document.visibilityState === 'visible' && session.auth?.authenticated) {
+    void session.pollState()
+    session.checkForUpdatesIfDue()
+  }
+}, 12000)
+function onVisible() {
+  if (document.visibilityState === 'visible' && session.auth?.authenticated) {
+    session.checkForUpdatesIfDue()
+  }
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible))
+onUnmounted(() => {
+  clearInterval(timer)
+  clearInterval(pollTimer)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 const refreshTimers = new Set<number>()
 onUnmounted(() => refreshTimers.forEach(id => clearTimeout(id)))
 async function refreshAll() {

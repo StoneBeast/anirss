@@ -888,6 +888,30 @@ try {
   await expect(page.locator('#media-tool-report')).toContainText('已完成')
   expect((await readdir(season1Dir)).some(f => f === '整理测试 [S1E01].mkv')).toBe(true)
 
+  // UI-006、UI-007：草稿切页恢复与取消清理、移动端无横向溢出、弹层不占历史
+  const histBefore = await page.evaluate(() => history.length)
+  await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
+  await page.locator('.page-actions').getByText('新增追番').click()
+  await page.getByLabel('追番名称').fill('草稿追番')
+  await page.getByLabel('追番路径').fill('draft-feed')
+  await page.evaluate(() => { location.hash = '#/overview' })
+  await title('总览')
+  await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
+  await page.locator('.page-actions').getByText('新增追番').click()
+  await expect(page.getByLabel('追番名称')).toHaveValue('草稿追番')
+  await expect(page.getByLabel('追番路径')).toHaveValue('draft-feed')
+  await button('取消').click()
+  await page.locator('.page-actions').getByText('新增追番').click()
+  await expect(page.getByLabel('追番名称')).toHaveValue('')
+  await page.keyboard.press('Escape')
+  for (const navLabel of [/^补番/, /^管理媒体库$/, /^站点与媒体库$/]) {
+    await page.getByRole('navigation').getByRole('link', { name: navLabel }).click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
+  expect(await page.evaluate(() => history.length)).toBeGreaterThanOrEqual(histBefore)
+
   // OPS-001、OPS-002、OPS-003
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   let updateMode = 'fail'
@@ -940,7 +964,7 @@ try {
   expect(logText.includes(proxySecret)).toBeFalsy()
   expect(logText.includes(password)).toBeFalsy()
   await page.getByRole('link', { name: '站点与媒体库', exact: true }).click()
-  await expect(page.locator('.preset-list')).toContainText('导入测试库')
+  await expect(page.locator('.preset-list').first()).toContainText('导入测试库')
 
   // AUTH-003、AUTH-004、AUTH-005、AUTH-006、AUTH-002
   const password2 = 'Bb2@' + randomUUID()

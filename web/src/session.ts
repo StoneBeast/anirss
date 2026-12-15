@@ -216,9 +216,12 @@ export const useSession = defineStore('session', () => {
   const updateChecking = ref(false)
   const updateResult = ref<UpdateResult>()
   const qbLive = ref<QbLiveStatus>()
+  const subDraft = ref<SubDraft | null>(null)
   const dismissedUpdate = ref('')
   try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
   let nextUpdateCheckAt = 0
+  let stateEtag = ''
+  let pollingState = false
 
   function isPublicAuthPath(path: string) {
     const clean = path.replace(/^\/+/, '').split('?')[0]
@@ -234,6 +237,8 @@ export const useSession = defineStore('session', () => {
     updateChecking.value = false
     updateResult.value = undefined
     qbLive.value = undefined
+    subDraft.value = null
+    stateEtag = ''
   }
 
   function handleSessionLost(errData?: { code?: string; error?: string }) {
@@ -344,6 +349,31 @@ export const useSession = defineStore('session', () => {
     }
   }
 
+  async function pollState() {
+    if (!auth.value?.authenticated || busy.value || pollingState) return
+    const epoch = authEpoch.value
+    pollingState = true
+    try {
+      const headers = new Headers({ 'X-AniRSS-Poll': '1' })
+      if (stateEtag) headers.set('If-None-Match', stateEtag)
+      const res = await fetch('./api/state', { headers, cache: 'no-store' })
+      if (epoch !== authEpoch.value) return
+      if (res.status === 304) return
+      const payload = await res.json().catch(() => ({}))
+      if (res.status === 401 || res.status === 503) {
+        handleSessionLost(payload)
+        return
+      }
+      if (!res.ok) return
+      const etag = res.headers.get('etag')
+      if (etag) stateEtag = etag
+      data.value = payload as Snapshot
+    } catch {
+      /* 弱网后台轮询失败静默保留当前视图 */
+    } finally {
+      pollingState = false
+    }
+  }
   async function loadSecurity() {
     if (!auth.value?.authenticated) return
     const epoch = authEpoch.value
@@ -819,11 +849,30 @@ export const useSession = defineStore('session', () => {
     dismissedUpdate.value = version
     try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
   }
-  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, subDraft, dismissedUpdate, sync, pollState, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, loadQbLive, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder,
     previewExtraPaths, submitExtraItem, refreshExtrasStatus, deleteExtra, saveHardlinkConfig, updateExtraHardlink, linkExtraNow, uploadExtraSubs, fetchExtraSubs, deleteExtraSubs }
 })
 
+export interface SubDraft {
+  id: string
+  baseId: string
+  path: string
+  name: string
+  url: string
+  include: string
+  exclude: string
+  intervalMin: number
+  maxPerCheck: number
+  enabled: boolean
+  libraryId: string
+  savePath: string
+  librarySeason: number | ''
+  seriesName: string
+  category: string
+  tags: string
+  customName: boolean
+}
 export interface MediaIntakeRow {
   source: string
   target: string

@@ -95,9 +95,7 @@ const results = computed(() => {
     </div>
   </header>
   <BangumiSearch v-if="searching" :sites="data.bases" @pick="selectGroup" @close="searching = false" />
-  <div class="next-content">
-    <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
-  </div>
+  <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
   <dialog ref="confirmDialog" class="modal sm" aria-labelledby="delete-title" @cancel="session.busy && $event.preventDefault()" @close="targetSub = undefined">
     <div class="modal-head"><h2 id="delete-title" class="modal-title">{{ existing ? '补下现有匹配' : '删除追番' }}</h2></div>
     <div class="modal-body">

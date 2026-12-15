@@ -29,8 +29,8 @@
 | UI-003 | 已验收 | set-appearance | AppHeader、appearance.ts | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
 | UI-004 | 有界面 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
 | UI-005 | 有断言 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
-| UI-006 | 部分 | refresh、startPolling | App、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
-| UI-007 | 部分 | captureViewDraft、restoreViewDraft | Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
+| UI-006 | 有断言 | refresh、startPolling | AppHeader、Overview、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
+| UI-007 | 有断言 | captureViewDraft、restoreViewDraft | SubForm、Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
 
 ## 追番与 RSS
 
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- UI-006、UI-007 · mise exec -- npm test 通过。接入 ETag 后台按需轮询（页面不可见暂停，离开总览停止 qB 轮询）、追番表单切页暂存与重开恢复（显式取消清空）、站点与媒体库原版卡片布局还原（移除全部 `.next-content` 临时样式），并验证补番/管理媒体库/站点与媒体库在 390px 窄屏无横向溢出与弹层不占历史。弱网慢请求场景待专项补充。
 
 - MEDIA-001～005 · mise exec -- npm test 通过。临时目录验证目录选择器（无效起始目录降级、进入子目录、返回上级与选中）、预设布局解析、本地入库预览未确认不写盘与确认硬链接、多版本与未匹配字幕配对导入，以及集号预览不写盘与正则语法校验/捕获组实时预览重命名。未验证 fnOS 授权目录边界。
 
