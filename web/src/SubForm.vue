@@ -15,6 +15,7 @@ const form = reactive(original ? {
   baseId: session.data?.bases[0]?.id ?? '', path: '', name: '', url: '', include: '', exclude: '', intervalMin: 10, maxPerCheck: 5, enabled: true,
   ...preset
 })
+const resetSeen = ref(false)
 const category = ref(original?.category ?? '')
 const tags = ref(original?.tags ?? '')
 const libraries = computed(() => session.data?.paths.filter(p => p.root) ?? [])
@@ -182,7 +183,7 @@ async function save() {
     await session.saveSub({
       ...form, libraryId: libraryId.value, savePath: savePath.value,
       librarySeason: season.value, seriesName: seriesName.value,
-      category: category.value, tags: tags.value
+      category: category.value, tags: tags.value, resetSeen: !!original && resetSeen.value
     }, original)
     emit('saved')
   } catch (e) {
@@ -295,6 +296,10 @@ onBeforeUnmount(() => dialog.value?.close())
           </label>
         </div>
         <label class="check"><input v-model="form.enabled" type="checkbox"><strong>启用自动检查</strong></label>
+        <label v-if="original" class="check">
+          <input type="checkbox" v-model="resetSeen">
+          <span><strong>清空已见记录</strong><span class="check-hint">下次检查会把历史条目重新当作新条目；历史下载记录也不再参与去重，方便在 qB 里删掉任务后重新下载</span></span>
+        </label>
         <div ref="box" class="preview-box" aria-live="polite">
           <div v-if="loading" class="preview-empty"><span class="spinner"></span> 正在拉取 RSS…</div>
           <div v-else-if="failure" class="preview-empty field-error">{{ failure }}</div>
