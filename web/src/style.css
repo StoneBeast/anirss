@@ -1,41 +1,24 @@
-dialog { padding:0; color:inherit; width:min(480px,92vw); border:none; border-radius:16px; max-height:90dvh }
-dialog::backdrop { background:#0a193a80 }
-body { margin:0; background:#f3f6fa; color:#172c42; font:16px/1.6 system-ui,sans-serif }
-header, .row, nav { display:flex; align-items:center; gap:20px; flex-wrap:wrap }
-header { background:white; padding:16px 5%; border-bottom:1px solid #dae3eb }
-strong { font-size:22px; margin-right:auto }
-small, a { color:#08695e; text-decoration:none }
-small { font-size:12px; letter-spacing:2px }
-.router-link-active { font-weight:bold; border-bottom:2px solid }
-main { width:90%; max-width:1080px; margin:32px auto }
-form, section { padding:22px; background:white; border:1px solid #dae3eb; border-radius:16px; margin-bottom:18px }
-form { max-width:360px; margin:8vh auto }
-h1 { font-size:26px }
-h2 { font-size:18px; margin-top:0 }
-input,button { font:inherit; padding:8px 14px; border:1px solid #bdcad6; border-radius:9px }
-input { display:block; width:100%; box-sizing:border-box; margin:6px 0 18px }
-button { cursor:pointer; background:#07695e; color:white; border:none }
-button:disabled { opacity:.6 }
-.metrics { display:grid; gap:12px; grid-template-columns:repeat(4,1fr) }
-b { display:block; font-size:32px }
-.row { justify-content:space-between; border-top:1px solid #edf1f5; padding:12px 0; overflow-wrap:anywhere }
-time,p { color:#536579 }
-[role=alert] { color:#b32626 }
-@media(max-width:700px) {
-  .metrics { grid-template-columns:1fr 1fr; gap:8px }
-  nav { order:3; width:100% }
-  section { padding:16px }
+/* 尚未逐页迁移的内容沿用原版色板，避免影响导航和登录卡片。 */
+.next-content {
+  dialog { padding:0; color:inherit; width:min(480px,92vw); border:none; border-radius:var(--radius); max-height:90dvh; margin:auto; background:var(--panel) }
+  dialog::backdrop { background:#0a193a80 }
+  form, section { padding:22px; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); margin-bottom:18px }
+  form { max-width:420px; margin:auto }
+  h1 { font-size:26px; margin-bottom:18px }
+  h2 { font-size:18px; margin:0 0 12px }
+  input,button,select { font:inherit; padding:8px 14px; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); color:inherit }
+  input { display:block; width:100%; margin:6px 0 18px }
+  button { cursor:pointer; background:var(--action,var(--accent)); color:var(--action-text,var(--bg)); font-weight:600 }
+  button:disabled { opacity:.6 }
+  .secondary { background:var(--panel-2); color:inherit }
+  .metrics { display:grid; gap:12px; grid-template-columns:repeat(4,1fr) }
+  b { display:block; font-size:32px }
+  .row { border-top:1px solid var(--line-soft); padding:12px 0 }
+  time,p { color:var(--muted) }
+  [role=alert] { color:var(--red) }
+  @media(max-width:700px) {
+    .metrics { grid-template-columns:1fr 1fr }
+    section { padding:16px }
+  }
 }
-.secondary { background:transparent; color:inherit; border:1px solid #82939f }
-[data-theme=dark] { color-scheme:dark }
-[data-theme=dark] body { background:#101923; color:#e5edf8 }
-[data-theme=dark] :is(header, form, section) { background:#192635; border-color:#35475b }
-[data-theme=dark] :is(small,a) { color:#74e3cc }
-[data-theme=dark] :is(time,p) { color:#b3c3d6 }
-[data-theme=dark] [role=alert] { color:#ffafa9 }
-[data-theme=dark] .row { border-color:#35475b }
-@media(max-width:480px) {
-  header { gap:8px }
-  header button { padding:6px 9px; font-size:14px }
-  nav { gap:16px }
-}
+.row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; justify-content:space-between; overflow-wrap:anywhere }
