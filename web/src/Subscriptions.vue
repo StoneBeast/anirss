@@ -65,8 +65,8 @@ const results = computed(() => {
       <button class="btn" :disabled="!data.bases.length" @click="searching = true"><span v-html="icon('search')"></span>搜索番剧</button>
     </div>
   </header>
+  <BangumiSearch v-if="searching" :sites="data.bases" @pick="selectGroup" @close="searching = false" />
   <div class="next-content">
-    <BangumiSearch v-if="searching" :sites="data.bases" @pick="selectGroup" @close="searching = false" />
     <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
     <SubForm v-if="editor !== undefined" :original="editor ?? undefined" :preset="preset" @close="closeEditor" @saved="saved" />
   </div>

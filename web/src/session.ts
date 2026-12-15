@@ -172,6 +172,8 @@ export const useSession = defineStore('session', () => {
       baseId: string
       results: {
         bangumiId: string
+        cover?: string
+        homeUrl?: string
         title: string
         subgroups: { id: string; name: string; episodeCount?: number; matched?: number }[]
       }[]
