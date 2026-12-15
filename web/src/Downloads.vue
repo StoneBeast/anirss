@@ -10,6 +10,19 @@ async function update(id: string, action: 'retry' | 'allow-redownload') {
   message.value = ''
   message.value = await session.updateDownload(id, action) ?? ''
 }
+const dialog = ref<HTMLDialogElement>()
+const failure = ref('')
+async function clearHistory() {
+  failure.value = ''
+  try {
+    await session.clearDownloads()
+    filter.value = 'all'
+    message.value = '下载记录已清空'
+    dialog.value?.close()
+  } catch (e) {
+    failure.value = e instanceof Error ? e.message : '清空失败'
+  }
+}
 const filter = ref('all')
 const filters = { all: '全部', ok: '已提交', failed: '失败', pending: '提交中' }
 const badges = new Map([
@@ -34,7 +47,23 @@ const rows = computed(() => props.data.downloads
         <p class="page-sub">「已提交」表示 qBittorrent 已接收任务。下载进度请在 qBittorrent 查看。</p>
       </div>
     </div>
+    <div class="page-actions" v-if="data.downloads.length">
+      <button class="btn btn-danger" :disabled="session.busy" @click="dialog?.showModal()">
+        <span v-html="icon('trash')"></span>清空记录
+      </button>
+    </div>
   </header>
+  <dialog ref="dialog" class="modal sm" aria-labelledby="clear-title" @close="failure = ''" @cancel="session.busy && $event.preventDefault()">
+    <div class="modal-head"><h2 class="modal-title" id="clear-title">清空下载记录</h2></div>
+    <div class="modal-body">
+      只会清空本应用的历史记录，不会删除 qBittorrent 中的任务；清空后这些条目不再参与去重，可以重新下载。
+      <p v-if="failure" class="notice red" role="alert">{{ failure }}</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" autofocus :disabled="session.busy" @click="dialog?.close()">取消</button>
+      <button class="btn btn-danger" :disabled="session.busy" @click="clearHistory">清空记录</button>
+    </div>
+  </dialog>
   <div class="toolbar">
     <div class="filters">
       <button v-for="(label,key) in filters" :key="key" class="filter" :class="{active: filter === key}"

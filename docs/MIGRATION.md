@@ -68,7 +68,7 @@
 | DL-002 | 有断言 | filter-download、downloadCardHTML | Downloads | 按状态筛选，查看失败详情并恢复全量列表 |
 | DL-003 | 有断言 | retry-download | Downloads | 重试失败条目并核对模拟下载器接收次数 |
 | DL-004 | 有断言 | allow-redownload | Downloads | 允许重新下载后在下次检查提交，其他记录仍去重 |
-| DL-005 | 待迁移 | clear-downloads | — | 确认前提示去重影响，清空历史不删除下载器任务 |
+| DL-005 | 有断言 | clear-downloads | Downloads | 确认前提示去重影响，清空历史不删除下载器任务 |
 
 ## 连接、站点与预设
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- DL-005 · mise exec -- npm test 通过。验证取消、清空后刷新及模拟下载器保留任务。
 
 - DL-003、DL-004 · mise exec -- npm test 通过。模拟 415 失败详情、重试、解除去重及下次检查提交，核对模拟下载器接收次数。
 

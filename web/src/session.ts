@@ -260,6 +260,22 @@ export const useSession = defineStore('session', () => {
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
+  async function clearDownloads() {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      await request('downloads', {}, 'DELETE')
+      data.value.downloads = []
+      try {
+        data.value = await request<Snapshot>('state')
+      } catch {
+        error.value = '记录已清空，请刷新数据'
+      }
+    } finally {
+      busy.value = false
+    }
+  }
   async function updateDownload(id: string, action: 'retry' | 'allow-redownload') {
     if (!data.value || busy.value) return
     busy.value = true
@@ -355,7 +371,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 
