@@ -333,6 +333,7 @@ try {
   await button('预览').press('Enter')
   await expect(page.getByText('Demo 720p')).toBeVisible()
   await button('关闭').click()
+  await expect(button('预览')).toBeFocused()
   await page.getByRole('button', {name:'已暂停'}).click()
   await page.locator('.sub-tile').hover()
   await button('启用').click()
@@ -420,6 +421,7 @@ try {
   await expect(page.getByRole('dialog')).not.toContainText('部分字幕组统计未完成')
   await expect(page.getByRole('heading', {name:'星空纪行'})).toHaveCount(0)
   await button('关闭').click()
+  await expect(button('搜索番剧')).toBeFocused()
   failFullSearch = false
   await button('搜索番剧').click()
   await page.getByLabel('搜索站点').selectOption(base.id)
@@ -859,6 +861,7 @@ try {
   await expect(compose).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(compose).toHaveCount(0)
+  await expect(button('新增补番')).toBeFocused()
   await button('新增补番').click()
   await expect(page.locator('#f-name')).toHaveValue('切页测试')
   for (const selector of ['#f-name', '#x-magnets', '#x-category']) await page.locator(selector).fill('')

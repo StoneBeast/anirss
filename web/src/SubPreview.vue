@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useModalDialog } from './useModalDialog'
 import { icon, relTime, fmtDate, fmtBytes } from '../../app/www/ui.mjs'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useSession, type Snapshot } from './session'
@@ -6,7 +7,7 @@ import { useSession, type Snapshot } from './session'
 const props = defineProps<{ sub: Snapshot['subs'][number] }>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const result = ref<Awaited<ReturnType<typeof session.preview>>>()
 const error = ref('')
 const controller = new AbortController()
@@ -60,7 +61,6 @@ async function check() {
   if (!controller.signal.aborted && !session.error) await refresh()
 }
 onMounted(() => {
-  dialog.value?.showModal()
   refresh()
 })
 onUnmounted(() => controller.abort())

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useModalDialog } from './useModalDialog'
 import { onBeforeRouteLeave } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, toRefs, watch } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
@@ -15,7 +16,7 @@ interface ExtraSource {
 const props = defineProps<{ data: Snapshot }>()
 const emit = defineEmits<{ close: []; submitted: [message: string] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const fileInput = ref<HTMLInputElement>()
 
 const libraries = computed(() => props.data.paths.filter(p => Boolean(p.root)))
@@ -146,7 +147,6 @@ onMounted(() => {
     }
     restoreFiles()
   }
-  dialog.value?.showModal()
   schedulePreview()
 })
 

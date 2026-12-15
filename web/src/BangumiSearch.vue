@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { useModalDialog } from './useModalDialog'
+import { onUnmounted, ref, watch } from 'vue'
 import { fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type SearchResponse, type SearchShow, type SearchSubgroup, type Site, type SubPreset } from './session'
 
@@ -9,7 +10,7 @@ const SEARCH_HISTORY_MAX = 8
 const props = defineProps<{ sites: Site[] }>()
 const emit = defineEmits<{ close: []; pick: [preset: SubPreset] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const query = ref('')
 const baseId = ref(props.sites.find(s => /mikan/i.test(s.url))?.id ?? props.sites[0]?.id ?? '')
 const result = ref<SearchResponse>()
@@ -108,7 +109,6 @@ watch(baseId, () => {
   result.value = undefined
   error.value = enrichWarning.value = ''
 })
-onMounted(() => dialog.value?.showModal())
 onUnmounted(cancelActive)
 
 function useHistory(term: string) {
