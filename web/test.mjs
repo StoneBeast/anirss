@@ -784,6 +784,13 @@ try {
   const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   await page.getByRole('navigation').getByRole('link', { name: '补番' }).click()
   await title('补番')
+  const compose = page.locator('dialog.extra-compose')
+  await button('新增补番').click()
+  await expect(compose).toBeVisible()
+  await expect(async () => {
+    await page.mouse.click(3, 3)
+    await expect(compose).toHaveCount(0, {timeout: 200})
+  }).toPass({timeout: 2500})
   await button('新增补番').click()
   await page.locator('#x-magnets').fill(`magnet:?xt=urn:btih:${hashA}&dn=%E8%A1%A5%E7%95%AA%E7%94%B2\nmagnet:?xt=urn:btih:${hashB}&dn=%E8%A1%A5%E7%95%AA%E4%B9%99`)
   await page.locator('#extra-library-options > summary').click()

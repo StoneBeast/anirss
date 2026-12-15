@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && discardAndClose()">
+  <dialog :data-restored="savedDraft ? true : undefined" ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && discardAndClose()">
     <form @submit.prevent="save" @input="dirty = true" @change="dirty = true">
       <div class="modal-head">
         <div>

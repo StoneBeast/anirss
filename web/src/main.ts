@@ -1,3 +1,4 @@
+import { installBackdropDismissal } from './backdrop'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createRouter, createWebHashHistory } from 'vue-router'
@@ -26,4 +27,5 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]
 })
+installBackdropDismissal()
 createApp(App).use(createPinia()).use(router).mount('#app')
