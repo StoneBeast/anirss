@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { useModalDialog } from './useModalDialog'
+import { computed, ref } from 'vue'
 import { fmtBytes, icon } from '../../app/www/ui.mjs'
 import { readFileBase64 } from './extras-helpers'
 import { useSession } from './session'
@@ -7,7 +8,7 @@ import { useSession } from './session'
 const props = defineProps<{ extraId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const clearDialog = ref<HTMLDialogElement>()
 const fileInput = ref<HTMLInputElement>()
 const subUrl = ref('')
@@ -17,8 +18,6 @@ const error = ref('')
 
 const extra = computed(() => session.data?.extras.find(x => x.id === props.extraId))
 const subs = computed(() => extra.value?.subs || [])
-
-onMounted(() => dialog.value?.showModal())
 
 function formatSubsSummary(r: Awaited<ReturnType<typeof session.uploadExtraSubs>>) {
   const bits: string[] = []

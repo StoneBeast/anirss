@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useModalDialog } from './useModalDialog'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession } from './session'
@@ -6,7 +7,7 @@ import { useSession } from './session'
 const props = defineProps<{ label: string; start?: string }>()
 const emit = defineEmits<{ close: []; select: [path: string] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const locationEl = ref<HTMLElement>()
 const foldersEl = ref<HTMLElement>()
 
@@ -58,7 +59,6 @@ function confirm() {
 }
 
 onMounted(() => {
-  dialog.value?.showModal()
   void load((props.start || '').trim(), true)
 })
 onUnmounted(() => controller.abort())

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { useModalDialog } from './useModalDialog'
+import { reactive, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession, type HardlinkConfig } from './session'
 
 const props = defineProps<{ config?: HardlinkConfig }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const error = ref('')
 const probeText = ref('')
 const probeBad = ref(false)
@@ -23,8 +24,6 @@ const form = reactive<HardlinkConfig>({
   includeFonts: Boolean(props.config?.includeFonts),
   stripRoot: Boolean(props.config?.stripRoot)
 })
-
-onMounted(() => dialog.value?.showModal())
 
 async function probeDefault() {
   const target = form.defaultDest.trim().replace(/\$\{[^}]+\}/g, 'Demo')

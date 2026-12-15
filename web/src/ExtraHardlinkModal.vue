@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { useModalDialog } from './useModalDialog'
+import { reactive, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession, type ExtraItem } from './session'
 
 const props = defineProps<{ extra: ExtraItem; mirrorMode?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const error = ref('')
 
 const h = props.extra.hardlink
@@ -19,8 +20,6 @@ const form = reactive({
   offset: String(h?.offset || 0),
   subOffset: h?.subOffset == null ? '' : String(h.subOffset)
 })
-
-onMounted(() => dialog.value?.showModal())
 
 function clampOffset(val: string) {
   return Math.max(-999, Math.min(999, Math.trunc(Number(val) || 0)))

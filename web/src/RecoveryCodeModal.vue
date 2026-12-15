@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { useModalDialog } from './useModalDialog'
+import { computed, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { ApiError, useSession } from './session'
 
 const session = useSession()
-const dialog = ref<HTMLDialogElement>()
+const dialog = useModalDialog()
 const currentPassword = ref('')
 const recoveryCode = ref(session.recoveryModal?.recoveryCode || '')
 const skipPassword = ref(Boolean(session.recoveryModal?.skipPassword))
@@ -17,8 +18,6 @@ const prompted = computed(() => Boolean(session.recoveryModal?.prompted))
 const title = computed(() =>
   recoveryCode.value ? '保存一次性恢复码' : hasRecoveryCode.value ? '重新生成恢复码' : '生成恢复码'
 )
-
-onMounted(() => dialog.value?.showModal())
 
 function close() {
   if (submitting.value) return
