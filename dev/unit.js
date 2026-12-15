@@ -645,6 +645,26 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.strictEqual(urls.length, 4);
   });
 
+  await testAsync('搜索：RSS 超时可用搜索页和番组主页，两个来源均无结果时保留错误', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'demo', url: 'https://example.org' });
+    const timeout = Object.assign(new Error('RSS timeout'), { code: 'TIMEOUT' });
+    engine.fetchSearchFeed = async () => { throw timeout; };
+    engine.fetchSearchWorks = async () => [];
+    const search = () => engine.searchBangumi({ q: '示例', phase: 'core' });
+    await assert.rejects(search(), (err) => err === timeout);
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchHomeMetaFor = async () => ({ subgroups: [{ id: '203', name: '字幕组' }] });
+    const response = await search();
+    assert.strictEqual(response.partial, true);
+    assert.strictEqual(response.results[0].subgroups[0].id, '203');
+    engine.fetchSearchFeed = async () => ({ items: [] });
+    assert.strictEqual((await search()).partial, false);
+  });
+
   await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     const { APP_VERSION } = require('../app/server/util');

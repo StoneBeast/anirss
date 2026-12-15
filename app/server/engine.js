@@ -1824,7 +1824,14 @@ class Engine {
     // 提前挂一个 catch：core 若在收到 works 之前就返回，残留的 rejection 也不会冒出来。
     const worksTask = this.fetchSearchWorks(base.url, q);
     worksTask.catch(() => {});
-    const feed = await this.fetchSearchFeed(searchUrl);
+    // RSS 超时时仍可用并行搜索页找到番剧；两个来源均无结果时保留原始错误。
+    let feedError;
+    const feed = await this.fetchSearchFeed(searchUrl).catch((err) => {
+      if (err.code !== 'TIMEOUT' && err.code !== 'NETWORK') throw err;
+      feedError = err;
+      job.timings.feedIncomplete = true;
+      return { items: [] };
+    });
     job.timings.feed = nowMs() - tFeed;
 
     const episodes = [];
@@ -1914,6 +1921,7 @@ class Engine {
     job.timings.works = nowMs() - tWorks;
     job.timings.worksIncomplete = worksGot === null;
     const works = worksGot || [];
+    if (feedError && !works.length) throw feedError;
     if (job.timings.worksIncomplete) {
       this.log('warn', `搜索「${q}」：搜索页没能返回（超时或失败），`
         + '本次先按 RSS 结果返回（页面晚到会进缓存，重搜可补全）');
@@ -2023,7 +2031,8 @@ class Engine {
       baseId: base.id,
       baseName: base.name,
       searchedAt: job.t0,
-      partial: !!(job.timings.worksIncomplete || job.timings.episodesTruncated || job.timings.pageFailures || job.timings.homeIncomplete),
+      partial: !!(job.timings.feedIncomplete || job.timings.worksIncomplete
+        || job.timings.episodesTruncated || job.timings.pageFailures || job.timings.homeIncomplete),
       totalEpisodes: episodes.length,
       results,
     };
