@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
+import { icon } from '../../app/www/ui.mjs'
+import SubCard from './SubCard.vue'
 import SubForm from './SubForm.vue'
 import SubPreview from './SubPreview.vue'
 import BangumiSearch from './BangumiSearch.vue'
@@ -27,57 +29,72 @@ const session = useSession()
 const props = defineProps<{ data: Snapshot }>()
 const query = ref('')
 const status = ref('all')
+const filters = computed(() => {
+  const all = props.data.subs
+  return [
+    { id:'all', label:'全部', items:all },
+    { id:'enabled', label:'已启用', items:all.filter(s => s.enabled) },
+    { id:'paused', label:'已暂停', items:all.filter(s => !s.enabled) },
+    { id:'error', label:'异常', items:all.filter(s => s.lastCheck?.ok === false) }
+  ]
+})
 const results = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return props.data.subs.filter(sub =>
-    sub.name.toLowerCase().includes(term) &&
-    (status.value === 'all' || (status.value === 'enabled') === sub.enabled)
-  )
+  const list = filters.value.find(f => f.id === status.value)?.items ?? []
+  return list.filter(sub => sub.name.toLowerCase().includes(term))
 })
 </script>
 
 <template>
-  <div class="row">
-    <h1>追番</h1>
-    <button class="secondary" :disabled="!data.bases.length" @click="searching = true">搜索番剧</button>
-    <button :disabled="session.busy" @click="editor = null">新增追番</button>
-  </div>
-  <BangumiSearch v-if="searching" :sites="data.bases" @pick="selectGroup" @close="searching = false" />
-  <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
-  <SubForm v-if="editor !== undefined" :original="editor ?? undefined" :preset="preset" @close="closeEditor" @saved="saved" />
-  <section>
-    <div class="filters">
-      <input v-model="query" type="search" aria-label="搜索追番" placeholder="按名称搜索">
-      <select v-model="status" aria-label="追番状态">
-        <option value="all">全部状态</option>
-        <option value="enabled">已启用</option>
-        <option value="paused">已暂停</option>
-      </select>
-    </div>
-    <p aria-live="polite">显示 {{ results.length }} / {{ data.subs.length }} 个追番</p>
-    <p v-if="!data.subs.length">暂无追番</p>
-    <p v-else-if="!results.length">没有匹配的追番，请调整搜索条件。</p>
-    <article v-for="sub in results" :key="sub.id" class="row">
+  <header class="page-head">
+    <div class="page-heading">
+      <span class="page-icon" v-html="icon('nav-subs',21)"></span>
       <div>
-        <h2>{{ sub.name }}</h2>
-        <span>{{ sub.enabled ? '已启用' : '已暂停' }} · 累计下载 {{ sub.totalDownloads }} 条</span>
-        <p v-if="sub.lastCheck?.ok === false">上次检查失败 · {{ sub.lastCheck.error }}</p>
-        <p v-if="sub.enabled">下次检查 · {{ sub.nextCheckAt ? new Date(sub.nextCheckAt).toLocaleString() : '等待检查' }}</p>
+        <h1 class="page-title">追番</h1>
+        <p class="page-sub">共 {{ data.subs.length }} 个追番 · {{ data.stats.due }} 个等待检查</p>
       </div>
-      <button class="secondary" @click="preview = sub">预览</button>
-      <button class="secondary" :disabled="session.busy" @click="editor = sub">编辑</button>
-      <button :class="{ secondary: sub.enabled }" :disabled="session.busy"
-        @click="session.setEnabled(sub.id, !sub.enabled)">
-        {{ sub.enabled ? '暂停' : '启用' }}
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" :disabled="session.busy" @click="editor = null"><span v-html="icon('plus')"></span>新增追番</button>
+      <button class="btn" :disabled="!data.bases.length" @click="searching = true"><span v-html="icon('search')"></span>搜索番剧</button>
+    </div>
+  </header>
+  <div class="next-content">
+    <BangumiSearch v-if="searching" :sites="data.bases" @pick="selectGroup" @close="searching = false" />
+    <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
+    <SubForm v-if="editor !== undefined" :original="editor ?? undefined" :preset="preset" @close="closeEditor" @saved="saved" />
+  </div>
+  <div class="toolbar">
+    <div class="filters" role="group" aria-label="追番状态">
+      <button v-for="f in filters" :key="f.id" class="filter" :class="{active: status === f.id}"
+        :aria-pressed="status === f.id" @click="status = f.id">
+        {{ f.label }} <span v-if="f.items.length" class="faint">{{ f.items.length }}</span>
       </button>
-    </article>
-  </section>
+    </div>
+    <div class="toolbar-right">
+      <input class="input" v-model="query" type="search" aria-label="搜索追番" placeholder="按名称搜索">
+    </div>
+  </div>
+  <div v-if="!data.subs.length" class="empty">
+    <div class="empty-icon" v-html="icon('rss',30)"></div>
+    <h3>还没有追番</h3>
+    <p>选一个内置站点、填写追番路径和正则，就可以开始自动追番。</p>
+    <div class="empty-actions">
+      <button class="btn btn-primary" @click="editor = null"><span v-html="icon('plus')"></span>新增追番</button>
+      <button class="btn" :disabled="!data.bases.length" @click="searching = true"><span v-html="icon('search')"></span>搜索番剧</button>
+      <RouterLink class="btn btn-ghost" to="/library"><span v-html="icon('server')"></span>查看内置站点</RouterLink>
+    </div>
+  </div>
+  <div v-else-if="!results.length" class="empty">
+    <div class="empty-icon" v-html="icon('search',28)"></div>
+    <h3>没有符合筛选的追番</h3>
+    <div class="empty-actions"><button class="btn" @click="query = ''; status = 'all'">查看全部</button></div>
+  </div>
+  <div v-else class="sub-list">
+    <SubCard v-for="sub in results" :key="sub.id" :sub="sub" @edit="editor = sub" @preview="preview = sub" />
+  </div>
 </template>
 
 <style scoped>
-.filters { display:flex; gap:12px }
-input { min-width:0; margin:0 }
-select { font:inherit; color:inherit; background:inherit; border:1px solid #82939f; border-radius:9px; padding:6px }
-option { background:Canvas; color:CanvasText }
-h2, article p { margin:4px 0 }
+.toolbar-right input { width:min(180px, 100%); min-width:0 }
 </style>

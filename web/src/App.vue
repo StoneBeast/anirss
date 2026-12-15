@@ -26,7 +26,7 @@ async function login() {
   <div class="backdrop-decor" aria-hidden="true"></div>
   <AppHeader v-if="session.data">
     <p v-if="session.error" class="notice red" role="alert">{{ session.error }}</p>
-    <div :class="{ 'next-content': $route.path !== '/overview' }"><RouterView :data="session.data" /></div>
+    <div :class="{ 'next-content': !['/overview', '/subs'].includes($route.path) }"><RouterView :data="session.data" /></div>
   </AppHeader>
   <main v-else class="auth-gate">
     <div class="auth-card card">

@@ -42,13 +42,23 @@ export interface Snapshot {
   proxy: ProxyConfig
   qb: QbConfig & { verifiedAt?: number }
   bases: Site[]
+  paths: { id: string; name: string }[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
   extras: { ok: boolean; qb?: { state?: string; progress?: number } }[]
   subs: (SubInput & {
     id: string
     nextCheckAt?: number
     totalDownloads: number
-    lastCheck?: { ok: boolean; error?: string } | null
+    lastCheck?: { ok: boolean; at: number; error?: string; newCount?: number; downloaded?: number } | null
+    checking: boolean
+    queued: boolean
+    needsSeed: boolean
+    seenCount: number
+    savePath: string
+    libraryId: string
+    category: string
+    tags: string
+    meta?: { title?: string; hasCover?: boolean; airWeekday?: string; episodes?: string | number; fetchedAt?: number; homeUrl?: string; bgmUrl?: string }
   })[]
   downloads: { title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string }[]
 }
