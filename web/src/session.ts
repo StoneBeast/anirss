@@ -62,7 +62,10 @@ export interface Snapshot {
     tags: string
     meta?: { title?: string; hasCover?: boolean; airWeekday?: string; episodes?: string | number; fetchedAt?: number; homeUrl?: string; bgmUrl?: string }
   })[]
-  downloads: { title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string }[]
+  downloads: {
+    id: string; title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string
+    subName?: string; mode?: string; error?: string; dedupe?: boolean
+  }[]
 }
 
 export const useSession = defineStore('session', () => {

@@ -64,8 +64,8 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| DL-001 | 有界面 | viewDownloads | Downloads | 核对标题、状态、时间和空列表 |
-| DL-002 | 待迁移 | filter-download、downloadCardHTML | — | 按状态筛选，查看失败详情并恢复全量列表 |
+| DL-001 | 有断言 | viewDownloads | Downloads | 核对标题、状态、时间和空列表 |
+| DL-002 | 有断言 | filter-download、downloadCardHTML | Downloads | 按状态筛选，查看失败详情并恢复全量列表 |
 | DL-003 | 待迁移 | retry-download | — | 重试失败条目并核对模拟下载器接收次数 |
 | DL-004 | 待迁移 | allow-redownload | — | 允许重新下载后在下次检查提交，其他记录仍去重 |
 | DL-005 | 待迁移 | clear-downloads | — | 确认前提示去重影响，清空历史不删除下载器任务 |
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- DL-001、DL-002 · mise exec -- npm test 通过。核对空列表、条目时间、重复跳过、提交中空结果和恢复全部。
 
 - SUB-015 · mise exec -- npm test 通过。验证取消、保存后已见归零、其他追番不变、历史条数保留及条目恢复下载入口。
 
