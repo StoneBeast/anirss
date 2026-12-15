@@ -218,6 +218,7 @@ export const useSession = defineStore('session', () => {
   const updateResult = ref<UpdateResult>()
   const qbLive = ref<QbLiveStatus>()
   const extraDraft = ref<ReturnType<typeof newExtraDraft> | null>(null)
+  const expandedExtras = ref(new Set<string>())
   const subDraft = ref<SubDraft | null>(null)
   const dismissedUpdate = ref('')
   try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
@@ -242,6 +243,7 @@ export const useSession = defineStore('session', () => {
     updateResult.value = undefined
     qbLive.value = undefined
     extraDraft.value = null
+    expandedExtras.value.clear()
     subDraft.value = null
     stateEtag = ''
   }
@@ -868,7 +870,7 @@ export const useSession = defineStore('session', () => {
     dismissedUpdate.value = version
     try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
   }
-  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, extraDraft, subDraft, dismissedUpdate, sync, pollState, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, extraDraft, expandedExtras, subDraft, dismissedUpdate, sync, pollState, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, loadQbLive, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder,
     previewExtraPaths, submitExtraItem, refreshExtrasStatus, deleteExtra, saveHardlinkConfig, updateExtraHardlink, linkExtraNow, uploadExtraSubs, fetchExtraSubs, deleteExtraSubs }
 })

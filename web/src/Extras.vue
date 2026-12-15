@@ -25,6 +25,13 @@ const deleteError = ref('')
 
 const qbOk = computed(() => Boolean(props.data.qb.lastTest?.ok || props.data.qb.verifiedAt))
 
+function rememberDetails(id: string, event: Event) {
+  const el = event.currentTarget
+  if (!(el instanceof HTMLDetailsElement) || !el.isConnected) return
+  if (el.open) session.expandedExtras.add(id)
+  else session.expandedExtras.delete(id)
+}
+
 function isActiveExtra(x: ExtraItem) {
   if (!x.ok) return false
   const progress = Number(x.qb?.progress) || 0
@@ -217,7 +224,9 @@ async function linkNow(x: ExtraItem) {
           </div>
           <div v-if="x.error" class="sub-error"><span v-html="icon('alert', 12)"></span> {{ x.error }}</div>
         </div>
-        <details class="extra-disclosure extra-card-details" :id="'extra-details-' + x.id">
+        <details :open="session.expandedExtras.has(x.id)"
+          @toggle="rememberDetails(x.id, $event)"
+          class="extra-disclosure extra-card-details" :id="'extra-details-' + x.id">
           <summary :aria-label="x.name + '的详情和操作'">详情 <span v-html="icon('chevron-down', 14)"></span></summary>
           <div class="extra-disclosure-body">
             <dl class="extra-facts">
