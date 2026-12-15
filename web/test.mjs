@@ -521,6 +521,7 @@ try {
   await expect(connForm.getByText('已连接 v5.0')).toBeVisible()
   await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
   await testQb()
+  await expect(connForm.getByText('已连接 v5.0')).toHaveCount(0)
   await expect(page.locator('header .status-pill')).toHaveText('已验证')
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
   await search.fill('Demo 更新')
@@ -1010,6 +1011,10 @@ try {
   await expect(page.locator('#overview-qb-card')).toContainText('2.0 MB/s')
   await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
   await expect(page.locator('.side-conn small')).toContainText('2.0 MB/s')
+  await page.setViewportSize({width:320,height:800})
+  await expect(page.locator('header .status-pill')).toBeVisible()
+  expect(await page.locator('.topbar-right').evaluate(el => el.clientHeight)).toBeLessThanOrEqual(42)
+  await page.setViewportSize(originalViewport)
   await expect(page.locator('#overview-qb-card')).toContainText('补番甲 S01')
   await expect(page.getByLabel('最近补番')).toContainText('valid')
   let failQbStatus = true
@@ -1038,6 +1043,7 @@ try {
   const mediaRefresh = page.waitForResponse(r => r.url() === api + 'state' && !r.request().headers()['x-anirss-poll'])
   await button('刷新数据').click()
   await mediaRefresh
+  await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
   await expect(defaultSelect).toBeEnabled()
   await expect(defaultSelect.locator('option:checked')).toHaveText('qB 默认')
   // 延迟真实轮询结果，模拟保存成功后旧快照才返回。

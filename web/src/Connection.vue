@@ -32,7 +32,12 @@ const message = ref('')
 const error = ref('')
 const testing = ref(false)
 const checking = ref(false)
-const status = ref('')
+const showStatus = ref(false)
+const status = computed(() => {
+  const live = session.qbLive
+  if (!showStatus.value || !live) return ''
+  return live.ok ? '已连接 ' + live.version : '无法连接 · ' + live.error
+})
 const lastTest = ref<{ ok: boolean; version?: string; webapi?: string; defaultSavePath?: string; error?: string; at?: number } | null>(
   props.data.qb.lastTest ?? null
 )
@@ -52,12 +57,12 @@ onUnmounted(() => controller.abort())
 async function checkStatus() {
   if (checking.value || session.busy) return
   checking.value = true
-  status.value = ''
+  showStatus.value = true
+  message.value = error.value = ''
   try {
-    const result = await session.qbStatus(controller.signal)
-    status.value = result.ok ? '已连接 ' + result.version : '无法连接 · ' + result.error
+    await session.qbStatus(controller.signal)
   } catch {
-    status.value = '状态查询失败，请重试'
+    // 会话中的查询结果统一显示错误。
   } finally {
     checking.value = false
   }
@@ -65,6 +70,7 @@ async function checkStatus() {
 
 async function test() {
   if (testing.value || session.busy) return
+  showStatus.value = false
   testing.value = true
   message.value = error.value = ''
   try {
@@ -89,7 +95,8 @@ function onImported(qb: boolean, proxy: boolean) {
   Object.assign(form, draft(session.data.qb))
   lastTest.value = session.data.qb.lastTest ?? null
   showPassword.value = false
-  defaultPath.value = status.value = message.value = error.value = ''
+  showStatus.value = false
+  defaultPath.value = message.value = error.value = ''
 }
 
 function reset() {
@@ -101,7 +108,7 @@ async function save() {
   message.value = error.value = ''
   try {
     const qb = await session.saveQb(form)
-    status.value = ''
+    showStatus.value = false
     reset()
     message.value = qb.passwordCleared ? '目标已变更，旧密码已清除' : '下载器设置已保存'
   } catch (e) {

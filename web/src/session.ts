@@ -706,6 +706,11 @@ export const useSession = defineStore('session', () => {
     return result
   }
   let qbRevision = 0
+  let liveExpiry: number | undefined
+  watch(qbLive, value => {
+    window.clearTimeout(liveExpiry)
+    if (value) liveExpiry = window.setTimeout(() => { qbLive.value = undefined }, 60000)
+  })
   function clearQbLive() {
     qbRevision++
     qbLive.value = undefined

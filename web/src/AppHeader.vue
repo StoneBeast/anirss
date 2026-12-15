@@ -18,14 +18,17 @@ const pollTimer = window.setInterval(() => {
     session.checkForUpdatesIfDue()
   }
 }, 12000)
+const liveController = new AbortController()
 function onVisible() {
   if (document.visibilityState === 'visible' && session.auth?.authenticated) {
     void session.pollState()
+    void session.loadQbLive(false, liveController.signal)
     session.checkForUpdatesIfDue()
   }
 }
 onMounted(() => document.addEventListener('visibilitychange', onVisible))
 onUnmounted(() => {
+  liveController.abort()
   clearInterval(timer)
   clearInterval(pollTimer)
   document.removeEventListener('visibilitychange', onVisible)
@@ -34,7 +37,7 @@ const refreshTimers = new Set<number>()
 onUnmounted(() => refreshTimers.forEach(id => clearTimeout(id)))
 async function refreshAll() {
   await session.sync()
-  if (route.path === '/overview' && session.data) await session.loadQbLive(true)
+  if (session.data) await session.loadQbLive(true, liveController.signal)
 }
 async function checkAll() {
   await session.checkSub()
@@ -130,7 +133,7 @@ const entries = [
           <ThemeToggle />
           <RouterLink class="status-pill" to="/connection" :title="connection.detail">
             <span class="dot" :class="connection.color"></span>
-            {{ connection.label }}
+            <span class="status-label">{{ connection.label }}</span>
           </RouterLink>
           <button class="btn btn-ghost refresh-data" aria-label="刷新数据" title="刷新数据" :disabled="session.busy" @click="refreshAll">
             <span v-html="icon('refresh')"></span><span>刷新数据</span>
@@ -176,6 +179,8 @@ const entries = [
   .refresh-data { width:36px; padding:0 }
   .refresh-data span:last-child, #check-all-btn span:first-child { display:none }
   #check-all-btn { padding-inline:7px }
-  .status-pill { padding-inline:8px; min-width:0 }
+  .status-pill { padding-inline:8px; min-width:0; max-width:calc(100% - 206px) }
+  .status-label { overflow:hidden; text-overflow:ellipsis }
+  .status-pill .dot { flex:none }
 }
 </style>

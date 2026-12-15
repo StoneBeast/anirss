@@ -18,7 +18,6 @@ function refreshVisible() {
   }
 }
 onMounted(() => {
-  document.addEventListener('visibilitychange', refreshVisible, { signal: controller.signal })
   void session.loadQbLive(false, controller.signal)
   qbTimer = window.setInterval(refreshVisible, 30000)
 })
