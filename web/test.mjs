@@ -395,10 +395,17 @@ try {
   await button('重试搜索').click()
   await expect(page.getByRole('dialog')).toContainText('番剧或字幕组可能不全')
   await expect(page.getByRole('dialog')).toContainText('二阶段超时')
+  await page.route(url => url.pathname.endsWith('/api/search') && url.searchParams.get('phase') === 'full', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), enriched: false } })
+  }, { times: 1 })
+  await button('重试搜索').click()
+  await expect(page.getByRole('dialog')).toContainText('部分字幕组统计未完成')
+  await expect(page.getByRole('button', {name:/星空字幕组/})).toBeVisible()
   await page.getByLabel('番剧名', { exact:true }).fill('其他关键词')
   await expect(button('重试搜索')).toHaveCount(0)
   await page.getByLabel('搜索站点').selectOption('b_mikan_overseas')
-  await expect(page.getByRole('dialog')).not.toContainText('二阶段超时')
+  await expect(page.getByRole('dialog')).not.toContainText('部分字幕组统计未完成')
   await expect(page.getByRole('heading', {name:'星空纪行'})).toHaveCount(0)
   await button('关闭').click()
   failFullSearch = false
