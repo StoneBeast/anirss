@@ -14,11 +14,11 @@
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
 | AUTH-001 | 有断言 | auth/setup、login、logout | App | 两次密码不一致时阻止初始化，创建后能退出、登录，刷新保持会话 |
-| AUTH-002 | 部分 | handleSessionLost | session.ts | 登录过期时清除业务视图，重新登录后不显示上一会话的数据 |
-| AUTH-003 | 待迁移 | auth/password | — | 验证旧密码，修改后验证新旧密码和恢复码提示 |
-| AUTH-004 | 待迁移 | auth/recovery-code、recover | — | 生成和更换恢复码，验证旧码失效及凭码重置流程 |
-| AUTH-005 | 待迁移 | auth/security、bypass | — | 保存免密范围，核对当前 IP、匹配与不匹配访问及退出后重新进入 |
-| AUTH-006 | 待迁移 | auth/logout-all | — | 两个独立会话中执行全部退出，核对两端访问结果 |
+| AUTH-002 | 有断言 | handleSessionLost | session.ts、App | 登录过期时清除业务视图，重新登录后不显示上一会话的数据 |
+| AUTH-003 | 有断言 | auth/password | SecuritySettings | 验证旧密码，修改后验证新旧密码和恢复码提示 |
+| AUTH-004 | 有断言 | auth/recovery-code、recover | RecoveryCodeModal、App | 生成和更换恢复码，验证旧码失效及凭码重置流程 |
+| AUTH-005 | 有断言 | auth/security、bypass | SecuritySettings、App | 保存免密范围，核对当前 IP、匹配与不匹配访问及退出后重新进入 |
+| AUTH-006 | 有断言 | auth/logout-all | SecuritySettings | 两个独立会话中执行全部退出，核对两端访问结果 |
 
 ## 导航、总览与外观
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- AUTH-002～006 · mise exec -- npm test 通过。验证修改密码校验旧密码与新旧密码切换、一次性恢复码提示/生成/更换/旧码失效/凭码重置、免密白名单匹配与不匹配及退出后免密重进、双会话注销全部设备与另一端会话失效清理。
 
 - SEARCH-002、SEARCH-003 · mise exec -- npm test 通过。本地模拟站点验证二阶段集数/单集体积区间/合集大小、二阶段超时降级保留首页结果，以及搜索历史复用、重开保留和清空。未验证真实 Mikan 站点。
 

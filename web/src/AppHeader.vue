@@ -46,7 +46,7 @@ const entries = [
       </RouterLink>
       <nav class="nav" aria-label="主导航">
         <RouterLink v-for="[id, label, classic, manga] in entries" :key="id" :to="'/' + id"
-          active-class="active" :class="{ active: id === 'connection' && route.path === '/proxy' }" :data-nav="id">
+          active-class="active" :class="{ active: id === 'connection' && ['/proxy', '/security'].includes(route.path) }" :data-nav="id">
           <span class="nav-icon" v-html="icon(isClassic ? classic : manga)"></span>
           <span>{{ label }}</span>
           <span v-if="id === 'subs'" class="nav-count">{{ session.data?.subs.length || '' }}</span>
@@ -87,9 +87,10 @@ const entries = [
         </div>
       </header>
       <section class="view" aria-live="polite">
-        <div v-if="route.path === '/connection' || route.path === '/proxy'" class="options">
+        <div v-if="['/connection', '/proxy', '/security'].includes(route.path)" class="options">
           <RouterLink class="btn" active-class="btn-primary" to="/connection">下载器</RouterLink>
           <RouterLink class="btn" active-class="btn-primary" to="/proxy">网络代理</RouterLink>
+          <RouterLink class="btn" active-class="btn-primary" to="/security">安全与访问</RouterLink>
           <button class="btn" @click="isClassic = !isClassic">{{ isClassic ? '漫画风格' : '经典风格' }}</button>
         </div>
         <div v-if="session.checkMessage" class="notice">

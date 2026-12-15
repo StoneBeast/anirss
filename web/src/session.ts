@@ -1,11 +1,48 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-interface Auth {
+export interface AuthSecurity {
+  username: string
+  initialized: boolean
+  activeSessions: number
+  hasRecoveryCode: boolean
+  recoveryCodeMask?: string
+  recoveryCodePrompt?: boolean
+  canGenerateRecoveryCodeWithoutPassword?: boolean
+  bypass: { enabled: boolean; allowlist: string[] }
+  trustedProxies: string[]
+  envTrustedProxies: string[]
+  currentClientIp: string
+  currentPeerIp?: string
+  viaTrustedProxy: boolean
+}
+export interface Auth {
   initialized: boolean
   authenticated: boolean
+  username?: string
+  sessionType?: string
   csrfToken?: string
   corrupt?: boolean
+  error?: string
+  bypassEligible?: boolean
+  bypassPaused?: boolean
+  currentClientIp?: string
+  security?: AuthSecurity
+}
+export interface RecoveryModalState {
+  prompted?: boolean
+  skipPassword?: boolean
+  recoveryCode?: string
+  error?: string
+}
+export class ApiError extends Error {
+  code: string
+  status: number
+  constructor(message: string, code = '', status = 0) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
 }
 export interface Site { id: string; name: string; url: string; note?: string }
 export interface SubInput {
@@ -73,6 +110,49 @@ export const useSession = defineStore('session', () => {
   const data = ref<Snapshot>()
   const busy = ref(false)
   const error = ref('')
+  const authEpoch = ref(0)
+  const securityError = ref('')
+  const recoveryModal = ref<RecoveryModalState>()
+
+  function isPublicAuthPath(path: string) {
+    const clean = path.replace(/^\/+/, '').split('?')[0]
+    return clean === 'auth/status' || clean === 'auth/setup' || clean === 'auth/login' || clean === 'auth/bypass' || clean === 'auth/recover'
+  }
+
+  function clearBusinessState() {
+    authEpoch.value++
+    data.value = undefined
+    checkMessage.value = ''
+    securityError.value = ''
+    recoveryModal.value = undefined
+  }
+
+  function handleSessionLost(errData?: { code?: string; error?: string }) {
+    clearBusinessState()
+    const epoch = authEpoch.value
+    if (errData?.code === 'AUTH_CORRUPT') {
+      auth.value = { initialized: true, authenticated: false, corrupt: true, error: errData.error || '' }
+      error.value = errData.error || '管理员鉴权状态损坏，已拒绝降级为匿名访问。'
+      return
+    }
+    if (errData?.code === 'AUTH_SETUP_REQUIRED') {
+      auth.value = { initialized: false, authenticated: false }
+      error.value = ''
+    } else {
+      auth.value = { ...(auth.value ?? { initialized: true }), authenticated: false }
+      error.value = '登录状态已失效，请重新登录'
+    }
+    request<Auth>('auth/status').then(st => {
+      if (epoch !== authEpoch.value) return
+      if (st.authenticated) {
+        auth.value = st
+        error.value = ''
+        sync()
+        return
+      }
+      auth.value = st
+    }).catch(() => { /* 保持当前登录门禁 */ })
+  }
 
   async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal): Promise<T> {
     const headers = new Headers()
@@ -84,30 +164,145 @@ export const useSession = defineStore('session', () => {
       headers, method, signal, cache: 'no-store',
       body: JSON.stringify(body)
     })
-    if (res.status === 401 || res.status === 503) {
-      data.value = undefined
-      auth.value = { initialized: true, authenticated: false }
+    const result = await res.json().catch(() => ({}))
+    if ((res.status === 401 || res.status === 503) && !isPublicAuthPath(path)) {
+      handleSessionLost(result)
     }
-    const result = await res.json()
-    if (!res.ok) throw new Error(result.error || '请求失败')
+    if (!res.ok) throw new ApiError(result.error || '请求失败', result.code || '', res.status)
     return result
   }
 
-  async function sync(action?: 'setup' | 'login' | 'logout', credentials?: object) {
+  function promptRecoveryCode() {
+    const security = auth.value?.security
+    if (auth.value?.sessionType !== 'password' || !security?.recoveryCodePrompt || recoveryModal.value) return
+    recoveryModal.value = {
+      prompted: true,
+      skipPassword: Boolean(security.canGenerateRecoveryCodeWithoutPassword)
+    }
+  }
+
+  function openRecoveryModal(opts: RecoveryModalState = {}) {
+    recoveryModal.value = { ...opts }
+  }
+
+  function closeRecoveryModal() {
+    recoveryModal.value = undefined
+  }
+
+  async function sync(action?: 'setup' | 'login' | 'logout' | 'bypass', credentials?: object) {
     if (busy.value) return
+    const wasAuthenticated = Boolean(auth.value?.authenticated && data.value)
     busy.value = true
     error.value = ''
     try {
-      if (action) await request('auth/' + action, credentials ?? {})
       if (action === 'logout') {
-        checkMessage.value = ''
-        data.value = undefined
-        auth.value = undefined
+        await request('auth/logout', {})
+        clearBusinessState()
+        auth.value = await request<Auth>('auth/status')
+        return
       }
-      auth.value = await request<Auth>('auth/status')
-      data.value = auth.value.authenticated ? await request<Snapshot>('state') : undefined
+      if (action) {
+        await request('auth/' + action, credentials ?? {})
+        authEpoch.value++
+      }
+      let status = await request<Auth>('auth/status')
+      if (!action && !status.corrupt && status.initialized && !status.authenticated && status.bypassEligible && !status.bypassPaused) {
+        auth.value = status
+        try {
+          await request('auth/bypass', {})
+          authEpoch.value++
+          status = await request<Auth>('auth/status')
+        } catch {
+          // 免密进入失败时回退登录页
+        }
+      }
+      auth.value = status
+      if (status.authenticated) {
+        const epoch = authEpoch.value
+        const snapshot = await request<Snapshot>('state')
+        if (epoch === authEpoch.value) {
+          data.value = snapshot
+          if (!wasAuthenticated || action) promptRecoveryCode()
+        }
+      } else {
+        clearBusinessState()
+        if (wasAuthenticated && !action) error.value = '登录状态已失效，请重新登录'
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : '无法连接服务'
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function loadSecurity() {
+    if (!auth.value?.authenticated) return
+    const epoch = authEpoch.value
+    securityError.value = ''
+    try {
+      const { security } = await request<{ security: AuthSecurity }>('auth/security')
+      if (epoch !== authEpoch.value || !auth.value) return
+      auth.value = { ...auth.value, security }
+    } catch (e) {
+      if (epoch !== authEpoch.value) return
+      securityError.value = e instanceof Error ? e.message : '读取安全设置失败'
+    }
+  }
+
+  async function changePassword(input: { username: string; currentPassword: string; newPassword: string }) {
+    if (busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const res = await request<{ username: string; sessionType: string; csrfToken: string; security: AuthSecurity }>(
+        'auth/password', input, 'PUT')
+      authEpoch.value++
+      auth.value = {
+        ...(auth.value ?? { initialized: true, authenticated: true }),
+        initialized: true,
+        authenticated: true,
+        username: res.username,
+        sessionType: res.sessionType,
+        csrfToken: res.csrfToken,
+        security: res.security
+      }
+      promptRecoveryCode()
+      return res
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function generateRecoveryCode(currentPassword?: string) {
+    const body = currentPassword ? { currentPassword } : {}
+    const res = await request<{ recoveryCode: string; security: AuthSecurity }>('auth/recovery-code', body)
+    if (auth.value) auth.value = { ...auth.value, security: res.security }
+    return res
+  }
+
+  async function recoverPassword(recoveryCode: string, newPassword: string) {
+    await request('auth/recover', { recoveryCode, newPassword })
+    auth.value = await request<Auth>('auth/status')
+  }
+
+  async function updateSecurity(input: { bypassEnabled: boolean; bypassAllowlist: string; trustedProxies: string; currentPassword: string }) {
+    if (busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const res = await request<{ security: AuthSecurity }>('auth/security', input, 'PUT')
+      if (auth.value) auth.value = { ...auth.value, security: res.security }
+      return res.security
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function logoutAll(currentPassword: string) {
+    if (busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      await request('auth/logout-all', { currentPassword })
+      clearBusinessState()
+      auth.value = await request<Auth>('auth/status')
     } finally {
       busy.value = false
     }
@@ -362,7 +557,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, securityError, recoveryModal, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 
