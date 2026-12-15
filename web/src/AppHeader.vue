@@ -175,11 +175,12 @@ const entries = [
   .mobile-exit { display:inline-flex; width:36px; padding:0 }
 }
 @media (max-width:640px) {
-  .topbar-right { gap:4px }
+  .topbar-right { gap:4px; flex-wrap:nowrap }
+  .topbar-right > button { flex:none }
   .refresh-data { width:36px; padding:0 }
   .refresh-data span:last-child, #check-all-btn span:first-child { display:none }
   #check-all-btn { padding-inline:7px }
-  .status-pill { padding-inline:8px; min-width:0; max-width:calc(100% - 206px) }
+  .status-pill { padding-inline:8px; min-width:0 }
   .status-label { overflow:hidden; text-overflow:ellipsis }
   .status-pill .dot { flex:none }
 }

@@ -1017,6 +1017,14 @@ try {
   await page.setViewportSize(originalViewport)
   await expect(page.locator('#overview-qb-card')).toContainText('补番甲 S01')
   await expect(page.getByLabel('最近补番')).toContainText('valid')
+  await page.route(url => url.pathname.endsWith('/api/qb/status'), route =>
+    route.fulfill({ json: {ok:true, version:'v5.0.4-release-2026.12', active:[]} }), { times:1 })
+  await page.setViewportSize({width:320,height:800})
+  await button('刷新数据').click()
+  await expect(page.locator('header .status-pill')).toHaveText('qB v5.0.4-release-2026.12')
+  expect(await page.locator('.topbar-right').evaluate(el =>
+    el.clientHeight <= 42 && el.scrollWidth <= el.clientWidth)).toBeTruthy()
+  await page.setViewportSize(originalViewport)
   let failQbStatus = true
   await page.route(url => url.pathname.endsWith('/api/qb/status'), route => {
     if (!failQbStatus) return route.continue()
