@@ -320,6 +320,9 @@ try {
   await button('搜索').click()
   await title('星空纪行')
   await expect(page.getByRole('dialog')).toContainText('体积统计未完成，先显示番组主页大小：二阶段超时')
+  await page.getByLabel('搜索站点').selectOption('b_mikan_overseas')
+  await expect(page.getByRole('dialog')).not.toContainText('二阶段超时')
+  await expect(page.getByRole('heading', {name:'星空纪行'})).toHaveCount(0)
   await button('关闭').click()
   failFullSearch = false
   await button('搜索番剧').click()

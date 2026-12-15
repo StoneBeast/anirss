@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type SearchResponse, type SearchShow, type SearchSubgroup, type Site, type SubPreset } from './session'
 
@@ -102,6 +102,11 @@ function cancelActive() {
   enriching.value = false
 }
 
+watch(baseId, () => {
+  cancelActive()
+  result.value = undefined
+  error.value = enrichWarning.value = ''
+})
 onMounted(() => dialog.value?.showModal())
 onUnmounted(cancelActive)
 
@@ -112,7 +117,8 @@ function useHistory(term: string) {
 
 async function search() {
   const term = query.value.trim()
-  if (!term || !baseId.value) return
+  const site = baseId.value
+  if (!term || !site) return
   cancelActive()
   const runSeq = ++seq
   controller = new AbortController()
@@ -127,7 +133,7 @@ async function search() {
 
   let core: SearchResponse
   try {
-    core = await session.search(term, baseId.value, signal, 'core')
+    core = await session.search(term, site, signal, 'core')
   } catch (e) {
     if (signal.aborted || runSeq !== seq) return
     pending.value = false
@@ -141,7 +147,7 @@ async function search() {
 
   enriching.value = true
   try {
-    const full = await session.search(term, baseId.value, signal, 'full')
+    const full = await session.search(term, site, signal, 'full')
     if (signal.aborted || runSeq !== seq) return
     result.value = full
   } catch (e) {
