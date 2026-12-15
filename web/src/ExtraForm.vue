@@ -225,8 +225,7 @@ async function submit() {
       paused: paused.value
     }
     const errors: string[] = []
-    const failedMagnets: string[] = []
-    const failedFiles: File[] = []
+    const failed: { source: ExtraSource; season: number }[] = []
     for (const [index, source] of list.entries()) {
       const entry = entries[index]
       try {
@@ -236,8 +235,7 @@ async function submit() {
       } catch (e) {
         const label = preview.entries[index]?.name || source.label
         errors.push(`${label}：${e instanceof Error ? e.message : '提交失败'}`)
-        if (source.magnet) failedMagnets.push(source.magnet)
-        if (source.file) failedFiles.push(source.file)
+        failed.push({ source, season: entry.season })
       }
     }
     const okCount = list.length - errors.length
@@ -249,9 +247,18 @@ async function submit() {
     }
     if (okCount > 0) {
       submitStatus.value = `已提交 ${okCount} 个补番任务`
-      magnetsText.value = failedMagnets.join('\n')
-      selectedFiles.value = failedFiles
-      if (fileInput.value && !failedFiles.length) fileInput.value.value = ''
+      batchSeasons.value = Object.fromEntries(failed.map(item => [item.source.key, String(item.season)]))
+      if (failed.length === 1) {
+        season.value = failed[0].season
+        taskName.value = ''
+      }
+      magnetsText.value = failed.flatMap(({ source }) => source.magnet ? [source.magnet] : []).join('\n')
+      selectedFiles.value = failed.flatMap(({ source }) => source.file ? [source.file] : [])
+      if (fileInput.value) {
+        const transfer = new DataTransfer()
+        for (const file of selectedFiles.value) transfer.items.add(file)
+        fileInput.value.files = transfer.files
+      }
     }
     submitError.value = `有 ${errors.length} 个失败：${errors.slice(0, 3).join('；')}`
   } catch (e) {
