@@ -618,6 +618,33 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.strictEqual(retry.results[0].title, '补全标题');
   });
 
+  await testAsync('搜索：相同单集和字幕组按站点隔离，并发与缓存只在站内复用', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.episodePending = new Map();
+    engine.episodeCache = new Map();
+    engine.subgroupPending = new Map();
+    engine.subgroupCache = new Map();
+    const urls = [];
+    engine.searchFetch = async (url) => {
+      urls.push(url);
+      return { title: url, items: [], buffer: Buffer.from('<html></html>'), url };
+    };
+    const sites = ['https://a.example.org', 'https://b.example.org'];
+    const load = (site) => Promise.all([
+      engine.fetchEpisodeInfo(site, 'a'.repeat(40)),
+      engine.fetchSubgroupRss(site, '4059', '203'),
+    ]);
+    await Promise.all([...sites, ...sites].map(load));
+    assert.strictEqual(urls.length, 4);
+    for (const site of sites) {
+      const [, feed] = await load(site);
+      assert.strictEqual(new URL(feed.url).origin, site);
+      assert.strictEqual(urls.filter((url) => url.startsWith(site)).length, 2);
+    }
+    assert.strictEqual(urls.length, 4);
+  });
+
   await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     const { APP_VERSION } = require('../app/server/util');

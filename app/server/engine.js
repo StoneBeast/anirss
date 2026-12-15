@@ -1539,10 +1539,10 @@ class Engine {
   }
 
   async fetchEpisodeInfo(baseUrl, hash) {
-    const cached = this.episodeCache.get(hash);
+    const pageUrl = `${String(baseUrl).replace(/\/+$/, '')}/Home/Episode/${hash}`;
+    const cached = this.episodeCache.get(pageUrl);
     if (cached && nowMs() - cached.at < 10 * 60000) return cached.data;
-    return this.dedupe(this.episodePending, hash, async () => {
-      const pageUrl = `${String(baseUrl).replace(/\/+$/, '')}/Home/Episode/${hash}`;
+    return this.dedupe(this.episodePending, pageUrl, async () => {
       const res = await this.searchFetch(pageUrl, () => fetchBuffer(pageUrl, {
         timeout: 15000,
         deadline: SEARCH_EPISODE_DEADLINE,
@@ -1551,7 +1551,7 @@ class Engine {
         proxy: this.data.proxy,
       }));
       const data = parseEpisodePage(res.buffer.toString('utf8'), res.url || pageUrl);
-      this.episodeCache.set(hash, { at: nowMs(), data });
+      this.episodeCache.set(pageUrl, { at: nowMs(), data });
       if (this.episodeCache.size > 200) this.episodeCache.delete(this.episodeCache.keys().next().value);
       return data;
     });
@@ -1591,16 +1591,13 @@ class Engine {
 
   /** 某个字幕组的 RSS 里实际有多少集（比主页最近列表更准确） */
   async fetchSubgroupRss(baseUrl, bangumiId, subgroupId) {
-    const key = `${bangumiId}|${subgroupId}`;
-    const cached = this.subgroupCache.get(key);
+    const url = rssUrlFor(baseUrl, bangumiId, subgroupId);
+    const cached = this.subgroupCache.get(url);
     if (cached && nowMs() - cached.at < 15 * 60000) return cached.data;
-    // 预热与收尾阶段可能同时要同一份 RSS，合并成一次请求
-    return this.dedupe(this.subgroupPending, key, () => this.fetchSubgroupRssOnce(baseUrl, bangumiId, subgroupId));
+    return this.dedupe(this.subgroupPending, url, () => this.fetchSubgroupRssOnce(url));
   }
 
-  async fetchSubgroupRssOnce(baseUrl, bangumiId, subgroupId) {
-    const key = `${bangumiId}|${subgroupId}`;
-    const url = rssUrlFor(baseUrl, bangumiId, subgroupId);
+  async fetchSubgroupRssOnce(url) {
     const feed = await this.searchFetch(url, () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: this.data.proxy }));
     const episodes = new Set();
     const sizeEntries = [];
@@ -1632,7 +1629,7 @@ class Engine {
       title: feed.title || '',
       ...sizeStats(sizeEntries),
     };
-    this.subgroupCache.set(key, { at: nowMs(), data });
+    this.subgroupCache.set(url, { at: nowMs(), data });
     if (this.subgroupCache.size > 200) this.subgroupCache.delete(this.subgroupCache.keys().next().value);
     return data;
   }
