@@ -60,7 +60,11 @@ try {
   rss.listen(0, host)
   await once(rss, 'listening')
   const url = 'http://' + host + ':' + rss.address().port + '/feed'
-  let subId, pathId
+  let subId, pathId, originalKeys
+  async function seenKeys() {
+    const config = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
+    return Object.keys(config.subs.find(item => item.id === subId)?.seen ?? {}).sort()
+  }
   await run(previous, async () => {
     assert.equal((await api('auth/status')).initialized, false)
     await api('auth/setup', credentials)
@@ -73,11 +77,8 @@ try {
     subId = sub.id
     assert.equal(sub.seenCount, 1)
     // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
-    await expect.poll(async () => {
-      const config = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
-      const stored = config.subs.find(item => item.id === subId)
-      return Object.keys(stored?.seen ?? {}).length
-    }).toBe(1)
+    await expect.poll(seenKeys).toHaveLength(1)
+    originalKeys = await seenKeys()
   })
   async function verify() {
     const status = await api('auth/status')
@@ -94,6 +95,12 @@ try {
     assert.equal(sub.include, 'Episode')
     assert.equal(sub.enabled, false)
     assert.equal(sub.seenCount, 1)
+    assert.deepEqual(await seenKeys(), originalKeys)
+    const result = await api('subs/' + subId + '/check', { download: true })
+    assert.equal(result.total, 1)
+    assert.equal(result.newCount, 0)
+    assert.equal(result.downloaded, 0)
+    assert.equal(result.failed, 0)
   }
   await run(current, async () => {
     await verify()

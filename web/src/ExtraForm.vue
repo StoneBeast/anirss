@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { substituteName } from './download-path'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { readFileBase64 } from './extras-helpers'
@@ -92,7 +91,8 @@ function buildPathInput() {
     seriesName: seriesName.value.trim(),
     downloadFolder: downloadFolder.value.trim(),
     downloadLibraryId: downloadLibraryId.value,
-    savePath: substituteName(savePath.value.trim(), singleName),
+    savePath: savePath.value.trim(),
+    expandDownloadName: true,
     hardlinkDest: hardlinkDest.value.trim(),
     hardlinkEnabled: hardlinkEnabled.value,
     season: baseSeason,
