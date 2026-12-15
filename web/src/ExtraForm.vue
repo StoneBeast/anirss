@@ -272,7 +272,7 @@ async function submit() {
 </script>
 
 <template>
-  <dialog :data-restored="restored ? true : undefined" ref="dialog" class="modal extra-modal extra-compose" aria-labelledby="extra-compose-title"
+  <dialog :data-dirty="dirty ? true : undefined" ref="dialog" class="modal extra-modal extra-compose" aria-labelledby="extra-compose-title"
     @cancel.prevent="!submitting && emit('close')">
     <form id="extra-form" @input="dirty = true" @change="dirty = true" autocomplete="off" @submit.prevent="submit">
       <div class="modal-head">

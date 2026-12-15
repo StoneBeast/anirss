@@ -33,7 +33,7 @@ export function installBackdropDismissal() {
     const dialog = backdrop(event)
     const matched = dialog && pressed === dialog && released === dialog
     pressed = released = undefined
-    if (!dialog || !matched || edited.has(dialog) || dialog.hasAttribute('data-restored')) return
+    if (!dialog || !matched || edited.has(dialog) || dialog.hasAttribute('data-dirty')) return
     if (performance.now() - (opened.get(dialog) ?? 0) < 250) return
     // Reuse Escape handling, including busy guards and draft cleanup.
     if (typeof dialog.requestClose === 'function') dialog.requestClose()

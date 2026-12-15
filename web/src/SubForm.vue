@@ -105,6 +105,7 @@ watch([finalUrl, customName], ([url, custom], _, cleanup) => {
 }, { immediate: true })
 
 function changeMode(full: boolean) {
+  if (full === Boolean(form.baseId)) dirty.value = true
   if (full && form.baseId) {
     lastSite.value = form.baseId
     if (!form.url && form.path) form.url = finalUrl.value
@@ -121,6 +122,7 @@ const chips = {
   exclude: ['合集|SP|OVA', '预告|PV', 'NCOP|NCED', '\\d{1,3}-\\d{1,3}']
 }
 async function insert(key: keyof typeof chips, value: string) {
+  dirty.value = true
   const current = form[key]
   form[key] += (current && !current.endsWith('\n') ? '\n' : '') + value
   await nextTick()
@@ -205,6 +207,7 @@ function discardAndClose() {
   emit('close')
 }
 function fillExample() {
+  dirty.value = true
   const site = session.data?.bases.find(b => /mikan/i.test(b.url))
   const path = 'RSS/Bangumi?bangumiId=3870&subgroupid=203'
   form.baseId = site?.id ?? ''
@@ -242,7 +245,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog :data-restored="savedDraft ? true : undefined" ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && discardAndClose()">
+  <dialog :data-dirty="dirty ? true : undefined" ref="dialog" class="modal lg" aria-labelledby="form-title" @cancel.prevent="!session.busy && discardAndClose()">
     <form @submit.prevent="save" @input="dirty = true" @change="dirty = true">
       <div class="modal-head">
         <div>
