@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { nextTick, watch, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { fmtDate, fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -66,7 +66,70 @@ function changeMode(full: boolean) {
 }
 onMounted(() => dialog.value?.showModal())
 
+const chips = {
+  include: ['1080p', '720p', '简日|繁日', '简体|繁体', 'Baha|WEB-DL', '\\d{1,3}'],
+  exclude: ['合集|SP|OVA', '预告|PV', 'NCOP|NCED', '\\d{1,3}-\\d{1,3}']
+}
+async function insert(key: keyof typeof chips, value: string) {
+  const current = form[key]
+  form[key] += (current && !current.endsWith('\n') ? '\n' : '') + value
+  await nextTick()
+  const area = dialog.value?.querySelector<HTMLTextAreaElement>('#f-' + key)
+  area?.focus()
+  area?.setSelectionRange(form[key].length, form[key].length)
+}
+const regexError = computed(() => {
+  for (const text of [form.include, form.exclude]) {
+    for (const [index, line] of text.split(/\r?\n/).entries()) {
+      const pattern = line.trim()
+      if (!pattern || pattern.startsWith('#')) continue
+      try { new RegExp(pattern, 'i') } catch (e) {
+        return '第 ' + (index + 1) + ' 行正则无效：' + (e instanceof Error ? e.message : pattern)
+      }
+    }
+  }
+  return ''
+})
+const result = ref<Awaited<ReturnType<typeof session.previewDraft>>>()
+const box = ref<HTMLElement>()
+const failure = ref('')
+const loading = ref(false)
+let pending: AbortController | undefined
+function invalidate() {
+  pending?.abort()
+  loading.value = false
+  failure.value = ''
+  result.value = undefined
+}
+watch([finalUrl, () => form.include, () => form.exclude], invalidate)
+onBeforeUnmount(invalidate)
+
+async function previewDraft() {
+  if (loading.value || regexError.value) return
+  invalidate()
+  if (form.baseId ? !form.path || /^https?:/i.test(form.path) : !form.url) {
+    failure.value = form.baseId ? '请输入相对路径' : '请输入完整 RSS 地址'
+    return
+  }
+  pending = new AbortController()
+  const { signal } = pending
+  loading.value = true
+  try {
+    const data = await session.previewDraft(finalUrl.value, form.include, form.exclude, signal)
+    if (!signal.aborted) result.value = data
+  } catch (e) {
+    if (!signal.aborted) failure.value = e instanceof Error ? e.message : '预览失败'
+  } finally {
+    if (!signal.aborted) {
+      loading.value = false
+      await nextTick()
+      box.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }
+}
+
 async function save() {
+  if (regexError.value) return
   if (form.baseId && /^https?:/i.test(form.path)) {
     error.value = '请输入相对路径，或将订阅来源切换为完整地址'
     return
@@ -131,13 +194,24 @@ onBeforeUnmount(() => dialog.value?.close())
           </label>
           <div class="field full"><div class="url-preview"><span class="label">最终地址</span><code>{{ finalUrl }}</code></div></div>
           <label class="field"><span class="field-label">包含正则</span>
-            <textarea class="textarea mono" v-model="form.include" rows="3" placeholder="例如 1080p"></textarea>
+            <textarea class="textarea mono" id="f-include" v-model="form.include" rows="3" placeholder="例如 1080p"></textarea>
             <span class="field-hint">每行一条，任意一条命中即匹配。留空接收全部。</span>
           </label>
           <label class="field"><span class="field-label">排除正则</span>
-            <textarea class="textarea mono" v-model="form.exclude" rows="3" placeholder="例如 合集"></textarea>
+            <textarea class="textarea mono" id="f-exclude" v-model="form.exclude" rows="3" placeholder="例如 合集"></textarea>
             <span class="field-hint">每行一条，任意一条命中即跳过，优先于包含。</span>
           </label>
+          <div class="field full">
+            <div class="field-error" role="alert">{{ regexError }}</div>
+            <div class="regex-suggest">
+              <div class="regex-suggest-row" v-for="(values, key) in chips" :key="key">
+                <span class="regex-suggest-label">{{ key === 'include' ? '常用包含' : '常用排除' }}</span>
+                <div class="regex-chips">
+                  <button v-for="value in values" :key="value" type="button" class="regex-chip" @click="insert(key, value)">{{ value }}</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <label class="field"><span class="field-label">检查间隔（分钟）</span>
             <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440" required>
           </label>
@@ -146,11 +220,33 @@ onBeforeUnmount(() => dialog.value?.close())
           </label>
         </div>
         <label class="check"><input v-model="form.enabled" type="checkbox"><strong>启用自动检查</strong></label>
+        <div ref="box" class="preview-box" aria-live="polite">
+          <div v-if="loading" class="preview-empty"><span class="spinner"></span> 正在拉取 RSS…</div>
+          <div v-else-if="failure" class="preview-empty field-error">{{ failure }}</div>
+          <template v-else-if="result">
+            <div class="preview-head">
+              <strong>{{ result.feedTitle || 'RSS' }}</strong>
+              <small>{{ result.total }} 条 · 匹配 {{ result.matched }} 条{{ result.truncated ? ' · 仅显示前 150 条' : '' }}</small>
+            </div>
+            <div class="preview-list">
+              <div v-for="(item, i) in result.items.slice(0, 10)" :key="i" class="preview-row">
+                <span class="badge" :class="item.matched ? 'green' : item.reason === 'exclude' ? 'red' : 'gray'">
+                  {{ item.matched ? '匹配' : item.reason === 'exclude' ? '排除' : item.reason === 'include' ? '未命中' : '跳过' }}
+                </span>
+                <div class="preview-title">{{ item.title }}<small>{{ item.pubDate ? fmtDate(item.pubDate) : '无日期' }}{{ item.size ? ' · ' + fmtBytes(item.size) : '' }}{{ item.downloadable ? '' : ' · 无种子链接' }}</small></div>
+              </div>
+              <div v-if="!result.items.length" class="preview-empty">该 RSS 没有条目</div>
+            </div>
+            <div v-if="result.total > 10" class="preview-empty">还有 {{ result.total - 10 }} 条未显示</div>
+          </template>
+          <div v-else class="preview-empty">填写地址和正则后，可先「预览匹配」确认效果；预览不会产生下载。</div>
+        </div>
         <p v-if="error" class="notice red" role="alert">{{ error }}</p>
       </fieldset>
       <div class="modal-foot">
         <div class="foot-left"><button class="btn btn-ghost btn-sm" type="button" :disabled="session.busy" @click="fillExample"><span v-html="icon('zap')"></span>填入 Mikan 示例</button></div>
         <button type="button" class="btn" :disabled="session.busy" @click="emit('close')">取消</button>
+        <button type="button" class="btn" :disabled="session.busy || loading || !!regexError" @click="previewDraft"><span v-html="icon('eye')"></span>预览匹配</button>
         <button class="btn btn-primary" :disabled="session.busy">{{ original ? '保存修改' : '创建追番' }}</button>
       </div>
     </form>

@@ -42,7 +42,7 @@
 | SUB-004 | 有断言 | saveSub | SubForm | 新增后编辑，重新打开核对站点、路径和包含正则 |
 | SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
 | SUB-006 | 有断言 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
-| SUB-007 | 待迁移 | insert-regex、previewSubForm | — | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
+| SUB-007 | 有断言 | insert-regex、previewSubForm | SubForm | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 待迁移 | subFormHTML、library-fields.mjs | — | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
 | SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
 | SUB-010 | 待迁移 | delete-sub | — | 确认删除指定追番，取消时列表不变 |
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-007 · mise exec -- npm test 通过。Chrome 验证非法正则提示、插入 1080p、两条中匹配一条及修改条件清空预览。未核对四种主题截图。
 
 - SUB-006 · mise exec -- npm test 通过。本地 RSS 自动填入 Demo，手填后切换地址模式再保存仍保留自定义名称。未验证真实站点。
 

@@ -158,6 +158,15 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
+  function previewDraft(url: string, include: string, exclude: string, signal: AbortSignal) {
+    return request<{
+      feedTitle: string
+      total: number
+      matched: number
+      truncated: boolean
+      items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
+    }>('preview', { url, include, exclude }, 'POST', signal)
+  }
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
@@ -222,6 +231,6 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
