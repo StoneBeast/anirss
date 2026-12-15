@@ -12,6 +12,21 @@ const form = reactive(draft(props.data.qb))
 const message = ref('')
 const error = ref('')
 const testing = ref(false)
+const checking = ref(false)
+const status = ref('')
+async function checkStatus() {
+  if (checking.value || session.busy) return
+  checking.value = true
+  status.value = ''
+  try {
+    const result = await session.qbStatus(controller.signal)
+    status.value = result.ok ? '已连接 ' + result.version : '无法连接 · ' + result.error
+  } catch {
+    status.value = '状态查询失败，请重试'
+  } finally {
+    checking.value = false
+  }
+}
 const controller = new AbortController()
 onUnmounted(() => controller.abort())
 async function test() {
@@ -36,6 +51,7 @@ async function save() {
   message.value = error.value = ''
   try {
     const qb = await session.saveQb(form)
+    status.value = ''
     reset()
     message.value = qb.passwordCleared ? '目标已变更，旧密码已清除' : '下载器设置已保存'
   } catch (e) {
@@ -46,8 +62,18 @@ async function save() {
 
 <template>
   <h1>qBittorrent 连接</h1>
+  <section>
+    <h2>已保存的下载器</h2>
+    <p>{{ data.qb.baseUrl || '尚未配置 WebUI 地址' }}</p>
+    <template v-if="data.qb.baseUrl">
+      <button class="secondary" :disabled="checking || testing || session.busy" @click="checkStatus">
+        {{ checking ? '检查中…' : '检查状态' }}
+      </button>
+      <p aria-live="polite">{{ status }}</p>
+    </template>
+  </section>
   <form @submit.prevent="save" @input="message = error = ''">
-    <fieldset :disabled="session.busy || testing">
+    <fieldset :disabled="session.busy || testing || checking">
       <label>WebUI 地址<input v-model.trim="form.baseUrl" type="url" required placeholder="http://localhost:8080"></label>
       <label>下载器用户名<input v-model.trim="form.username" autocomplete="username" maxlength="120"></label>
       <label>下载器密码<input v-model="form.password" type="password" autocomplete="new-password"
@@ -71,7 +97,7 @@ async function save() {
 </template>
 
 <style scoped>
-form { max-width:560px; margin:0 0 18px }
+form,section { max-width:560px; margin:0 0 18px }
 fieldset { min-width:0; margin:0; padding:0; border:0 }
 label { display:block }
 input[type=checkbox] { display:inline; width:auto; margin-right:8px }

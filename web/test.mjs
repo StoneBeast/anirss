@@ -11,7 +11,11 @@ import { chromium, expect } from '@playwright/test'
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
+let offline = false
 const qb = createServer(async (req, res) => {
+  if (offline) return res.destroy()
+  if (req.url.startsWith('/api/v2/torrents/info')) return res.end('[]')
+  if (req.url === '/api/v2/transfer/info') return res.end('{}')
   if (req.url === '/api/v2/auth/login') {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -208,6 +212,12 @@ try {
   await page.getByLabel('跳过 TLS').check()
   await saveQb()
   await expect(page.getByLabel('跳过 TLS')).toBeChecked()
+  offline = true
+  await button('检查状态').click()
+  await expect(page.getByText(/^无法连接 ·/)).toBeVisible()
+  offline = false
+  await button('检查状态').click()
+  await expect(page.getByText('已连接 v5.0')).toBeVisible()
   await testQb()
   await page.getByLabel('清除已保存密码').check()
   await button('测试连接').click()
@@ -218,7 +228,7 @@ try {
   await title('登录 AniRSS')
   await page.reload()
   await title('登录 AniRSS')
-  console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, logout')
+  console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, qB config/test/reconnect, logout')
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())
   throw error
