@@ -7,7 +7,7 @@ interface Auth {
   csrfToken?: string
   corrupt?: boolean
 }
-export interface Site { id: string; name: string; url: string }
+export interface Site { id: string; name: string; url: string; note?: string }
 export interface SubInput {
   baseId: string
   path: string

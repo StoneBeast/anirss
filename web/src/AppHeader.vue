@@ -24,6 +24,7 @@ function toggleTheme() {
       <RouterLink to="/downloads">下载记录</RouterLink>
       <RouterLink to="/connection">下载器</RouterLink>
       <RouterLink to="/proxy">网络代理</RouterLink>
+      <RouterLink to="/library">站点</RouterLink>
     </nav>
     <button class="secondary" @click="toggleTheme">{{ dark ? '浅色' : '深色' }}</button>
     <button v-if="session.auth?.authenticated" :disabled="session.busy" @click="session.sync('logout')">退出登录</button>

@@ -7,6 +7,7 @@ import Overview from './Overview.vue'
 import Downloads from './Downloads.vue'
 import Connection from './Connection.vue'
 import ProxySettings from './ProxySettings.vue'
+import Library from './Library.vue'
 import './style.css'
 
 const router = createRouter({
@@ -17,6 +18,7 @@ const router = createRouter({
     { path: '/downloads', component: Downloads },
     { path: '/connection', component: Connection },
     { path: '/proxy', component: ProxySettings },
+    { path: '/library', component: Library },
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]
 })
