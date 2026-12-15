@@ -318,18 +318,9 @@ export const useSession = defineStore('session', () => {
       }[]
     }>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
   }
-  function search(q: string, baseId: string, signal: AbortSignal) {
-    const params = new URLSearchParams({ q, baseId, phase: 'core' })
-    return request<{
-      baseId: string
-      results: {
-        bangumiId: string
-        cover?: string
-        homeUrl?: string
-        title: string
-        subgroups: { id: string; name: string; episodeCount?: number; matched?: number }[]
-      }[]
-    }>('search?' + params, undefined, 'GET', signal)
+  function search(q: string, baseId: string, signal: AbortSignal, phase: 'core' | 'full' = 'core') {
+    const params = new URLSearchParams({ q, baseId, phase })
+    return request<SearchResponse>('search?' + params, undefined, 'GET', signal)
   }
   async function saveQb(input: QbInput) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
@@ -377,3 +368,39 @@ export const useSession = defineStore('session', () => {
 
 export type PathInput = { name: string; root: string; layout: string }
 export type LibraryPath = Partial<PathInput> & { id: string; name: string; path?: string; isDefault?: boolean }
+export interface SearchSubgroup {
+  id: string
+  name: string
+  episodeCount?: number
+  episodeText?: string
+  matched?: number
+  countSource?: string
+  batch?: boolean
+  sizeMin?: number
+  sizeMax?: number
+  batchSize?: number
+  batchLabel?: string
+  sampleTitle?: string
+  rssUrl?: string
+}
+export interface SearchShow {
+  bangumiId: string
+  cover?: string
+  homeUrl?: string
+  title: string
+  airWeekday?: string
+  episodes?: string
+  episodeTotal?: number
+  matched?: number
+  hitCount?: number
+  fromWorks?: boolean
+  subgroups: SearchSubgroup[]
+}
+export interface SearchResponse {
+  query: string
+  baseId: string
+  baseName?: string
+  totalEpisodes: number
+  pending?: boolean
+  results: SearchShow[]
+}

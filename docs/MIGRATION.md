@@ -57,8 +57,8 @@
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
 | SEARCH-001 | 有断言 | runSearch、pickSubgroup | BangumiSearch | 模拟站点选字幕组，预填名称、站点和带字幕组 ID 的 RSS 路径 |
-| SEARCH-002 | 部分 | searchResultsHTML、subgroupSizeText | BangumiSearch | 现有请求仅取 core，补验第二阶段集数、体积区间、合集和超时降级 |
-| SEARCH-003 | 待迁移 | rememberSearch、clearSearchHistory | — | 复用搜索历史并清空，重开后核对 |
+| SEARCH-002 | 有断言 | searchResultsHTML、subgroupSizeText | BangumiSearch | 现有请求仅取 core，补验第二阶段集数、体积区间、合集和超时降级 |
+| SEARCH-003 | 有断言 | rememberSearch、clearSearchHistory | BangumiSearch | 复用搜索历史并清空，重开后核对 |
 
 ## 下载记录
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SEARCH-002、SEARCH-003 · mise exec -- npm test 通过。本地模拟站点验证二阶段集数/单集体积区间/合集大小、二阶段超时降级保留首页结果，以及搜索历史复用、重开保留和清空。未验证真实 Mikan 站点。
 
 - 2026-12-15 · web 目录使用 Node 24.24.0，mise exec -- npm run build:next -- --version 2.0.6 和 2.0.7 均通过解包测试。2.0.6 覆盖 CFG-004～006、SUB-006～015，2.0.7 增加 DL-001～005。Chrome 使用临时数据、回环 RSS 和模拟 qBittorrent。未逐图核验漫画及经典的深浅色组合，未测试飞牛真机、真实下载器及真实站点。
 

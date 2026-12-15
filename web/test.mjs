@@ -79,6 +79,13 @@ const rss = createServer((_req, res) => {
   }
   res.setHeader('Content-Type', 'application/rss+xml')
   if (url.pathname === '/RSS/Search') return res.end('<rss version="2.0"><channel><title>Demo</title></channel></rss>')
+  if (url.pathname === '/RSS/Bangumi') {
+    return res.end(`<rss version="2.0"><channel><title>星空纪行</title>
+      <item><title>[星空字幕组] 星空纪行 - 01 [1080p]</title><enclosure type="application/x-bittorrent" length="419430400" url="https://example.org/ep01.torrent"/></item>
+      <item><title>[星空字幕组] 星空纪行 - 02 [1080p]</title><enclosure type="application/x-bittorrent" length="629145600" url="https://example.org/ep02.torrent"/></item>
+      <item><title>[星空字幕组] 星空纪行 01-12 合集 [1080p]</title><enclosure type="application/x-bittorrent" length="5368709120" url="https://example.org/batch.torrent"/></item>
+    </channel></rss>`)
+  }
   res.end('<rss version="2.0"><channel><title>Demo</title><item><title>Demo 1080p</title><enclosure type="application/x-bittorrent" url="magnet:?xt=urn:btih:0123456789012345678901234567890123456789"/><link>https://example.org/a.torrent</link></item><item><title>Demo 720p</title><link>https://example.org/b.torrent</link></item></channel></rss>')
 })
 rss.listen(0, '127.0.0.1')
@@ -264,18 +271,41 @@ try {
   await expect(page.getByText('Demo 720p')).toBeVisible()
   await button('关闭').click()
   expect(await page.evaluate(() => history.length)).toBe(length)
+  let failFullSearch = true
+  await page.route(url => url.pathname.endsWith('/api/search') && url.searchParams.get('phase') === 'full', route => {
+    if (!failFullSearch) return route.continue()
+    return route.fulfill({ status: 504, contentType: 'application/json', body: JSON.stringify({ error: '二阶段超时' }) })
+  })
   await button('搜索番剧').click()
   await page.getByLabel('搜索站点').selectOption(base.id)
   await page.getByLabel('番剧名', { exact:true }).fill('星空纪行')
   await button('搜索').click()
   await title('星空纪行')
-  await page.getByRole('button', { name: /星空字幕组/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('体积统计未完成，先显示番组主页大小：二阶段超时')
+  await button('关闭').click()
+  failFullSearch = false
+  await button('搜索番剧').click()
+  await page.getByLabel('搜索站点').selectOption(base.id)
+  await page.locator('.search-history').getByRole('button', { name: '星空纪行', exact: true }).click()
+  const subgroupBtn = page.getByRole('button', { name: /星空字幕组/ })
+  await expect(subgroupBtn).toContainText('全 12 集')
+  await expect(subgroupBtn).toContainText('单集 400 MB–600 MB · 合集 5.0 GB')
+  await expect(subgroupBtn).toHaveAttribute('title', /含合集/)
+  await subgroupBtn.click()
   await expect(page.getByLabel('追番名称')).toHaveValue('星空纪行')
   await expect(page.getByLabel('订阅来源')).toHaveValue(base.id)
   await expect(page.getByLabel('追番路径')).toHaveValue('RSS/Bangumi?bangumiId=4059&subgroupid=203')
   await page.getByLabel('启用自动检查').uncheck()
   await button('创建追番').click()
   await title('星空纪行')
+  await button('搜索番剧').click()
+  await expect(page.locator('.search-history')).toContainText('星空纪行')
+  await page.getByRole('button', { name: '清除搜索历史' }).click()
+  await expect(page.locator('.search-history')).toHaveCount(0)
+  await button('关闭').click()
+  await button('搜索番剧').click()
+  await expect(page.locator('.search-history')).toHaveCount(0)
+  await button('关闭').click()
   expect(await page.evaluate(() => history.length)).toBe(length)
   await page.reload()
   await title('星空纪行')
