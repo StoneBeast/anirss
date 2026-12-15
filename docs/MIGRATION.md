@@ -45,7 +45,7 @@
 | SUB-007 | 有断言 | insert-regex、previewSubForm | SubForm | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 有断言 | subFormHTML、library-fields.mjs | SubForm | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
 | SUB-009 | 有断言 | collectSubForm | SubForm | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
-| SUB-010 | 待迁移 | delete-sub | — | 确认删除指定追番，取消时列表不变 |
+| SUB-010 | 有断言 | delete-sub | Subscriptions、SubCard | 确认删除指定追番，取消时列表不变 |
 | SUB-011 | 待迁移 | check-sub、check-all | — | 分别立即检查单条和全部，显示成功、失败及新增数量 |
 | SUB-012 | 有断言 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
 | SUB-013 | 待迁移 | renderDrawer、skip-item | — | 刷新条目，逐集跳过和恢复，重新打开核对状态 |
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-010 · mise exec -- npm test 通过。验证取消、确认删除及刷新后其他追番保留。
 
 - SUB-009 · mise exec -- npm test 通过。保存分类与标签后仅修改名称，刷新核对分类、标签、系列和季号。
 

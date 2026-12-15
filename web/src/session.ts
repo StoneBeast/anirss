@@ -172,6 +172,22 @@ export const useSession = defineStore('session', () => {
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
   }
+  async function deleteSub(id: string) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      await request('subs/' + encodeURIComponent(id), {}, 'DELETE')
+      data.value.subs = data.value.subs.filter(sub => sub.id !== id)
+      try {
+        data.value = await request<Snapshot>('state')
+      } catch {
+        error.value = '追番已删除，请刷新列表'
+      }
+    } finally {
+      busy.value = false
+    }
+  }
   function resolveLibrary(context: { libraryId: string; seriesName: string; name: string; season: number | '' }, signal: AbortSignal) {
     return request<{ import: { path?: string; error?: string } }>('media-library/resolve', context, 'POST', signal)
   }
@@ -272,7 +288,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 

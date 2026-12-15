@@ -4,7 +4,7 @@ import { icon, relTime, untilTime } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot } from './session'
 
 const props = defineProps<{ sub: Snapshot['subs'][number]; grid: boolean }>()
-const emit = defineEmits<{ edit: []; preview: [] }>()
+const emit = defineEmits<{ remove: []; edit: []; preview: [] }>()
 const session = useSession()
 const cover = computed(() => props.sub.meta?.hasCover
   ? './api/cover/' + encodeURIComponent(props.sub.id) + '?v=' + (props.sub.meta.fetchedAt || 0) : '')
@@ -36,6 +36,7 @@ function count(text: string) {
         <button class="icon-btn tile-toggle" :class="{off: !sub.enabled}" :aria-label="sub.enabled ? '暂停' : '启用'"
           :disabled="session.busy" @click="session.setEnabled(sub.id,!sub.enabled)" v-html="icon('power',15)"></button>
         <button class="icon-btn" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit',15)"></button>
+        <button class="icon-btn danger" title="删除追番" :disabled="session.busy" @click="emit('remove')" v-html="icon('trash',15)"></button>
       </div>
     </div>
     <div class="tile-body">
@@ -88,6 +89,7 @@ function count(text: string) {
         <button v-if="sub.meta?.homeUrl || /bangumiId=\d+/i.test(sub.url)" class="icon-btn" title="刷新封面/番组信息"
           :disabled="session.busy" @click="session.refreshMeta(sub.id)" v-html="icon('image')"></button>
         <button class="icon-btn" aria-label="编辑" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit')"></button>
+        <button class="icon-btn danger" aria-label="删除追番" title="删除追番" :disabled="session.busy" @click="emit('remove')" v-html="icon('trash')"></button>
       </div>
     </div>
     <div class="sub-foot">

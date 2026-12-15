@@ -7,6 +7,23 @@ import SubCard from './SubCard.vue'
 import SubForm from './SubForm.vue'
 import SubPreview from './SubPreview.vue'
 import BangumiSearch from './BangumiSearch.vue'
+const removing = ref<Snapshot['subs'][number]>()
+const confirmDialog = ref<HTMLDialogElement>()
+const deletionError = ref('')
+function askDelete(sub: Snapshot['subs'][number]) {
+  removing.value = sub
+  deletionError.value = ''
+  confirmDialog.value?.showModal()
+}
+async function remove() {
+  if (!removing.value) return
+  try {
+    await session.deleteSub(removing.value.id)
+    confirmDialog.value?.close()
+  } catch (e) {
+    deletionError.value = e instanceof Error ? e.message : '删除失败'
+  }
+}
 const searching = ref(false)
 const example = ref(false)
 const preview = ref<Snapshot['subs'][number]>()
@@ -71,6 +88,17 @@ const results = computed(() => {
   <div class="next-content">
     <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
   </div>
+  <dialog ref="confirmDialog" class="modal sm" aria-labelledby="delete-title" @cancel="session.busy && $event.preventDefault()" @close="removing = undefined">
+    <div class="modal-head"><h2 id="delete-title" class="modal-title">删除追番</h2></div>
+    <div class="modal-body">
+      确定删除「{{ removing?.name }}」吗？已下载记录和 qBittorrent 中的任务不会被删除。
+      <p v-if="deletionError" role="alert" class="notice red">{{ deletionError }}</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" autofocus :disabled="session.busy" @click="confirmDialog?.close()">取消</button>
+      <button class="btn btn-danger" :disabled="session.busy" @click="remove">删除追番</button>
+    </div>
+  </dialog>
   <SubForm v-if="editor !== undefined" :example="example" :original="editor ?? undefined" :preset="preset" @close="closeEditor" @saved="saved" />
   <div class="toolbar">
     <div class="filters" role="group" aria-label="追番状态">
@@ -104,7 +132,7 @@ const results = computed(() => {
     <div class="empty-actions"><button class="btn" @click="query = ''; status = 'all'">查看全部</button></div>
   </div>
   <div v-else :class="grid ? 'sub-grid' : 'sub-list'">
-    <SubCard v-for="sub in results" :key="sub.id" :grid="grid" :sub="sub" @edit="editor = sub" @preview="preview = sub" />
+    <SubCard v-for="sub in results" :key="sub.id" :grid="grid" :sub="sub" @remove="askDelete(sub)" @edit="editor = sub" @preview="preview = sub" />
   </div>
 </template>
 
