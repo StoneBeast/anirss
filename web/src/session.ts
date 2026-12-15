@@ -40,7 +40,7 @@ interface ProxyConfig {
 export type ProxyInput = Omit<ProxyConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
 export interface Snapshot {
   proxy: ProxyConfig
-  qb: QbConfig & { verifiedAt?: number; lastTest?: { ok: boolean } | null }
+  qb: QbConfig & { verifiedAt?: number }
   bases: Site[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
   extras: { ok: boolean; qb?: { state?: string; progress?: number } }[]
@@ -163,9 +163,14 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  function testQb(input: QbInput, signal: AbortSignal) {
-    return request<{ version: string; webapi: string; defaultSavePath: string }>(
+  async function testQb(input: QbInput, signal: AbortSignal) {
+    const current = data.value
+    const result = await request<{ version: string; webapi: string; defaultSavePath: string }>(
       'qb/test', { ...input, useSavedPassword: !input.clearPassword }, 'POST', signal)
+    // 只有后端能判定草稿是否与已保存的凭据一致。
+    const snapshot = await request<Snapshot>('state', undefined, 'GET', signal).catch(() => undefined)
+    if (snapshot && current && data.value === current) current.qb = snapshot.qb
+    return result
   }
   function qbStatus(signal: AbortSignal) {
     return request<{ ok: true; version: string } | { ok: false; error: string }>(

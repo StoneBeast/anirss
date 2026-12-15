@@ -9,7 +9,7 @@ const adding = ref(false)
 const upcoming = computed(() => props.data.subs.filter(s => s.enabled)
   .sort((a,b) => (a.nextCheckAt ?? 0) - (b.nextCheckAt ?? 0)).slice(0, 5))
 const steps = computed(() => [
-  { done: props.data.qb.verifiedAt || props.data.qb.lastTest?.ok, title: '连接 qBittorrent', desc: '填写 WebUI 地址和账号，确保能添加种子' },
+  { done: Boolean(props.data.qb.verifiedAt), title: '连接 qBittorrent', desc: '填写 WebUI 地址和账号，确保能添加种子' },
   { done: props.data.stats.subs > 0, title: '新增追番', desc: '选内置站点 + 路径，配合包含/排除正则' }
 ])
 const cards = computed(() => {

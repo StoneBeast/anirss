@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSession } from './session'
 import { isClassic } from './appearance'
@@ -8,6 +9,12 @@ import logo from '../../app/www/favicon.png'
 
 const session = useSession()
 const route = useRoute()
+const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
+const time = ref(clock.format())
+const timer = window.setInterval(() => { time.value = clock.format() }, 1000)
+onUnmounted(() => clearInterval(timer))
+const qb = computed(() => session.data?.qb)
+const verified = computed(() => Boolean(qb.value?.verifiedAt))
 const entries = [
   ['overview', '总览', 'nav-overview', 'manga-overview'],
   ['subs', '追番', 'nav-subs', 'manga-subs'],
@@ -34,9 +41,9 @@ const entries = [
       </nav>
       <div class="side-bottom">
         <RouterLink class="side-conn" to="/connection">
-          <span class="dot"></span>
+          <span class="dot" :class="verified ? 'green' : 'amber'"></span>
           <span class="side-conn-main"><strong>qBittorrent</strong>
-            <small>{{ session.data?.qb.baseUrl ? '查看连接状态' : '尚未配置' }}</small>
+            <small>{{ qb?.baseUrl?.replace(/^https?:\/\//, '') || '尚未配置' }}</small>
           </span>
           <span class="side-conn-arrow" v-html="icon('arrow-up-right')"></span>
         </RouterLink>
@@ -49,9 +56,14 @@ const entries = [
       <header class="topbar">
         <div class="topbar-left">
           <span class="topbar-crumb">{{ entries.find(([id]) => '/' + id === route.path)?.[1] || '设置' }}</span>
+          <span class="topbar-live">{{ time }}</span>
         </div>
         <div class="topbar-right">
           <ThemeToggle />
+          <RouterLink class="status-pill" to="/connection" title="下载器配置验证状态">
+            <span class="dot" :class="verified ? 'green' : 'amber'"></span>
+            {{ !qb?.baseUrl ? '未配置' : verified ? '已验证' : '未验证' }}
+          </RouterLink>
           <button class="btn btn-ghost" :disabled="session.busy" @click="session.sync()">
             <span v-html="icon('refresh')"></span>刷新数据
           </button>
