@@ -257,12 +257,23 @@ export const useSession = defineStore('session', () => {
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
+  function skipItem(id: string, key: string, skipped: boolean) {
+    return request<{ item: { skipped: boolean; seen: boolean } }>(
+      'subs/' + encodeURIComponent(id) + '/skip-item', { key, skipped }, 'PUT')
+  }
   function preview(id: string, signal: AbortSignal) {
     return request<{
       total: number
       matched: number
       truncated: boolean
-      items: { title: string; matched: boolean }[]
+      feedTitle: string
+      fetchedAt: number
+      newCount: number
+      items: {
+        key: string; title: string; matched: boolean; skipped: boolean; seen: boolean
+        downloadable: boolean; downloaded: boolean; reason: string; episodeLabel: string
+        link: string; pubDate: number; size: number; torrentUrl: string
+      }[]
     }>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
   }
   function search(q: string, baseId: string, signal: AbortSignal) {
@@ -318,7 +329,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, skipItem, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 
