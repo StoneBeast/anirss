@@ -43,7 +43,7 @@ const badges = new Map([['ok', ['green','已提交']], ['failed', ['red','失败
       <RouterLink class="btn" to="/library"><span v-html="icon('folder')"></span>站点与媒体库</RouterLink>
     </div>
   </header>
-  <div v-if="adding" class="next-content"><SubForm @saved="adding = false" @close="adding = false" /></div>
+  <SubForm v-if="adding" @saved="adding = false" @close="adding = false" />
   <div v-if="steps.some(step => !step.done)" class="card onboarding">
     <div class="card-head">
       <div class="card-title">三步开始</div>
