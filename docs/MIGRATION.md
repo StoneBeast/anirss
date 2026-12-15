@@ -25,10 +25,10 @@
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
 | UI-001 | 有断言 | onRoute | main.ts | 从总览进入下载记录，浏览器后退和前进均回到正确页面 |
-| UI-002 | 有断言 | toggle-theme | AppHeader | 切换深浅色后刷新，主题保持 |
-| UI-003 | 待迁移 | set-appearance | — | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
+| UI-002 | 已验收 | toggle-theme | ThemeToggle | 切换深浅色后刷新，主题保持 |
+| UI-003 | 已验收 | set-appearance | AppHeader、appearance.ts | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
 | UI-004 | 有界面 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
-| UI-005 | 待迁移 | qbCardHTML、overviewExtras | — | 总览区分下载器未配置、离线和在线，展示补番进度 |
+| UI-005 | 部分 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
 | UI-006 | 部分 | refresh、startPolling | App、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
 | UI-007 | 部分 | captureViewDraft、restoreViewDraft | Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
 
@@ -120,3 +120,5 @@
 - CFG-001 · 本机 Chrome、隔离数据及模拟 qBittorrent · 在 web 运行 npm test 和 npm run build:next 均通过。覆盖保存回读、保留与清除密码、连接测试、断线重试和解包网关。未连接真实下载器。提交 c6b99c8、0c50782、76c57c1。
 - CFG-002 · 本机 Chrome 与回环模拟服务 · npm test 和 npm run build:next -- --version 2.0.2 通过。覆盖 HTTP 认证、密码清除、SOCKS5、关闭代理及配置回读。测试将目标替换为本地模拟响应，未验证真实蜜柑或 HTTPS 代理。提交 499035e、3fb1e2c。
 - CFG-003 · 同上两组测试通过。核对生产接口禁止站点增删改，验证内置站点、切换取消和模拟站点引用计数。提交 eb25a6d。
+- UI-002、UI-003 · Chrome 开发服务、npm test 和 npm run build:next -- --version 2.0.3 通过。验证漫画与经典、深浅切换和刷新保持，390px 设置页无横向溢出。提交 48d8987。
+- UI-004、UI-005 · 对照原版与 Next 漫画浅色空数据总览（1280×720、390×844），核对标题、引导、四项统计和导航。其余主题未逐图比对。待验非空列表，待补实时下载器状态、补番、全部检查和对应导航。提交 0e7eec4、4ed23d8。
