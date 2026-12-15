@@ -92,7 +92,7 @@ async function submitRecover() {
   <div class="backdrop-decor" aria-hidden="true"></div>
   <AppHeader v-if="session.data">
     <p v-if="session.error" class="notice red" role="alert">{{ session.error }}</p>
-    <div :class="{ 'next-content': !['/overview', '/subs', '/downloads', '/connection'].includes($route.path) }">
+    <div :class="{ 'next-content': !['/overview', '/subs', '/extras', '/downloads', '/connection'].includes($route.path) }">
       <RouterView :data="session.data" />
     </div>
     <RecoveryCodeModal v-if="session.recoveryModal" />

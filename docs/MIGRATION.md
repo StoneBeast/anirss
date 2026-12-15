@@ -28,7 +28,7 @@
 | UI-002 | 已验收 | toggle-theme | ThemeToggle | 切换深浅色后刷新，主题保持 |
 | UI-003 | 已验收 | set-appearance | AppHeader、appearance.ts | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
 | UI-004 | 有界面 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
-| UI-005 | 部分 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
+| UI-005 | 有断言 | qbCardHTML、overviewExtras | Overview | 总览区分下载器未配置、离线和在线，展示补番进度 |
 | UI-006 | 部分 | refresh、startPolling | App、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
 | UI-007 | 部分 | captureViewDraft、restoreViewDraft | Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
 
@@ -85,11 +85,11 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| EX-001 | 待迁移 | extraFormHTML、submitExtras | — | 提交单条和批量磁力链接，逐项显示结果 |
-| EX-002 | 待迁移 | extras/upload | — | 上传种子，拒绝无效文件，失败后可重试 |
-| EX-003 | 待迁移 | extras/preview-paths | — | 切换预设，核对批量任务的下载位置与入库目标 |
-| EX-004 | 待迁移 | openExtraRecords、extras/status | — | 区分进行中和历史任务，刷新进度、速度、预计时间与失败状态 |
-| EX-005 | 待迁移 | extra-copy、deleteExtra | — | 复制来源，分别验证仅删记录和同时删除下载器任务的确认范围 |
+| EX-001 | 有断言 | extraFormHTML、submitExtras | Extras、ExtraForm | 提交单条和批量磁力链接，逐项显示结果 |
+| EX-002 | 有断言 | extras/upload | ExtraForm | 上传种子，拒绝无效文件，失败后可重试 |
+| EX-003 | 有断言 | extras/preview-paths | ExtraForm | 切换预设，核对批量任务的下载位置与入库目标 |
+| EX-004 | 有断言 | openExtraRecords、extras/status | Extras | 区分进行中和历史任务，刷新进度、速度、预计时间与失败状态 |
+| EX-005 | 有断言 | extra-copy、deleteExtra | Extras | 复制来源，分别验证仅删记录和同时删除下载器任务的确认范围 |
 | EX-006 | 待迁移 | hardlink、hardlink/probe | — | 保存全局入库设置，探测目标，跨文件系统时显示失败原因 |
 | EX-007 | 待迁移 | editExtraHardlink、linkExtraNow | — | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
 | EX-008 | 待迁移 | extraSubsUpload、extraSubsFetch | — | 分别上传和通过链接获取字幕、字体及压缩包，核对中文文件名 |
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- EX-001～005、UI-005 · mise exec -- npm test 通过。模拟 qB 验证批量磁力与种子上传（含非法种子拒绝与重试）、媒体库预设批量路径预览、进行中与历史筛选、状态刷新（进度/速度/ETA）、复制磁力、仅删记录与删任务和文件确认，以及总览实时 qB 卡片（未配置/在线速度与活动任务/连接异常）和最近补番。
 
 - OPS-001～003 · mise exec -- npm test 通过。还原设置页原版卡片布局（外观、更新、qBittorrent、代理、安全、帮助、数据与日志），验证 390px 无横向溢出、配置导出不含密码、无效 JSON 拒绝、确认覆盖导入、运行日志刷新与敏感信息不泄露，以及手动更新检查失败/新版本链接/跨页提醒关闭。
 

@@ -97,6 +97,80 @@ export interface HardlinkConfig {
   renamePattern: string
   defaultDest: string
 }
+export interface ExtraSubFile { name: string; size: number; at: number }
+export interface ExtraQbInfo {
+  state?: string
+  progress?: number
+  size?: number
+  dlspeed?: number
+  upspeed?: number
+  eta?: number
+  savePath?: string
+  name?: string
+}
+export interface ExtraHardlink {
+  dest: string
+  layout: string
+  destResolved: string
+  lastDest: string
+  season: number
+  enabled: boolean
+  rename: boolean
+  offset: number
+  subOffset: number | null
+  done: boolean
+  at: number
+  files: number
+  videos: number
+  subs: number
+  linked: number
+  existed: number
+  conflicts: number
+  skipped: number
+  bytes: number
+  error: string
+  attempts: number
+  retryAt: number
+}
+export interface ExtraItem {
+  id: string
+  name: string
+  source: 'magnet' | 'file'
+  magnet?: string
+  hash?: string
+  fileName?: string
+  savePath?: string
+  libraryId?: string
+  seriesName?: string
+  category?: string
+  tags?: string
+  paused?: boolean
+  ok: boolean
+  error?: string
+  createdAt: number
+  subs?: ExtraSubFile[]
+  episode?: number | null
+  episodeLabel?: string
+  episodeKind?: string
+  qb?: ExtraQbInfo | null
+  hardlink?: ExtraHardlink | null
+}
+export interface QbLiveTorrent {
+  name: string
+  progress?: number
+  dlspeed?: number
+  upspeed?: number
+  state?: string
+}
+export type QbLiveStatus =
+  | { ok: true; at?: number; version: string; webapi?: string; dlSpeed?: number; upSpeed?: number; active?: QbLiveTorrent[] }
+  | { ok: false; at?: number; error: string }
+export interface ExtraPreviewEntry {
+  name: string
+  savePath?: string
+  destResolved?: string
+  error?: string
+}
 export interface Snapshot {
   app: { name: string; version: string; startedAt?: number; serverTime?: number; dataDir?: string; revision?: number }
   proxy: ProxyConfig
@@ -105,7 +179,7 @@ export interface Snapshot {
   bases: Site[]
   paths: LibraryPath[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
-  extras: { seriesName?: string; ok: boolean; qb?: { state?: string; progress?: number } }[]
+  extras: ExtraItem[]
   subs: (SubInput & {
     id: string
     nextCheckAt?: number
@@ -141,6 +215,7 @@ export const useSession = defineStore('session', () => {
   const DISMISSED_UPDATE_KEY = 'anirss-next.dismissed-update'
   const updateChecking = ref(false)
   const updateResult = ref<UpdateResult>()
+  const qbLive = ref<QbLiveStatus>()
   const dismissedUpdate = ref('')
   try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
   let nextUpdateCheckAt = 0
@@ -158,6 +233,7 @@ export const useSession = defineStore('session', () => {
     recoveryModal.value = undefined
     updateChecking.value = false
     updateResult.value = undefined
+    qbLive.value = undefined
   }
 
   function handleSessionLost(errData?: { code?: string; error?: string }) {
@@ -570,9 +646,107 @@ export const useSession = defineStore('session', () => {
     if (snapshot && current && data.value === current) current.qb = snapshot.qb
     return result
   }
-  function qbStatus(signal: AbortSignal) {
-    return request<{ ok: true; version: string } | { ok: false; error: string }>(
-      'qb/status?force=1', undefined, 'GET', signal)
+  function qbStatus(signal?: AbortSignal, force = true) {
+    return request<QbLiveStatus>(
+      'qb/status' + (force ? '?force=1' : ''), undefined, 'GET', signal)
+  }
+  async function loadQbLive(force = false, signal?: AbortSignal) {
+    const current = data.value
+    if (!current?.qb.baseUrl || (!current.qb.verifiedAt && !current.qb.lastTest)) {
+      qbLive.value = undefined
+      return
+    }
+    const epoch = authEpoch.value
+    try {
+      const result = await qbStatus(signal, force)
+      if (epoch === authEpoch.value && !signal?.aborted) qbLive.value = result
+    } catch (e) {
+      if (epoch === authEpoch.value && !signal?.aborted) {
+        qbLive.value = { ok: false, error: e instanceof Error ? e.message : '无法连接 qBittorrent', at: Date.now() }
+      }
+    }
+  }
+  function previewExtraPaths(body: object, signal?: AbortSignal) {
+    return request<{ entries: ExtraPreviewEntry[] }>('extras/preview-paths', body, 'POST', signal)
+  }
+  function submitExtraItem(isFile: boolean, body: object) {
+    return request<{ ok: boolean; extra: ExtraItem }>(isFile ? 'extras/upload' : 'extras', body)
+  }
+  async function refreshExtrasStatus() {
+    if (!data.value) return { ok: false, error: '未就绪' }
+    const epoch = authEpoch.value
+    const result = await request<{ ok: boolean; error?: string; extras?: ExtraItem[] }>('extras/status', {})
+    if (epoch === authEpoch.value && data.value && Array.isArray(result.extras)) {
+      data.value.extras = result.extras
+    }
+    return result
+  }
+  async function deleteExtra(id: string, withTorrent = false) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      const qs = withTorrent ? '?deleteTorrent=1&deleteFiles=1' : ''
+      await request('extras/' + encodeURIComponent(id) + qs, {}, 'DELETE')
+      data.value.extras = data.value.extras.filter(x => x.id !== id)
+      try {
+        data.value = await request<Snapshot>('state')
+      } catch {
+        error.value = '补番已删除，请刷新列表'
+      }
+    } finally {
+      busy.value = false
+    }
+  }
+  async function saveHardlinkConfig(payload: HardlinkConfig) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const { hardlink } = await request<{ ok: boolean; hardlink: HardlinkConfig }>('hardlink', payload, 'PUT')
+      data.value.hardlink = hardlink
+      return hardlink
+    } finally {
+      busy.value = false
+    }
+  }
+  async function updateExtraHardlink(id: string, payload: object) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      await request('extras/' + encodeURIComponent(id) + '/hardlink', payload, 'PUT')
+      data.value = await request<Snapshot>('state')
+    } finally {
+      busy.value = false
+    }
+  }
+  async function linkExtraNow(id: string) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const res = await request<{ ok: boolean; result: { ok?: boolean; linked?: number; existed?: number; conflicts?: number; note?: string; error?: string } }>(
+        'extras/' + encodeURIComponent(id) + '/hardlink', {})
+      data.value = await request<Snapshot>('state')
+      return res.result
+    } finally {
+      busy.value = false
+    }
+  }
+  async function uploadExtraSubs(id: string, files: { name: string; data: string }[]) {
+    const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
+      'extras/' + encodeURIComponent(id) + '/subs/upload', { files })
+    if (data.value) data.value = await request<Snapshot>('state')
+    return res
+  }
+  async function fetchExtraSubs(id: string, url: string) {
+    const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
+      'extras/' + encodeURIComponent(id) + '/subs/fetch', { url })
+    if (data.value) data.value = await request<Snapshot>('state')
+    return res
+  }
+  async function deleteExtraSubs(id: string, opts: { name?: string; all?: boolean }) {
+    const qs = opts.all ? '?all=1' : '?name=' + encodeURIComponent(opts.name || '')
+    await request('extras/' + encodeURIComponent(id) + '/subs' + qs, {}, 'DELETE')
+    if (data.value) data.value = await request<Snapshot>('state')
   }
   async function saveProxy(input: ProxyInput) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
@@ -631,8 +805,9 @@ export const useSession = defineStore('session', () => {
     dismissedUpdate.value = version
     try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
   }
-  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
-    saveQb, testQb, qbStatus, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder }
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+    saveQb, testQb, qbStatus, loadQbLive, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder,
+    previewExtraPaths, submitExtraItem, refreshExtrasStatus, deleteExtra, saveHardlinkConfig, updateExtraHardlink, linkExtraNow, uploadExtraSubs, fetchExtraSubs, deleteExtraSubs }
 })
 
 export type PathInput = { name: string; root: string; layout: string }

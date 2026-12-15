@@ -14,22 +14,46 @@ const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
 let offline = false
 const submitted = []
+const extraDeleted = []
+const extraTorrents = new Map()
 let torrentPresent = false
 let rejectAdd = false
 const hash = '0123456789012345678901234567890123456789'
 const qb = createServer(async (req, res) => {
   if (offline) return res.destroy()
   if (req.url === '/api/v2/torrents/add') {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const buf = Buffer.concat(chunks)
+    if (rejectAdd) return res.writeHead(415).end()
+    const ct = String(req.headers['content-type'] || '')
+    if (!ct.includes('multipart/form-data')) {
+      const urls = new URLSearchParams(buf.toString('utf8')).get('urls')
+      if (urls && urls.includes(hash)) {
+        torrentPresent = true
+        submitted.push(urls)
+      }
+    }
+    return res.end('Ok.')
+  }
+  if (req.url === '/api/v2/torrents/delete') {
     let body = ''
     for await (const chunk of req) body += chunk
-    if (rejectAdd) return res.writeHead(415).end()
-    torrentPresent = true
-    submitted.push(new URLSearchParams(body).get('urls'))
+    const params = new URLSearchParams(body)
+    extraDeleted.push({ hashes: params.get('hashes'), deleteFiles: params.get('deleteFiles') })
+    for (const h of (params.get('hashes') || '').split('|')) extraTorrents.delete(h)
     return res.end('Ok.')
   }
   if (req.url === '/api/v2/torrents/info?hashes=' + hash && torrentPresent) return res.end(JSON.stringify([{hash}]))
-  if (req.url.startsWith('/api/v2/torrents/info')) return res.end('[]')
-  if (req.url === '/api/v2/transfer/info') return res.end('{}')
+  if (req.url.startsWith('/api/v2/torrents/info')) {
+    const u = new URL(req.url, 'http://localhost')
+    const hashes = (u.searchParams.get('hashes') || '').split('|').filter(Boolean)
+    const list = hashes.length
+      ? hashes.map(h => extraTorrents.get(h)).filter(Boolean)
+      : Array.from(extraTorrents.values())
+    return res.end(JSON.stringify(list))
+  }
+  if (req.url === '/api/v2/transfer/info') return res.end(JSON.stringify({ dl_info_speed: 2097152, up_info_speed: 524288 }))
   if (req.url === '/api/v2/auth/login') {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -646,8 +670,82 @@ try {
   await title('还没有下载记录')
   expect(torrentPresent).toBe(true)
   expect(submitted).toHaveLength(3)
-  // OPS-001、OPS-002、OPS-003
+
+  // EX-001～005 & UI-005
   await page.getByRole('link', { name: '设置' }).click()
+  await qbPassword.fill(qbSecret)
+  await saveQb()
+  await testQb()
+  const hashA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  await page.getByRole('navigation').getByRole('link', { name: '补番' }).click()
+  await title('补番')
+  await button('新增补番').click()
+  await page.locator('#x-magnets').fill(`magnet:?xt=urn:btih:${hashA}&dn=%E8%A1%A5%E7%95%AA%E7%94%B2\nmagnet:?xt=urn:btih:${hashB}&dn=%E8%A1%A5%E7%95%AA%E4%B9%99`)
+  await page.locator('#extra-library-options > summary').click()
+  await page.locator('#x-library').selectOption({ label: '动画' })
+  await expect(page.locator('#x-library-preview')).toContainText('补番甲')
+  await expect(page.locator('#x-library-preview')).toContainText('补番乙')
+  await expect(page.locator('#x-library-preview')).toContainText(join(dir, 'one'))
+  await button('添加下载').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.extra-card')).toHaveCount(2)
+  await button('新增补番').click()
+  await page.locator('#x-files').setInputFiles({ name: 'broken.torrent', mimeType: 'application/x-bittorrent', buffer: Buffer.from('not-a-torrent') })
+  await button('添加下载').click()
+  await expect(page.getByRole('dialog')).toContainText('有 1 个失败：broken')
+  const validTorrent = Buffer.from('d4:infod6:lengthi1024e4:name10:demo01.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee')
+  await page.locator('#x-files').setInputFiles({ name: 'valid.torrent', mimeType: 'application/x-bittorrent', buffer: validTorrent })
+  await button('添加下载').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.extra-card')).toHaveCount(3)
+  extraTorrents.set(hashA, { hash: hashA, name: '补番甲 S01', state: 'downloading', progress: 0.45, dlspeed: 2097152, eta: 120, size: 1073741824, save_path: join(dir, 'one') })
+  extraTorrents.set(hashB, { hash: hashB, name: '补番乙 S02', state: 'uploading', progress: 1, dlspeed: 0, eta: 0, size: 2147483648, save_path: join(dir, 'one') })
+  await button('刷新状态').click()
+  await expect(page.locator('.extra-card').filter({ hasText: '补番甲' })).toContainText('45%')
+  await expect(page.locator('.extra-card').filter({ hasText: '补番甲' })).toContainText('2.0 MB/s')
+  await expect(page.locator('.extra-card').filter({ hasText: '补番乙' })).toContainText('做种中')
+  await page.getByRole('button', { name: /^进行中/ }).click()
+  await expect(page.locator('.extra-card')).toHaveCount(2)
+  await page.getByRole('button', { name: /^历史记录/ }).click()
+  await expect(page.locator('.extra-card')).toHaveCount(1)
+  await expect(page.locator('.extra-card')).toContainText('补番乙')
+  await page.locator('.filters').getByRole('button', { name: /^全部/ }).click()
+  await expect(page.locator('.extra-card')).toHaveCount(3)
+  const cardA = page.locator('.extra-card').filter({ hasText: '补番甲' })
+  await cardA.locator('summary').click()
+  await expect(cardA).toContainText('2 分')
+  await expect(cardA.getByRole('button', { name: '复制磁力链接' })).toBeVisible()
+  await cardA.getByRole('button', { name: '仅删除记录' }).click()
+  await expect(page.getByRole('dialog')).toContainText('qBittorrent 里的任务会保留')
+  await button('删除记录').click()
+  await expect(page.locator('.extra-card')).toHaveCount(2)
+  expect(extraDeleted).toHaveLength(0)
+  const cardB = page.locator('.extra-card').filter({ hasText: '补番乙' })
+  await cardB.locator('summary').click()
+  await cardB.getByRole('button', { name: '删除任务和文件' }).click()
+  await expect(page.getByRole('dialog')).toContainText('包含已下载文件')
+  await page.getByRole('dialog').getByRole('button', { name: '删除任务和文件' }).click()
+  await expect(page.locator('.extra-card')).toHaveCount(1)
+  expect(extraDeleted).toEqual([{ hashes: hashB, deleteFiles: 'true' }])
+  await page.getByRole('navigation').getByRole('link', { name: '总览' }).click()
+  await title('总览')
+  await expect(page.locator('#overview-qb-card')).toContainText('v5.0')
+  await expect(page.locator('#overview-qb-card')).toContainText('2.0 MB/s')
+  await expect(page.locator('#overview-qb-card')).toContainText('补番甲 S01')
+  await expect(page.getByLabel('最近补番')).toContainText('valid')
+  let failQbStatus = true
+  await page.route(url => url.pathname.endsWith('/api/qb/status'), route => {
+    if (!failQbStatus) return route.continue()
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '连接超时' }) })
+  })
+  await button('刷新数据').click()
+  await expect(page.locator('#overview-qb-card')).toContainText('连接异常')
+  await expect(page.locator('#overview-qb-card')).toContainText('连接超时')
+  failQbStatus = false
+
+  // OPS-001、OPS-002、OPS-003
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   let updateMode = 'fail'
   await page.route(api + 'updates/check', route => {
     if (updateMode === 'fail') {
@@ -669,7 +767,7 @@ try {
   await expect(page.locator('[data-update-banner]')).toContainText('发现 AniRSS 新版本 v9.9.9')
   await page.getByRole('button', { name: '关闭更新提醒' }).click()
   await expect(page.locator('[data-update-banner]')).toHaveCount(0)
-  await page.getByRole('link', { name: '设置' }).click()
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   const exportRes = await page.request.get(api + 'export')
   expect(exportRes.ok()).toBeTruthy()
   const exportedText = await exportRes.text()

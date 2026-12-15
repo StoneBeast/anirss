@@ -15,6 +15,10 @@ const timer = window.setInterval(() => { time.value = clock.format() }, 1000)
 onUnmounted(() => clearInterval(timer))
 const refreshTimers = new Set<number>()
 onUnmounted(() => refreshTimers.forEach(id => clearTimeout(id)))
+async function refreshAll() {
+  await session.sync()
+  if (route.path === '/overview' && session.data) await session.loadQbLive(true)
+}
 async function checkAll() {
   await session.checkSub()
   if (!session.data?.subs.some(s => s.enabled)) return
@@ -43,6 +47,7 @@ function safeReleaseUrl(value?: string) {
 const entries = [
   ['overview', '总览', 'nav-overview', 'manga-overview'],
   ['subs', '追番', 'nav-subs', 'manga-subs'],
+  ['extras', '补番', 'nav-extras', 'manga-extras'],
   ['downloads', '下载记录', 'nav-downloads', 'manga-downloads'],
   ['library', '站点与媒体库', 'server', 'manga-library'],
   ['connection', '设置', 'nav-settings', 'manga-settings']
@@ -62,6 +67,7 @@ const entries = [
           <span class="nav-icon" v-html="icon(isClassic ? classic : manga)"></span>
           <span>{{ label }}</span>
           <span v-if="id === 'subs'" class="nav-count">{{ session.data?.subs.length || '' }}</span>
+          <span v-if="id === 'extras'" class="nav-count">{{ session.data?.extras.length || '' }}</span>
         </RouterLink>
       </nav>
       <div class="side-bottom">
@@ -93,7 +99,7 @@ const entries = [
             <span class="dot" :class="verified ? 'green' : 'amber'"></span>
             {{ !qb?.baseUrl ? '未配置' : verified ? '已验证' : '未验证' }}
           </RouterLink>
-          <button class="btn btn-ghost" :disabled="session.busy" @click="session.sync()">
+          <button class="btn btn-ghost" :disabled="session.busy" @click="refreshAll">
             <span v-html="icon('refresh')"></span>刷新数据
           </button>
           <button class="btn btn-ghost" id="check-all-btn" :disabled="session.busy" @click="checkAll">
