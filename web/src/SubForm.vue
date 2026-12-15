@@ -15,6 +15,47 @@ const form = reactive(original ? {
   baseId: session.data?.bases[0]?.id ?? '', path: '', name: '', url: '', include: '', exclude: '', intervalMin: 10, maxPerCheck: 5, enabled: true,
   ...preset
 })
+const libraries = computed(() => session.data?.paths.filter(p => p.root) ?? [])
+const libraryId = ref(original ? original.libraryId : libraries.value.find(p => p.isDefault)?.id ?? '')
+const library = computed(() => libraries.value.find(p => p.id === libraryId.value))
+const directory = ref(original?.savePath ?? '')
+const season = ref<number | ''>(original?.librarySeason || '')
+const seriesName = ref(original?.seriesName || original?.name || '')
+const series = computed(() => {
+  const names = session.data?.subs.map(s => s.seriesName || s.name) ?? []
+  for (const extra of session.data?.extras ?? []) if (extra.seriesName) names.push(extra.seriesName)
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b))
+})
+const savePath = computed(() => {
+  const safe = form.name.replace(/[\\/:*?"<>|]+/g, '_').replace(/[\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120)
+  return directory.value.replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => safe || '${name}')
+})
+const layout = computed(() => savePath.value ? '' : library.value?.layout ?? '')
+const pathLabel = ref('')
+watch(() => ({
+  libraryId: savePath.value ? '' : library.value?.id ?? '',
+  name: form.name, seriesName: seriesName.value, season: season.value
+}), (context, _, cleanup) => {
+  if (!context.libraryId) {
+    pathLabel.value = savePath.value || 'qBittorrent 默认下载目录'
+    return
+  }
+  pathLabel.value = '正在展开目录…'
+  const controller = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const result = await session.resolveLibrary(context, controller.signal)
+      if (!controller.signal.aborted) pathLabel.value = result.import.error || result.import.path || 'qBittorrent 默认下载目录'
+    } catch (e) {
+      if (!controller.signal.aborted) pathLabel.value = e instanceof Error ? e.message : '目录展开失败'
+    }
+  }, 150)
+  cleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+}, { immediate: true })
 const error = ref('')
 const lastSite = ref(form.baseId)
 const siteUrl = computed(() => session.data?.bases.find(b => b.id === form.baseId)?.url ?? '')
@@ -136,7 +177,10 @@ async function save() {
   }
   error.value = ''
   try {
-    await session.saveSub(form, original)
+    await session.saveSub({
+      ...form, libraryId: libraryId.value, savePath: savePath.value,
+      librarySeason: season.value, seriesName: seriesName.value
+    }, original)
     emit('saved')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
@@ -211,6 +255,28 @@ onBeforeUnmount(() => dialog.value?.close())
                 </div>
               </div>
             </div>
+          </div>
+          <div class="field full"><div class="divider"></div></div>
+          <div class="field full">
+            <label class="field-label" for="f-savepath">下载目录</label>
+            <div class="input-group">
+              <select class="select path-preset-select" aria-label="媒体库预设" v-model="libraryId" @change="libraryId && (directory = '')">
+                <option value="">自定义 / qBittorrent 默认</option>
+                <option v-for="entry in libraries" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
+              </select>
+              <input class="input mono" id="f-savepath" v-model.trim="directory" spellcheck="false"
+                :placeholder="library ? '留空使用预设的存放布局' : '留空使用 qBittorrent 默认目录'">
+            </div>
+            <div v-if="library" class="media-fields">
+              <label v-if="/\$\{(?:name|series|downloadFolder)\}/.test(layout)" class="media-field">
+                <span>系列目录名</span><input class="input" list="sub-series-options" v-model.trim="seriesName" placeholder="留空使用追番名称" maxlength="160">
+              </label>
+              <datalist id="sub-series-options"><option v-for="name in series" :key="name" :value="name"></option></datalist>
+              <label v-if="layout.includes('${season}')" class="media-field">
+                <span>季号</span><input class="input" type="number" min="1" max="999" step="1" v-model.number="season">
+              </label>
+            </div>
+            <div class="library-path-preview" aria-live="polite"><div><strong>下载到</strong><code>{{ pathLabel }}</code></div></div>
           </div>
           <label class="field"><span class="field-label">检查间隔（分钟）</span>
             <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440" required>

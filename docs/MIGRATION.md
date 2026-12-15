@@ -43,7 +43,7 @@
 | SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
 | SUB-006 | 有断言 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
 | SUB-007 | 有断言 | insert-regex、previewSubForm | SubForm | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
-| SUB-008 | 待迁移 | subFormHTML、library-fields.mjs | — | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
+| SUB-008 | 有断言 | subFormHTML、library-fields.mjs | SubForm | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
 | SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
 | SUB-010 | 待迁移 | delete-sub | — | 确认删除指定追番，取消时列表不变 |
 | SUB-011 | 待迁移 | check-sub、check-all | — | 分别立即检查单条和全部，显示成功、失败及新增数量 |
@@ -77,9 +77,9 @@
 | CFG-001 | 已验收 | qb/test、qb/config、qb/status | Connection | 分别验证测试连接、保存、断线恢复和密码保留 |
 | CFG-002 | 已验收 | proxy/test、proxy | ProxySettings | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
 | CFG-003 | 已验收 | bases、viewLibrary | Library | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
-| CFG-004 | 部分 | openPathModal、savePath | Library、PathForm | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
-| CFG-005 | 部分 | add-default-path、set-default-download | Connection、Library | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
-| CFG-006 | 部分 | insert-library-variable、probe-library | PathForm、Library | 插入布局变量并预览，检测目标路径可用性和权限 |
+| CFG-004 | 有断言 | openPathModal、savePath | Library、PathForm | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
+| CFG-005 | 有断言 | add-default-path、set-default-download | Connection、Library | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
+| CFG-006 | 有断言 | insert-library-variable、probe-library | PathForm、Library | 插入布局变量并预览，检测目标路径可用性和权限 |
 
 ## 补番与字幕库
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-008、CFG-004～006 · mise exec -- npm test 通过。新增默认预设选择、自定义目录变量替换、系列和季号展开、编辑回读及引用删除保护已验证。
 
 - CFG-006 · mise exec -- npm test 通过。测试布局光标插入、可写临时目录及不存在的目录。追番展开预览见 SUB-008，未验证飞牛权限。
 

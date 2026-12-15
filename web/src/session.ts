@@ -44,7 +44,7 @@ export interface Snapshot {
   bases: Site[]
   paths: LibraryPath[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
-  extras: { ok: boolean; qb?: { state?: string; progress?: number } }[]
+  extras: { seriesName?: string; ok: boolean; qb?: { state?: string; progress?: number } }[]
   subs: (SubInput & {
     id: string
     nextCheckAt?: number
@@ -55,6 +55,8 @@ export interface Snapshot {
     needsSeed: boolean
     seenCount: number
     savePath: string
+    seriesName: string
+    librarySeason: number
     libraryId: string
     category: string
     tags: string
@@ -134,7 +136,9 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  async function saveSub(input: SubInput, original?: Snapshot['subs'][number]) {
+  async function saveSub(input: SubInput & {
+    libraryId: string; seriesName: string; librarySeason: number | ''; savePath: string
+  }, original?: Snapshot['subs'][number]) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     error.value = ''
@@ -166,6 +170,9 @@ export const useSession = defineStore('session', () => {
       truncated: boolean
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
+  }
+  function resolveLibrary(context: { libraryId: string; seriesName: string; name: string; season: number | '' }, signal: AbortSignal) {
+    return request<{ import: { path?: string; error?: string } }>('media-library/resolve', context, 'POST', signal)
   }
   function probeLibrary(root: string) {
     return request<{ probe: { exists: boolean; writable: boolean; message: string } }>(
@@ -264,7 +271,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 
