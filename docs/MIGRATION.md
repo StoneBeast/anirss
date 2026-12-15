@@ -75,8 +75,8 @@
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
 | CFG-001 | 已验收 | qb/test、qb/config、qb/status | Connection | 分别验证测试连接、保存、断线恢复和密码保留 |
-| CFG-002 | 部分 | proxy/test、proxy | ProxySettings | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
-| CFG-003 | 待核对 | bases、viewLibrary | — | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
+| CFG-002 | 已验收 | proxy/test、proxy | ProxySettings | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
+| CFG-003 | 已验收 | bases、viewLibrary | Library | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
 | CFG-004 | 待迁移 | openPathModal、savePath | — | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
 | CFG-005 | 待迁移 | add-default-path、set-default-download | — | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
 | CFG-006 | 待迁移 | insert-library-variable、probe-library | — | 插入布局变量并预览，检测目标路径可用性和权限 |
@@ -118,3 +118,5 @@
 新增记录格式为「编号 · 验证环境 · 命令或手工步骤 · 实际结果 · 提交或 PR」。真实站点、飞牛真机和升级回滚另在迁移清单中记录。
 
 - CFG-001 · 本机 Chrome、隔离数据及模拟 qBittorrent · 在 web 运行 npm test 和 npm run build:next 均通过。覆盖保存回读、保留与清除密码、连接测试、断线重试和解包网关。未连接真实下载器。提交 c6b99c8、0c50782、76c57c1。
+- CFG-002 · 本机 Chrome 与回环模拟服务 · npm test 和 npm run build:next -- --version 2.0.2 通过。覆盖 HTTP 认证、密码清除、SOCKS5、关闭代理及配置回读。测试将目标替换为本地模拟响应，未验证真实蜜柑或 HTTPS 代理。提交 499035e、3fb1e2c。
+- CFG-003 · 同上两组测试通过。核对生产接口禁止站点增删改，验证内置站点、切换取消和模拟站点引用计数。提交 eb25a6d。
