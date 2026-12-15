@@ -222,6 +222,8 @@ export const useSession = defineStore('session', () => {
   let nextUpdateCheckAt = 0
   let stateEtag = ''
   let pollingState = false
+  // 后台快照只能在同一会话、同一轮前台操作内落地。
+  let stateRevision = 0
 
   function isPublicAuthPath(path: string) {
     const clean = path.replace(/^\/+/, '').split('?')[0]
@@ -269,6 +271,9 @@ export const useSession = defineStore('session', () => {
   }
 
   async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal): Promise<T> {
+    const epoch = authEpoch.value
+    const foreground = method !== 'GET' || path === 'state'
+    if (foreground) stateRevision++
     const headers = new Headers()
     if (body) {
       headers.set('Content-Type', 'application/json')
@@ -278,7 +283,9 @@ export const useSession = defineStore('session', () => {
       headers, method, signal, cache: 'no-store',
       body: JSON.stringify(body)
     })
-    const result = await res.json().catch(() => ({}))
+    const result = res.ok ? await res.json() : await res.json().catch(() => ({}))
+    if (foreground) stateRevision++
+    if (epoch !== authEpoch.value) throw new Error('会话已变更，请刷新后重试')
     if ((res.status === 401 || res.status === 503) && !isPublicAuthPath(path)) {
       handleSessionLost(result)
     }
@@ -352,6 +359,7 @@ export const useSession = defineStore('session', () => {
   async function pollState() {
     if (!auth.value?.authenticated || busy.value || pollingState) return
     const epoch = authEpoch.value
+    const revision = stateRevision
     pollingState = true
     try {
       const headers = new Headers({ 'X-AniRSS-Poll': '1' })
@@ -359,7 +367,8 @@ export const useSession = defineStore('session', () => {
       const res = await fetch('./api/state', { headers, cache: 'no-store' })
       if (epoch !== authEpoch.value) return
       if (res.status === 304) return
-      const payload = await res.json().catch(() => ({}))
+      const payload = res.ok ? await res.json() : await res.json().catch(() => ({}))
+      if (epoch !== authEpoch.value || revision !== stateRevision || busy.value) return
       if (res.status === 401 || res.status === 503) {
         handleSessionLost(payload)
         return

@@ -840,6 +840,49 @@ try {
   await writeFile(join(mediaSrc, 'Show - 02.mkv'), 'ep2-video')
   await page.getByRole('navigation').getByRole('link', { name: '管理媒体库' }).click()
   await title('管理媒体库')
+  const defaultSelect = page.locator('#media-default-download')
+  await defaultSelect.selectOption({ label: 'qB 默认' })
+  const mediaRefresh = page.waitForResponse(r => r.url() === api + 'state' && !r.request().headers()['x-anirss-poll'])
+  await button('刷新数据').click()
+  await mediaRefresh
+  await expect(defaultSelect).toBeEnabled()
+  await expect(defaultSelect.locator('option:checked')).toHaveText('qB 默认')
+  // 延迟真实轮询结果，模拟保存成功后旧快照才返回。
+  await page.reload()
+  await expect(defaultSelect.locator('option:checked')).toHaveText('动画')
+  const captured = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const holdPoll = async route => {
+    if (!route.request().headers()['x-anirss-poll']) return route.continue()
+    const response = await route.fetch()
+    captured.resolve(response.status())
+    await release.promise
+    await route.fulfill({ response })
+  }
+  await page.route(api + 'state', holdPoll)
+  try {
+    const timeout = AbortSignal.timeout(20000)
+    const deadline = new Promise((_, reject) => timeout.addEventListener('abort', () => reject(new Error('未收到后台轮询'))))
+    expect(await Promise.race([captured.promise, deadline])).toBe(200)
+    await defaultSelect.selectOption({ label: 'qB 默认' })
+    await page.locator('#default-download-form button').click()
+    await expect(page.getByText('默认下载目录已更新')).toBeVisible()
+    const delivered = page.waitForResponse(r => r.url() === api + 'state' && r.request().headers()['x-anirss-poll'] === '1')
+    release.resolve()
+    await (await delivered).finished()
+  } finally {
+    release.resolve()
+    await page.unroute(api + 'state', holdPoll)
+  }
+  await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
+  await button('新增追番').click()
+  await expect(library.locator('option:checked')).toHaveText('qB 默认')
+  await button('取消').click()
+  await page.getByRole('navigation').getByRole('link', {name:'管理媒体库'}).click()
+  await expect(defaultSelect.locator('option:checked')).toHaveText('qB 默认')
+  await defaultSelect.selectOption({ label:'动画' })
+  await page.locator('#default-download-form button').click()
+  await expect(page.getByText('默认下载目录已更新')).toBeVisible()
   // MEDIA-001：目录选择器（无效起始目录降级 + 进入子目录 + 返回上级 + 选中）
   await page.locator('#media-source').fill(join(dir, 'missing-folder'))
   await page.getByRole('button', { name: '浏览源目录' }).click()

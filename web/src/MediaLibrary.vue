@@ -27,10 +27,17 @@ const session = useSession()
 
 const active = ref<'intake' | 'subtitles' | 'rename'>('intake')
 const libraries = computed(() => props.data.paths.filter(p => Boolean(p.root)))
-const defaultDownload = ref(libraries.value.find(p => p.isDefault)?.id || '')
+const savedDefault = computed(() => libraries.value.find(p => p.isDefault)?.id ?? '')
+const defaultDownload = ref(savedDefault.value)
 const defaultDownloadSaved = ref('')
+watch(savedDefault, (current, previous) => {
+  if (defaultDownload.value === previous) defaultDownload.value = current
+})
+watch(defaultDownload, () => { defaultDownloadSaved.value = '' })
 watch(() => props.data.paths, list => {
-  defaultDownload.value = list.find(p => p.root && p.isDefault)?.id || ''
+  if (defaultDownload.value && !libraries.value.some(p => p.id === defaultDownload.value)) {
+    defaultDownload.value = savedDefault.value
+  }
   if (fields.libraryId && !list.some(p => p.id === fields.libraryId && p.root)) {
     fields.libraryId = ''
     report.value = null
