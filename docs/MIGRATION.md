@@ -49,7 +49,7 @@
 | SUB-011 | 有断言 | check-sub、check-all | AppHeader、SubCard | 分别立即检查单条和全部，显示成功、失败及新增数量 |
 | SUB-012 | 有断言 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
 | SUB-013 | 有断言 | renderDrawer、skip-item | SubPreview | 刷新条目，逐集跳过和恢复，重新打开核对状态 |
-| SUB-014 | 待迁移 | download-item、download-existing | — | 区分单集提交和批量补下现有匹配，核对确认、去重及失败反馈 |
+| SUB-014 | 有断言 | download-item、download-existing | SubPreview、Subscriptions、SubCard | 区分单集提交和批量补下现有匹配，核对确认、去重及失败反馈 |
 | SUB-015 | 待核对 | subs/:id/reset | — | 先确认旧界面是否开放重置，再验证已见记录变更范围和重复下载风险 |
 
 ## 蜜柑搜索
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-014 · mise exec -- npm test 通过。模拟 qB 验证单集提交、重下去重、批量取消与确认，合计只收到一次添加请求。未验证真实下载器。
 
 - SUB-013 · mise exec -- npm test 通过。本地 RSS 验证跳过、重开、恢复和重新预览，保留无种子样例。
 

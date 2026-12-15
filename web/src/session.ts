@@ -257,6 +257,13 @@ export const useSession = defineStore('session', () => {
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
+  async function downloadItem(id: string, key: string, force: boolean) {
+    const { record } = await request<{ record: { status: string; error?: string } }>(
+      'subs/' + encodeURIComponent(id) + '/download', { key, force })
+    if (record.status === 'duplicate') return '相同地址已经提交过，已跳过'
+    if (record.status !== 'ok') throw new Error(record.error || '下载失败')
+    return force ? '已忽略下载记录，重新提交到 qBittorrent' : '已提交到 qBittorrent'
+  }
   function skipItem(id: string, key: string, skipped: boolean) {
     return request<{ item: { skipped: boolean; seen: boolean } }>(
       'subs/' + encodeURIComponent(id) + '/skip-item', { key, skipped }, 'PUT')
@@ -329,7 +336,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, skipItem, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 

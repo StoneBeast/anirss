@@ -7,21 +7,31 @@ import SubCard from './SubCard.vue'
 import SubForm from './SubForm.vue'
 import SubPreview from './SubPreview.vue'
 import BangumiSearch from './BangumiSearch.vue'
-const removing = ref<Snapshot['subs'][number]>()
+const targetSub = ref<Snapshot['subs'][number]>()
 const confirmDialog = ref<HTMLDialogElement>()
-const deletionError = ref('')
-function askDelete(sub: Snapshot['subs'][number]) {
-  removing.value = sub
-  deletionError.value = ''
+const actionError = ref('')
+const existing = ref(false)
+function askAction(sub: Snapshot['subs'][number], batch = false) {
+  existing.value = batch
+  targetSub.value = sub
+  actionError.value = ''
   confirmDialog.value?.showModal()
 }
-async function remove() {
-  if (!removing.value) return
+async function confirmAction() {
+  if (!targetSub.value) return
   try {
-    await session.deleteSub(removing.value.id)
+    if (existing.value) {
+      await session.checkSub(targetSub.value.id, true)
+      if (session.error) {
+        actionError.value = session.error
+        return
+      }
+    } else {
+      await session.deleteSub(targetSub.value.id)
+    }
     confirmDialog.value?.close()
   } catch (e) {
-    deletionError.value = e instanceof Error ? e.message : '删除失败'
+    actionError.value = e instanceof Error ? e.message : '删除失败'
   }
 }
 const searching = ref(false)
@@ -88,15 +98,16 @@ const results = computed(() => {
   <div class="next-content">
     <SubPreview v-if="preview" :sub="preview" @close="preview = undefined" />
   </div>
-  <dialog ref="confirmDialog" class="modal sm" aria-labelledby="delete-title" @cancel="session.busy && $event.preventDefault()" @close="removing = undefined">
-    <div class="modal-head"><h2 id="delete-title" class="modal-title">删除追番</h2></div>
+  <dialog ref="confirmDialog" class="modal sm" aria-labelledby="delete-title" @cancel="session.busy && $event.preventDefault()" @close="targetSub = undefined">
+    <div class="modal-head"><h2 id="delete-title" class="modal-title">{{ existing ? '补下现有匹配' : '删除追番' }}</h2></div>
     <div class="modal-body">
-      确定删除「{{ removing?.name }}」吗？已下载记录和 qBittorrent 中的任务不会被删除。
-      <p v-if="deletionError" role="alert" class="notice red">{{ deletionError }}</p>
+      <template v-if="existing">会清空「{{ targetSub?.name }}」的已见记录和该追番的下载去重记录，然后立即检查并下载当前 RSS 中匹配的现有条目；qBittorrent 里已经存在同种子的仍会跳过。</template>
+      <template v-else>确定删除「{{ targetSub?.name }}」吗？已下载记录和 qBittorrent 中的任务不会被删除。</template>
+      <p v-if="actionError" role="alert" class="notice red">{{ actionError }}</p>
     </div>
     <div class="modal-foot">
       <button class="btn" autofocus :disabled="session.busy" @click="confirmDialog?.close()">取消</button>
-      <button class="btn btn-danger" :disabled="session.busy" @click="remove">删除追番</button>
+      <button class="btn" :class="existing ? 'btn-primary' : 'btn-danger'" :disabled="session.busy" @click="confirmAction">{{ existing ? '开始补下' : '删除追番' }}</button>
     </div>
   </dialog>
   <SubForm v-if="editor !== undefined" :example="example" :original="editor ?? undefined" :preset="preset" @close="closeEditor" @saved="saved" />
@@ -132,7 +143,7 @@ const results = computed(() => {
     <div class="empty-actions"><button class="btn" @click="query = ''; status = 'all'">查看全部</button></div>
   </div>
   <div v-else :class="grid ? 'sub-grid' : 'sub-list'">
-    <SubCard v-for="sub in results" :key="sub.id" :grid="grid" :sub="sub" @remove="askDelete(sub)" @edit="editor = sub" @preview="preview = sub" />
+    <SubCard v-for="sub in results" :key="sub.id" :grid="grid" :sub="sub" @existing="askAction(sub, true)" @remove="askAction(sub)" @edit="editor = sub" @preview="preview = sub" />
   </div>
 </template>
 

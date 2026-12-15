@@ -13,8 +13,17 @@ const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
 let offline = false
+const submitted = []
+const hash = '0123456789012345678901234567890123456789'
 const qb = createServer(async (req, res) => {
   if (offline) return res.destroy()
+  if (req.url === '/api/v2/torrents/add') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    submitted.push(new URLSearchParams(body).get('urls'))
+    return res.end('Ok.')
+  }
+  if (req.url === '/api/v2/torrents/info?hashes=' + hash && submitted.length) return res.end(JSON.stringify([{hash}]))
   if (req.url.startsWith('/api/v2/torrents/info')) return res.end('[]')
   if (req.url === '/api/v2/transfer/info') return res.end('{}')
   if (req.url === '/api/v2/auth/login') {
@@ -338,6 +347,22 @@ try {
   await expect(page.getByText('已连接 v5.0')).toBeVisible()
   await testQb()
   await expect(page.locator('.status-pill')).toHaveText('已验证')
+  await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
+  await search.fill('Demo 更新')
+  await button('预览').click()
+  await episode.getByRole('button',{name:'下载',exact:true}).click()
+  await expect(page.getByRole('dialog')).toContainText('已提交到 qBittorrent')
+  await episode.getByRole('button',{name:'重新下载'}).click()
+  await expect(page.getByRole('dialog')).toContainText('相同地址已经提交过')
+  await button('关闭').click()
+  await button('补下现有').click()
+  await button('取消').click()
+  await button('补下现有').click()
+  await button('开始补下').click()
+  await expect(page.getByText(/检查完成，新增 .*重复 1 条/)).toBeVisible()
+  expect(submitted).toEqual(['magnet:?xt=urn:btih:' + hash])
+  await button('关闭检查提示').click()
+  await page.getByRole('link', {name:'设置'}).click()
   await page.getByLabel('清除已保存密码').check()
   await button('测试连接').click()
   await expect(page.getByRole('alert')).toContainText('登录失败')

@@ -25,6 +25,21 @@ async function refresh() {
     loading.value = false
   }
 }
+const feedback = ref('')
+async function download(item: Item) {
+  if (loading.value) return
+  loading.value = true
+  feedback.value = error.value = ''
+  try {
+    feedback.value = await session.downloadItem(props.sub.id, item.key, item.downloaded)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '下载失败'
+  } finally {
+    loading.value = false
+  }
+  await session.sync()
+  if (!controller.signal.aborted && !error.value) await refresh()
+}
 async function skip(item: Item) {
   if (loading.value) return
   loading.value = true
@@ -74,6 +89,7 @@ onUnmounted(() => controller.abort())
     <div class="drawer-body">
       <div v-if="loading" role="status" class="qb-empty">正在更新…</div>
       <div v-if="error || session.error" class="notice red" role="alert">{{ error || session.error }}</div>
+      <div v-if="feedback" class="notice" role="status">{{ feedback }}</div>
       <div v-if="session.checkMessage" class="notice">{{ session.checkMessage }}</div>
       <div v-if="result && !result.total" class="qb-empty">该 RSS 没有条目</div>
       <div v-for="item in result?.items" :key="item.key" class="feed-item">
@@ -99,6 +115,9 @@ onUnmounted(() => controller.abort())
             </div>
           </div>
           <div v-if="item.downloadable" class="feed-actions" role="group" aria-label="种子操作">
+            <button v-if="!item.skipped" class="icon-btn" :disabled="loading || session.busy" @click="download(item)"
+              :aria-label="item.downloaded ? '重新下载' : '下载'" :title="item.downloaded ? '重新下载（忽略本应用的下载记录）' : '下载'"
+              v-html="icon(item.downloaded ? 'refresh' : 'download')"></button>
             <button class="icon-btn" :disabled="loading || session.busy" @click="skip(item)"
               :aria-label="item.skipped ? '恢复下载' : '跳过此条'" v-html="icon(item.skipped ? 'undo' : 'circle-slash')"></button>
           </div>

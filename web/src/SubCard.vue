@@ -4,7 +4,7 @@ import { icon, relTime, untilTime } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot } from './session'
 
 const props = defineProps<{ sub: Snapshot['subs'][number]; grid: boolean }>()
-const emit = defineEmits<{ remove: []; edit: []; preview: [] }>()
+const emit = defineEmits<{ existing: []; remove: []; edit: []; preview: [] }>()
 const session = useSession()
 const cover = computed(() => props.sub.meta?.hasCover
   ? './api/cover/' + encodeURIComponent(props.sub.id) + '?v=' + (props.sub.meta.fetchedAt || 0) : '')
@@ -100,6 +100,7 @@ function count(text: string) {
       <span>已见 <strong>{{ sub.seenCount }}</strong></span>
       <span>累计下载 <strong>{{ sub.totalDownloads }}</strong></span>
       <span v-if="sub.lastCheck?.ok">上次新增 <strong>{{ sub.lastCheck.newCount ?? 0 }}</strong> · 提交 <strong>{{ sub.lastCheck.downloaded ?? 0 }}</strong></span>
+      <button class="sub-link" :disabled="session.busy || sub.checking" @click="emit('existing')">补下现有</button>
     </div>
     <div v-if="sub.lastCheck?.ok === false" class="sub-error">{{ sub.lastCheck.error || '检查失败' }}</div>
     <div v-if="sub.needsSeed" class="sub-error amber">首次成功检查只记录现有条目，不会下载历史内容。之后才会自动下载新增匹配项。</div>
