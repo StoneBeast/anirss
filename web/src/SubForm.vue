@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { substituteName } from './download-path'
 import { nextTick, watch, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { fmtDate, fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot, type SubPreset } from './session'
@@ -38,11 +39,7 @@ const series = computed(() => {
   for (const extra of session.data?.extras ?? []) if (extra.seriesName) names.push(extra.seriesName)
   return [...new Set(names)].sort((a, b) => a.localeCompare(b))
 })
-const savePath = computed(() => {
-  const safe = form.name.replace(/[\\/:*?"<>|]+/g, '_').replace(/[\u0000-\u001f]+/g, ' ')
-    .replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120)
-  return directory.value.replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => safe || '${name}')
-})
+const savePath = computed(() => substituteName(directory.value, form.name))
 const layout = computed(() => savePath.value ? '' : library.value?.layout ?? '')
 const pathLabel = ref('')
 watch(() => ({

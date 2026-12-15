@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { substituteName } from './download-path'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { readFileBase64 } from './extras-helpers'
@@ -81,14 +82,6 @@ const sources = computed<ExtraSource[]>(() => {
 const hasIntakeTarget = computed(() => hardlinkEnabled.value && Boolean(libraryId.value || hardlinkDest.value.trim()))
 const intakeStateLabel = computed(() => hasIntakeTarget.value ? '下载后自动入库' : '未启用')
 const showBatchSeasons = computed(() => hasIntakeTarget.value && sources.value.length > 1)
-
-function sanitizePathName(name: string) {
-  return String(name || '').replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').trim()
-}
-function substituteName(tpl: string, name: string) {
-  if (!tpl.includes('${name}')) return tpl
-  return tpl.replaceAll('${name}', sanitizePathName(name))
-}
 
 function buildPathInput() {
   const baseSeason = Math.max(0, Math.min(999, Math.trunc(Number(season.value) || 0)))
