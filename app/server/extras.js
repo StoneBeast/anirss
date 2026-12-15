@@ -569,6 +569,7 @@ class ExtrasService {
     } catch (e) {
       throw badRequest(`种子文件解析失败：${e.message}`, 'BAD_TORRENT');
     }
+    if (!parsed) throw badRequest('种子文件解析失败：缺少有效的 info 字典', 'BAD_TORRENT');
     const fileName = torrentFileName(src.fileName);
     const name = this.extraName(src, fileName);
     return this.submitExtra({

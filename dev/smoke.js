@@ -1599,6 +1599,14 @@ async function main() {
     console.log('✓ 补番：磁力链接提交 / 状态刷新');
 
     // 补番：种子文件（base64 上传）
+    await expectError(
+      () => api('/api/extras/upload', {
+        method: 'POST',
+        body: { fileBase64: Buffer.from('not-a-torrent').toString('base64'), fileName: 'broken.torrent' },
+      }),
+      400,
+      '种子文件解析失败',
+    );
     const fileBuf = torrentFor(99);
     const fileRes = await api('/api/extras/upload', {
       method: 'POST',
