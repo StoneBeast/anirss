@@ -82,6 +82,16 @@ async function test() {
   }
 }
 
+const proxyRevision = ref(0)
+function onImported(qb: boolean, proxy: boolean) {
+  if (proxy) proxyRevision.value++
+  if (!qb || !session.data) return
+  Object.assign(form, draft(session.data.qb))
+  lastTest.value = session.data.qb.lastTest ?? null
+  showPassword.value = false
+  defaultPath.value = status.value = message.value = error.value = ''
+}
+
 function reset() {
   Object.assign(form, draft(props.data.qb))
   message.value = error.value = ''
@@ -243,7 +253,7 @@ async function save() {
       </div>
     </div>
 
-    <ProxySettings :data="data" />
+    <ProxySettings :key="proxyRevision" :data="data" />
 
     <SecuritySettings />
 
@@ -265,7 +275,7 @@ async function save() {
       </div>
     </div>
 
-    <DataLogsCard :data="data" />
+    <DataLogsCard :data="data" @imported="onImported" />
   </div>
 
   <PathForm v-if="adding" :preset="{ id: '', name: 'qB 默认', root: resolvedDefaultPath, layout: '' }" @close="adding = false" />

@@ -816,7 +816,12 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const result = await request<{ ok: boolean; totals?: { paths?: number; subs?: number; extras?: number } }>('import', payload as object)
+      const result = await request<{
+        imported: { qb?: number; proxy?: number }
+        passwordsCleared: { qb: boolean; proxy: boolean }
+        totals: { paths: number; subs: number; extras: number }
+      }>('import', payload as object)
+      if (result.imported.qb) qbLive.value = undefined
       data.value = await request<Snapshot>('state')
       return result
     } finally {

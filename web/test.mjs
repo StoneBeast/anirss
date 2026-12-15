@@ -964,6 +964,8 @@ try {
   await expect(page.getByText(/不是有效的 JSON 文件/)).toBeVisible()
   const modifiedExport = {
     ...exportedObj,
+    qb: { ...exportedObj.qb, username: 'imported-user' },
+    proxy: { ...exportedObj.proxy, username: 'imported-proxy' },
     paths: [...(exportedObj.paths || []), { id: 'p_imported', name: '导入测试库', root: join(dir, 'imported'), layout: '${series}/Season ${season}' }]
   }
   await page.locator('#import-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(modifiedExport)) })
@@ -972,6 +974,10 @@ try {
   await page.locator('#import-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(modifiedExport)) })
   await page.getByRole('dialog').getByRole('button', { name: '覆盖导入' }).click()
   await expect(page.getByText(/已导入：路径/)).toBeVisible()
+  await expect(page.locator('#qb-user')).toHaveValue('imported-user')
+  await expect(page.locator('#proxy-user')).toHaveValue('imported-proxy')
+  await expect(page.locator('#qb-pass')).toHaveValue('')
+  expect((await state()).qb.username).toBe('imported-user')
   await page.locator('.logs-details summary').click()
   await button('刷新日志').click()
   await expect(page.locator('.log-row').first()).toBeVisible()

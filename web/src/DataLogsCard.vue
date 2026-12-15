@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession, type LogEntry, type Snapshot } from './session'
 
+const emit = defineEmits<{ imported: [qb: boolean, proxy: boolean] }>()
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
 const fileInput = ref<HTMLInputElement>()
@@ -56,8 +57,11 @@ async function confirmImport() {
   importDialogError.value = ''
   try {
     const r = await session.importConfig(pendingPayload.value)
+    emit('imported', Boolean(r.imported.qb), Boolean(r.imported.proxy))
+    const cleared = [r.passwordsCleared.qb && 'qBittorrent', r.passwordsCleared.proxy && '网络代理'].filter(Boolean)
     const t = r.totals || {}
     importMessage.value = `已导入：路径 ${t.paths || 0}、追番 ${t.subs || 0}、补番 ${t.extras || 0}`
+    if (cleared.length) importMessage.value += '。' + cleared.join('、') + '目标已变更，旧密码已清除，请重新填写。'
     pendingPayload.value = undefined
     pendingFileName.value = ''
     fetchedLogs.value = undefined
