@@ -119,6 +119,21 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
+  async function refreshMeta(id: string) {
+    const snapshot = data.value
+    if (!snapshot || busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      const { sub } = await request<{ sub: Snapshot['subs'][number] }>('subs/' + encodeURIComponent(id) + '/meta', {})
+      const index = snapshot.subs.findIndex(item => item.id === id)
+      if (index >= 0) snapshot.subs[index] = sub
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '刷新番组信息失败'
+    } finally {
+      busy.value = false
+    }
+  }
   async function saveSub(input: SubInput, original?: Snapshot['subs'][number]) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
@@ -202,6 +217,6 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })

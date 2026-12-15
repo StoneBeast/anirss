@@ -85,6 +85,8 @@ function count(text: string) {
         <button class="switch" :class="{on:sub.enabled}" :disabled="session.busy" :aria-label="sub.enabled ? '暂停' : '启用'"
           @click="session.setEnabled(sub.id, !sub.enabled)"></button>
         <button class="icon-btn" aria-label="预览" title="预览条目" @click="emit('preview')" v-html="icon('eye')"></button>
+        <button v-if="sub.meta?.homeUrl || /bangumiId=\d+/i.test(sub.url)" class="icon-btn" title="刷新封面/番组信息"
+          :disabled="session.busy" @click="session.refreshMeta(sub.id)" v-html="icon('image')"></button>
         <button class="icon-btn" aria-label="编辑" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit')"></button>
       </div>
     </div>

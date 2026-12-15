@@ -60,6 +60,7 @@ const rss = createServer((_req, res) => {
   if (url.pathname === '/Home/Bangumi/4059') {
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     return res.end(`<p class="bangumi-title">星空纪行</p>
+      <div class="bangumi-poster" style="background-image:url(/missing.jpg)"></div>
       <div class="subgroup-text" id="203"><a href="/Home/PublishGroup/70">星空字幕组</a>
       <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=203" class="mikan-rss">RSS</a></div>`)
   }
@@ -222,6 +223,12 @@ try {
   expect(await page.evaluate(() => history.length)).toBe(length)
   await page.reload()
   await title('星空纪行')
+  const refreshed = page.waitForResponse(r => r.url().endsWith('/meta') && r.request().method() === 'POST')
+  await button('刷新封面/番组信息').click()
+  expect((await refreshed).ok()).toBeTruthy()
+  await button('封面视图').click()
+  await expect(page.locator('.tile-cover-empty')).toHaveCount(2)
+  await button('列表视图').click()
   await button('新增追番').click()
   await expect(page.getByLabel('追番名称')).toHaveValue('')
   await button('取消').click()
