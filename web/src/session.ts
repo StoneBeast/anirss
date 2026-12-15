@@ -703,7 +703,9 @@ export const useSession = defineStore('session', () => {
     return request<QbLiveStatus>(
       'qb/status' + (force ? '?force=1' : ''), undefined, 'GET', signal)
   }
+  let qbRevision = 0
   async function loadQbLive(force = false, signal?: AbortSignal) {
+    const revision = ++qbRevision
     const current = data.value
     if (!current?.qb.baseUrl || (!current.qb.verifiedAt && !current.qb.lastTest)) {
       qbLive.value = undefined
@@ -712,9 +714,9 @@ export const useSession = defineStore('session', () => {
     const epoch = authEpoch.value
     try {
       const result = await qbStatus(signal, force)
-      if (epoch === authEpoch.value && !signal?.aborted) qbLive.value = result
+      if (revision === qbRevision && epoch === authEpoch.value && !signal?.aborted) qbLive.value = result
     } catch (e) {
-      if (epoch === authEpoch.value && !signal?.aborted) {
+      if (revision === qbRevision && epoch === authEpoch.value && !signal?.aborted) {
         qbLive.value = { ok: false, error: e instanceof Error ? e.message : '无法连接 qBittorrent', at: Date.now() }
       }
     }

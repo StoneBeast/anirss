@@ -12,13 +12,15 @@ const refreshingExtras = ref(false)
 const controller = new AbortController()
 
 let qbTimer: number | undefined
+function refreshVisible() {
+  if (document.visibilityState === 'visible' && session.auth?.authenticated) {
+    void session.loadQbLive(false, controller.signal)
+  }
+}
 onMounted(() => {
+  document.addEventListener('visibilitychange', refreshVisible, { signal: controller.signal })
   void session.loadQbLive(false, controller.signal)
-  qbTimer = window.setInterval(() => {
-    if (document.visibilityState === 'visible' && session.auth?.authenticated) {
-      void session.loadQbLive(false, controller.signal)
-    }
-  }, 30000)
+  qbTimer = window.setInterval(refreshVisible, 30000)
 })
 onUnmounted(() => {
   clearInterval(qbTimer)

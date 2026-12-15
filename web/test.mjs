@@ -775,6 +775,11 @@ try {
   }
   await page.reload()
   await expect(page.getByText('暂无启用的追番')).toBeVisible()
+  await Promise.all([
+    page.waitForRequest(api + 'state', {timeout: 3000}),
+    page.waitForRequest(api + 'qb/status', {timeout: 3000}),
+    page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  ])
   const hashA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   await page.getByRole('navigation').getByRole('link', { name: '补番' }).click()

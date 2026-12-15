@@ -20,6 +20,7 @@ const pollTimer = window.setInterval(() => {
 }, 12000)
 function onVisible() {
   if (document.visibilityState === 'visible' && session.auth?.authenticated) {
+    void session.pollState()
     session.checkForUpdatesIfDue()
   }
 }
