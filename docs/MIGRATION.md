@@ -77,7 +77,7 @@
 | CFG-001 | 已验收 | qb/test、qb/config、qb/status | Connection | 分别验证测试连接、保存、断线恢复和密码保留 |
 | CFG-002 | 已验收 | proxy/test、proxy | ProxySettings | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
 | CFG-003 | 已验收 | bases、viewLibrary | Library | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
-| CFG-004 | 待迁移 | openPathModal、savePath | — | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
+| CFG-004 | 部分 | openPathModal、savePath | Library、PathForm | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
 | CFG-005 | 待迁移 | add-default-path、set-default-download | — | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
 | CFG-006 | 待迁移 | insert-library-variable、probe-library | — | 插入布局变量并预览，检测目标路径可用性和权限 |
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- CFG-004 · mise exec -- npm test 通过。覆盖新增、重名、编辑回读和删除取消及确认。待验证引用保护。
 
 - SUB-007 · mise exec -- npm test 通过。Chrome 验证非法正则提示、插入 1080p、两条中匹配一条及修改条件清空预览。未核对四种主题截图。
 

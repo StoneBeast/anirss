@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import PathForm from './PathForm.vue'
+import { icon } from '../../app/www/ui.mjs'
+import type { LibraryPath } from './session'
+import { computed, ref } from 'vue'
 import type { Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
+const modal = ref<{ preset?: LibraryPath; removing?: boolean }>()
+function used(id?: string) {
+  return id ? props.data.subs.filter(sub => sub.libraryId === id).length : 0
+}
 const counts = computed(() => {
   const result = new Map<string, number>()
   for (const { baseId } of props.data.subs) {
@@ -26,6 +33,34 @@ const counts = computed(() => {
     </article>
   </section>
   <p v-else>暂无可用站点</p>
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">媒体库预设</div>
+      <button class="btn btn-sm" @click="modal = {}"><span v-html="icon('plus')"></span>新增</button>
+    </div>
+    <div class="card-body">
+      <div v-if="data.paths.length" class="preset-list">
+        <div v-for="p in data.paths" :key="p.id" class="preset-item">
+          <span class="preset-icon green" v-html="icon('folder', 15)"></span>
+          <div class="preset-main">
+            <div class="preset-name">{{ p.name }}
+              <span v-if="p.isDefault" class="chip green">默认下载</span>
+              <span v-if="used(p.id)" class="chip green">{{ used(p.id) }} 个追番</span>
+            </div>
+            <div class="preset-value" :title="p.root || p.path">{{ p.root || p.path }}</div>
+            <div class="preset-meta">存放布局 <code>{{ p.layout || '直接使用目录' }}</code></div>
+            <div v-if="!p.root" class="preset-meta">请编辑并修正旧目录</div>
+          </div>
+          <div class="preset-actions">
+            <button class="icon-btn" title="编辑" @click="modal = { preset: p }" v-html="icon('edit')"></button>
+            <button class="icon-btn danger" title="删除" @click="modal = { preset: p, removing: true }" v-html="icon('trash')"></button>
+          </div>
+        </div>
+      </div>
+      <div v-else class="qb-empty">还没有媒体库预设<br><button class="btn btn-sm" @click="modal = {}">添加第一个</button></div>
+    </div>
+  </div>
+  <PathForm v-if="modal" v-bind="modal" :used="used(modal.preset?.id)" @close="modal = undefined" />
 </template>
 
 <style scoped>

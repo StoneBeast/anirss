@@ -42,7 +42,7 @@ export interface Snapshot {
   proxy: ProxyConfig
   qb: QbConfig & { verifiedAt?: number }
   bases: Site[]
-  paths: { id: string; name: string }[]
+  paths: LibraryPath[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
   extras: { ok: boolean; qb?: { state?: string; progress?: number } }[]
   subs: (SubInput & {
@@ -167,6 +167,22 @@ export const useSession = defineStore('session', () => {
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
   }
+  async function changePath(id: string, input?: PathInput) {
+    if (busy.value || !data.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      await request(id ? 'paths/' + encodeURIComponent(id) : 'paths', input ?? {},
+        !input ? 'DELETE' : id ? 'PUT' : 'POST')
+      try {
+        data.value = await request<Snapshot>('state')
+      } catch {
+        error.value = '媒体库已更新，请刷新列表'
+      }
+    } finally {
+      busy.value = false
+    }
+  }
   function resolveName(url: string, signal: AbortSignal) {
     return request<{ name: string }>('resolve', { url }, 'POST', signal)
   }
@@ -231,6 +247,9 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
+
+export type PathInput = { name: string; root: string; layout: string }
+export type LibraryPath = Partial<PathInput> & { id: string; name: string; path?: string; isDefault?: boolean }
