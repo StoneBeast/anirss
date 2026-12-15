@@ -41,7 +41,7 @@
 | SUB-003 | 有界面 | setSubMode | SubForm | 分别用完整 URL 和站点相对路径保存，重新打开核对来源 |
 | SUB-004 | 有断言 | saveSub | SubForm | 新增后编辑，重新打开核对站点、路径和包含正则 |
 | SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
-| SUB-006 | 部分 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
+| SUB-006 | 有断言 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
 | SUB-007 | 待迁移 | insert-regex、previewSubForm | — | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 待迁移 | subFormHTML、library-fields.mjs | — | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
 | SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-006 · mise exec -- npm test 通过。本地 RSS 自动填入 Demo，手填后切换地址模式再保存仍保留自定义名称。未验证真实站点。
 
 新增记录格式为「编号 · 验证环境 · 命令或手工步骤 · 实际结果 · 提交或 PR」。真实站点、飞牛真机和升级回滚另在迁移清单中记录。
 

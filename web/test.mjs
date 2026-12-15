@@ -151,9 +151,11 @@ try {
   const { base } = await response.json()
   await page.reload()
   await page.locator('.page-actions').getByText('新增追番').click()
-  await page.getByLabel('追番名称').fill('Demo 追番')
+
   await page.getByLabel('订阅来源').selectOption(base.id)
   await page.getByLabel('追番路径').fill('feed')
+  await expect(page.getByLabel('追番名称')).toHaveValue('Demo')
+  await page.getByLabel('追番名称').fill('Demo 追番')
   await expect(page.locator('.url-preview code')).toHaveText(base.url + '/feed')
   await page.getByText('完整 URL').click()
   await expect(page.getByLabel('完整 RSS 地址')).toHaveValue(base.url + '/feed')

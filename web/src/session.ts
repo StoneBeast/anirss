@@ -158,6 +158,9 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
+  function resolveName(url: string, signal: AbortSignal) {
+    return request<{ name: string }>('resolve', { url }, 'POST', signal)
+  }
   function preview(id: string, signal: AbortSignal) {
     return request<{
       total: number
@@ -219,6 +222,6 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })

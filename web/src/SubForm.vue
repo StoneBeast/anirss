@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
@@ -24,6 +24,36 @@ const finalUrl = computed(() => {
   if (/^https?:/i.test(form.path)) return form.path
   return siteUrl.value.replace(/\/+$/, '') + '/' + form.path.replace(/^\/+/, '')
 })
+const customName = ref(!!form.name)
+const hint = ref('')
+const kind = ref('')
+watch([finalUrl, customName], ([url, custom], _, cleanup) => {
+  hint.value = ''
+  if (custom || !/^https?:\/\//i.test(url) || !URL.canParse(url)) return
+  const parsed = new URL(url)
+  if (parsed.pathname === '/' && !parsed.search) return
+  const controller = new AbortController()
+  kind.value = 'loading'
+  hint.value = '正在从追番地址获取名称…'
+  const timer = setTimeout(async () => {
+    try {
+      const { name } = await session.resolveName(url, controller.signal)
+      if (controller.signal.aborted || customName.value) return
+      if (name) form.name = name
+      kind.value = name ? 'ok' : 'warn'
+      hint.value = name ? '已从追番地址获取：' + name : '没有获取到名称，请手动填写'
+    } catch (e) {
+      if (controller.signal.aborted) return
+      kind.value = 'warn'
+      hint.value = '自动获取名称失败：' + (e instanceof Error ? e.message : '请求失败')
+    }
+  }, 550)
+  cleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+}, { immediate: true })
+
 function changeMode(full: boolean) {
   if (full && form.baseId) {
     lastSite.value = form.baseId
@@ -76,7 +106,8 @@ onBeforeUnmount(() => dialog.value?.close())
       <fieldset class="modal-body form" :disabled="session.busy">
         <div class="form-grid">
           <label class="field full"><span class="field-label">追番名称</span>
-            <input class="input" v-model.trim="form.name" autofocus required maxlength="160">
+            <input class="input" v-model.trim="form.name" @input="customName = !!form.name" autofocus required maxlength="160">
+            <span class="field-hint" :class="'hint-' + kind" aria-live="polite">{{ hint }}</span>
           </label>
           <div class="field full">
             <span class="field-label">追番地址</span>
