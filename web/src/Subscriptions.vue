@@ -29,6 +29,12 @@ const session = useSession()
 const props = defineProps<{ data: Snapshot }>()
 const query = ref('')
 const status = ref('all')
+const grid = ref(false)
+try { grid.value = localStorage.getItem('anirss-next.subview') === 'grid' } catch { /* 默认列表 */ }
+function changeView(value: boolean) {
+  grid.value = value
+  try { localStorage.setItem('anirss-next.subview', value ? 'grid' : 'list') } catch { /* 仅本次有效 */ }
+}
 const filters = computed(() => {
   const all = props.data.subs
   return [
@@ -73,6 +79,10 @@ const results = computed(() => {
     </div>
     <div class="toolbar-right">
       <input class="input" v-model="query" type="search" aria-label="搜索追番" placeholder="按名称搜索">
+      <div class="view-switch">
+        <button class="view-btn" :class="{ active: !grid }" :aria-pressed="!grid" title="列表视图" @click="changeView(false)" v-html="icon('list',15)"></button>
+        <button class="view-btn" :class="{ active: grid }" :aria-pressed="grid" title="封面视图" @click="changeView(true)" v-html="icon('grid',15)"></button>
+      </div>
     </div>
   </div>
   <div v-if="!data.subs.length" class="empty">
@@ -90,8 +100,8 @@ const results = computed(() => {
     <h3>没有符合筛选的追番</h3>
     <div class="empty-actions"><button class="btn" @click="query = ''; status = 'all'">查看全部</button></div>
   </div>
-  <div v-else class="sub-list">
-    <SubCard v-for="sub in results" :key="sub.id" :sub="sub" @edit="editor = sub" @preview="preview = sub" />
+  <div v-else :class="grid ? 'sub-grid' : 'sub-list'">
+    <SubCard v-for="sub in results" :key="sub.id" :grid="grid" :sub="sub" @edit="editor = sub" @preview="preview = sub" />
   </div>
 </template>
 

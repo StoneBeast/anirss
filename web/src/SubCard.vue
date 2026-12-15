@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { icon, relTime, untilTime } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot } from './session'
 
-const props = defineProps<{ sub: Snapshot['subs'][number] }>()
+const props = defineProps<{ sub: Snapshot['subs'][number]; grid: boolean }>()
 const emit = defineEmits<{ edit: []; preview: [] }>()
 const session = useSession()
 const cover = computed(() => props.sub.meta?.hasCover
@@ -19,7 +19,41 @@ function count(text: string) {
 </script>
 
 <template>
-  <article class="sub-card" :class="{disabled: !sub.enabled, 'has-error': sub.lastCheck?.ok === false}">
+  <article v-if="grid" class="sub-tile" :title="sub.name" :class="{disabled: !sub.enabled, 'has-error': sub.lastCheck?.ok === false}"
+    @click="emit('preview')">
+    <div class="tile-cover-wrap">
+      <img v-if="cover && cover !== failed" class="tile-cover" :src="cover" alt="" loading="lazy" @error="failed = cover">
+      <div v-else class="tile-cover tile-cover-empty">
+        <i v-html="icon('rss',30)"></i><span>{{ (sub.meta?.title || sub.name).slice(0,10) }}</span>
+      </div>
+      <div class="tile-badges">
+        <span v-if="!sub.enabled" class="badge gray">已暂停</span>
+        <span v-if="sub.checking || sub.queued" class="badge blue">检查中</span>
+        <span v-if="sub.lastCheck?.ok === false" class="badge red">异常</span>
+        <span v-if="sub.needsSeed" class="chip amber">待初始化</span>
+      </div>
+      <div class="tile-actions" @click.stop>
+        <button class="icon-btn tile-toggle" :class="{off: !sub.enabled}" :aria-label="sub.enabled ? '暂停' : '启用'"
+          :disabled="session.busy" @click="session.setEnabled(sub.id,!sub.enabled)" v-html="icon('power',15)"></button>
+        <button class="icon-btn" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit',15)"></button>
+      </div>
+    </div>
+    <div class="tile-body">
+      <div class="tile-name" role="heading" aria-level="2">
+        <button class="preview-title" aria-label="预览">{{ sub.meta?.title || sub.name }}</button>
+      </div>
+      <div v-if="sub.meta?.airWeekday || sub.meta?.episodes || sub.totalDownloads" class="tile-meta">
+        <span v-if="sub.meta?.airWeekday" class="chip"><i v-html="icon('clock')"></i>{{ sub.meta.airWeekday }}</span>
+        <span v-if="sub.meta?.episodes" class="chip">全 {{ sub.meta.episodes }} 话</span>
+        <span v-if="sub.totalDownloads" class="chip"><i v-html="icon('download')"></i>{{ sub.totalDownloads }}</span>
+      </div>
+      <div class="tile-foot">
+        <a v-for="link in links" :key="link.label" :href="link.url" target="_blank" rel="noopener noreferrer" @click.stop>{{ link.label }}</a>
+        <span class="tile-time">{{ sub.lastCheck ? relTime(sub.lastCheck.at) : '尚未检查' }}</span>
+      </div>
+    </div>
+  </article>
+  <article v-else class="sub-card" :class="{disabled: !sub.enabled, 'has-error': sub.lastCheck?.ok === false}">
     <div class="sub-head">
       <div class="sub-status" :class="{ 'has-cover': cover && cover !== failed }">
         <img v-if="cover && cover !== failed" class="sub-cover" :src="cover" alt="" loading="lazy" @error="failed = cover">
@@ -68,4 +102,5 @@ function count(text: string) {
 
 <style scoped>
 i { display:contents }
+.preview-title { color:inherit; font:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:left }
 </style>
