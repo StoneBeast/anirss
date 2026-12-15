@@ -44,7 +44,7 @@
 | SUB-006 | 有断言 | resolveSubName、fillSubExample | SubForm | 示例可填入，解析名称时不覆盖用户手填值 |
 | SUB-007 | 有断言 | insert-regex、previewSubForm | SubForm | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
 | SUB-008 | 有断言 | subFormHTML、library-fields.mjs | SubForm | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
-| SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
+| SUB-009 | 有断言 | collectSubForm | SubForm | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
 | SUB-010 | 待迁移 | delete-sub | — | 确认删除指定追番，取消时列表不变 |
 | SUB-011 | 待迁移 | check-sub、check-all | — | 分别立即检查单条和全部，显示成功、失败及新增数量 |
 | SUB-012 | 有断言 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- SUB-009 · mise exec -- npm test 通过。保存分类与标签后仅修改名称，刷新核对分类、标签、系列和季号。
 
 - SUB-008、CFG-004～006 · mise exec -- npm test 通过。新增默认预设选择、自定义目录变量替换、系列和季号展开、编辑回读及引用删除保护已验证。
 

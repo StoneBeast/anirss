@@ -138,6 +138,7 @@ export const useSession = defineStore('session', () => {
   }
   async function saveSub(input: SubInput & {
     libraryId: string; seriesName: string; librarySeason: number | ''; savePath: string
+    category: string; tags: string
   }, original?: Snapshot['subs'][number]) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true

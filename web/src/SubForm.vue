@@ -15,6 +15,8 @@ const form = reactive(original ? {
   baseId: session.data?.bases[0]?.id ?? '', path: '', name: '', url: '', include: '', exclude: '', intervalMin: 10, maxPerCheck: 5, enabled: true,
   ...preset
 })
+const category = ref(original?.category ?? '')
+const tags = ref(original?.tags ?? '')
 const libraries = computed(() => session.data?.paths.filter(p => p.root) ?? [])
 const libraryId = ref(original ? original.libraryId : libraries.value.find(p => p.isDefault)?.id ?? '')
 const library = computed(() => libraries.value.find(p => p.id === libraryId.value))
@@ -179,7 +181,8 @@ async function save() {
   try {
     await session.saveSub({
       ...form, libraryId: libraryId.value, savePath: savePath.value,
-      librarySeason: season.value, seriesName: seriesName.value
+      librarySeason: season.value, seriesName: seriesName.value,
+      category: category.value, tags: tags.value
     }, original)
     emit('saved')
   } catch (e) {
@@ -278,6 +281,12 @@ onBeforeUnmount(() => dialog.value?.close())
             </div>
             <div class="library-path-preview" aria-live="polite"><div><strong>下载到</strong><code>{{ pathLabel }}</code></div></div>
           </div>
+          <label class="field"><span class="field-label">分类</span>
+            <input class="input" v-model.trim="category" placeholder="例如：anime" maxlength="80">
+          </label>
+          <label class="field"><span class="field-label">标签 <span class="tip">逗号分隔</span></span>
+            <input class="input" v-model.trim="tags" placeholder="rss,1080p" maxlength="120">
+          </label>
           <label class="field"><span class="field-label">检查间隔（分钟）</span>
             <input class="input" v-model.number="form.intervalMin" type="number" min="1" max="1440" required>
           </label>
