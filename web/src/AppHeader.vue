@@ -117,13 +117,17 @@ const entries = [
             <span class="dot" :class="verified ? 'green' : 'amber'"></span>
             {{ !qb?.baseUrl ? '未配置' : verified ? '已验证' : '未验证' }}
           </RouterLink>
-          <button class="btn btn-ghost" :disabled="session.busy" @click="refreshAll">
-            <span v-html="icon('refresh')"></span>刷新数据
+          <button class="btn btn-ghost refresh-data" aria-label="刷新数据" title="刷新数据" :disabled="session.busy" @click="refreshAll">
+            <span v-html="icon('refresh')"></span><span>刷新数据</span>
           </button>
-          <button class="btn btn-ghost" id="check-all-btn" :disabled="session.busy" @click="checkAll">
+          <button v-if="route.path === '/overview' || route.path === '/subs'" class="btn btn-ghost" id="check-all-btn" :disabled="session.busy" @click="checkAll">
             <span v-html="icon('refresh')"></span><span>全部检查</span>
           </button>
-          <button class="btn mobile-exit" :disabled="session.busy" @click="session.sync('logout')">退出登录</button>
+          <button class="btn mobile-exit" aria-label="退出登录" title="退出登录" :disabled="session.busy" @click="session.sync('logout')">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5" />
+            </svg>
+          </button>
         </div>
       </header>
       <section class="view" aria-live="polite">
@@ -147,7 +151,16 @@ const entries = [
 </template>
 
 <style scoped>
-.options { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px }
 .mobile-exit { display:none }
-@media(max-width:900px) {  .topbar-right { flex-wrap:wrap } .mobile-exit { display:inline-flex } }
+@media (max-width:900px) {
+  .topbar-right { flex-wrap:wrap }
+  .mobile-exit { display:inline-flex; width:36px; padding:0 }
+}
+@media (max-width:640px) {
+  .topbar-right { gap:4px }
+  .refresh-data { width:36px; padding:0 }
+  .refresh-data span:last-child, #check-all-btn span:first-child { display:none }
+  #check-all-btn { padding-inline:7px }
+  .status-pill { padding-inline:8px; min-width:0 }
+}
 </style>
