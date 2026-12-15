@@ -567,6 +567,36 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  await testAsync('搜索：部分字幕组失败保留主页结果，同词重试可补全', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.runSearchCore = async (job) => {
+      const result = { subgroups: [{ id: '203', name: '示例' }] };
+      job.groups = [{ bangumiId: '4059', merged: result.subgroups, result }];
+      job.data = { results: [result] };
+    };
+    const base = { id: 'test', url: 'https://example.org' };
+    const search = () => engine.searchJobFor(base, '示例', 4);
+    engine.fetchSubgroupRss = async () => { throw new Error('timeout'); };
+    const first = search();
+    const response = await engine.enrichSearch(first);
+    assert.strictEqual(response.enriched, false);
+    assert.strictEqual(response.timings.rssPartial, true);
+    assert.strictEqual(response.results[0].subgroups[0].countSource, 'home');
+    const retry = search();
+    assert.notStrictEqual(retry, first);
+    engine.fetchSubgroupRss = async () => ({ count: 2, episodes: [1, 2], items: 2 });
+    assert.strictEqual((await engine.enrichSearch(retry)).enriched, true);
+    assert.strictEqual(search(), retry);
+    const partial = engine.searchJobFor(base, '缺页', 4);
+    await partial.core;
+    partial.data.partial = true;
+    await engine.enrichSearch(partial);
+    assert.notStrictEqual(engine.searchJobFor(base, '缺页', 4), partial);
+  });
+
   await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     const { APP_VERSION } = require('../app/server/util');

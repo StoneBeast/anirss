@@ -1763,7 +1763,7 @@ class Engine {
   searchFullView(job) {
     return {
       ...job.data,
-      enriched: true,
+      enriched: job.enriched,
       pending: false,
       phase: 'full',
       timings: { ...job.timings, total: nowMs() - job.t0 },
@@ -1789,15 +1789,13 @@ class Engine {
     work.catch(() => {});
     await raceBudget(work, job.t0 + SEARCH_BUDGET, () => { job.timings.rssPartial = true; });
     job.timings.rss = nowMs() - started;
-    // 超时只当作「这次先这样」：标记未完成，下一次搜索会补上缺的那几个字幕组
     job.enriched = !job.timings.rssPartial;
-    job.at = nowMs(); // 完整结果的缓存有效期从这里算
-    // 搜索页那次被放弃了的话，不要把这半份结果缓存 5 分钟：
-    // 让下一次同词搜索重新走一遍 core（页面多半已进 works 缓存，重搜会立刻补全）。
-    if (job.timings.worksIncomplete && this.searchJobs.get(job.key) === job) {
+    job.at = nowMs();
+    // 保留已经成功的单页缓存，但下次同词搜索必须能重新请求缺失的页面。
+    if ((job.data.partial || !job.enriched) && this.searchJobs.get(job.key) === job) {
       this.searchJobs.delete(job.key);
     }
-    const suffix = job.timings.rssPartial ? '（部分字幕组超时，先返回主页大小）' : '';
+    const suffix = job.timings.rssPartial ? '（部分字幕组统计未完成，先返回主页大小）' : '';
     this.log('info', `搜索「${job.query}」体积统计：${job.timings.rss}ms${suffix}`);
   }
 
@@ -1811,6 +1809,7 @@ class Engine {
       try {
         applySubgroupRss(s, await this.fetchSubgroupRss(job.base.url, g.bangumiId, s.id));
       } catch {
+        job.timings.rssPartial = true;
         s.countSource = s.countSource || 'home';
       }
     }));
@@ -1881,6 +1880,7 @@ class Engine {
     pool.catch(() => {});
     await raceBudget(pool, episodeBudget, () => { job.timings.episodesTruncated = true; });
     job.timings.episodes = nowMs() - tEpisodes;
+    job.timings.pageFailures = pageFailures;
 
     const groups = new Map();
     for (const d of details) {
@@ -1956,6 +1956,7 @@ class Engine {
     const tHome = nowMs();
     const results = await Promise.all(Array.from(groups.values()).map(async (g) => {
       const home = await ensureHome(g.bangumiId);
+      if (!home) job.timings.homeIncomplete = true;
       const homeSubs = (home && home.subgroups) || [];
       const byId = new Map(homeSubs.map((s) => [String(s.id), s]));
       const merged = [];
@@ -2021,6 +2022,7 @@ class Engine {
       baseId: base.id,
       baseName: base.name,
       searchedAt: job.t0,
+      partial: !!(job.timings.worksIncomplete || job.timings.episodesTruncated || job.timings.pageFailures || job.timings.homeIncomplete),
       totalEpisodes: episodes.length,
       results,
     };
