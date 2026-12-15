@@ -1,11 +1,29 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { useSession, type Snapshot, type ProxyInput } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
 const message = ref('')
 const error = ref('')
+const testing = ref(false)
+const settings = ref<HTMLFormElement>()
+const controller = new AbortController()
+onUnmounted(() => controller.abort())
+async function test() {
+  if (testing.value || session.busy || !settings.value?.reportValidity()) return
+  testing.value = true
+  message.value = error.value = ''
+  try {
+    const result = await session.testProxy(payload(), controller.signal)
+    if (result.ok) message.value = `蜜柑访问成功 · HTTP ${result.status} · ${result.durationMs} ms`
+    else error.value = '访问失败，请检查代理地址、认证信息和直连规则'
+  } catch {
+    error.value = '无法完成测试，请检查网络后重试'
+  } finally {
+    testing.value = false
+  }
+}
 function draft() {
   const { enabled, type, host, port, username, noProxy, skipTlsVerify } = props.data.proxy
   return { enabled, type, host, port: port || '', username, noProxy, skipTlsVerify,
@@ -33,8 +51,8 @@ async function save() {
 
 <template>
   <h1>网络代理</h1>
-  <form @submit.prevent="save" @input="message = error = ''">
-    <fieldset :disabled="session.busy">
+  <form ref="settings" @submit.prevent="save" @input="message = error = ''">
+    <fieldset :disabled="session.busy || testing">
       <label><input type="checkbox" v-model="form.enabled">启用网络代理</label>
       <p>qBittorrent Web API 始终直连。</p>
       <label>代理类型
@@ -56,8 +74,10 @@ async function save() {
       </template>
       <label>直连地址（逗号分隔）<input v-model.trim="form.noProxy" maxlength="2000" placeholder="localhost, 127.0.0.1, .lan"></label>
       <label v-if="form.type === 'https'"><input type="checkbox" v-model="form.skipTlsVerify">跳过代理证书校验（不安全）</label>
+      <p>测试使用当前表单访问 mikanime.tv，不保存设置。关闭代理或匹配直连规则时直接访问。</p>
       <div class="row">
         <button>保存代理</button>
+        <button type="button" class="secondary" @click="test">{{ testing ? '测试中…' : '测试访问' }}</button>
         <button type="button" class="secondary" @click="reset">还原</button>
       </div>
     </fieldset>

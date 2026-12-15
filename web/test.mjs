@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -29,6 +30,27 @@ const qb = createServer(async (req, res) => {
 })
 qb.listen(0, '127.0.0.1')
 await once(qb, 'listening')
+// Loopback fixtures answer locally without forwarding any traffic.
+const proxySecret = randomUUID()
+const httpProxy = createServer((req, res) => {
+  const auth = 'Basic ' + Buffer.from('proxy-user:' + proxySecret).toString('base64')
+  if (req.headers['proxy-authorization'] !== auth) return res.writeHead(407).end()
+  res.end('ok')
+})
+const socks = createTcpServer(socket => {
+  socket.on('error', () => socket.destroy())
+  socket.once('data', () => {
+    socket.write(Buffer.from([5, 0]))
+    socket.once('data', () => {
+      socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]))
+      socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'))
+    })
+  })
+})
+for (const fixture of [httpProxy, socks]) {
+  fixture.listen(0, '127.0.0.1')
+  await once(fixture, 'listening')
+}
 const rss = createServer((_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
   if (url.pathname === '/Home/Search') {
@@ -239,16 +261,33 @@ try {
   await button('保存代理').click()
   await expect(page.locator('input:invalid')).toHaveCount(2)
   await page.getByLabel('代理主机').fill('127.0.0.1')
-  await page.getByLabel('代理端口').fill(String(rss.address().port))
+  await page.route(api + 'proxy/test', route => {
+    const body = route.request().postDataJSON()
+    return route.continue({ postData: JSON.stringify({ ...body, url: 'http://proxy-test.invalid/' }) })
+  })
+  const testProxy = async () => {
+    await button('测试访问').click()
+    await expect(page.getByRole('status')).toContainText('HTTP 200')
+  }
+  await page.getByLabel('代理端口').fill(String(httpProxy.address().port))
   await page.getByLabel('代理用户名').fill('proxy-user')
-  await secret.fill(randomUUID())
+  await secret.fill(proxySecret)
+  await testProxy()
   await saveProxy()
   await expect(enabled).toBeChecked()
   await page.getByLabel('直连地址').fill('localhost, .lan')
   await saveProxy()
   await expect(page.getByLabel('直连地址')).toHaveValue('localhost, .lan')
   await expect(page.getByLabel('清除已存代理密码')).toBeVisible()
+  await testProxy()
+  await page.getByLabel('清除已存代理密码').check()
+  await button('测试访问').click()
+  await expect(page.getByRole('alert')).toContainText('访问失败')
+  expect((await page.locator('body').innerText()).includes(proxySecret)).toBeFalsy()
+  await button('还原').click()
   await protocol.selectOption('socks5')
+  await page.getByLabel('代理端口').fill(String(socks.address().port))
+  await testProxy()
   await saveProxy('代理目标已变更，旧密码已清除')
   await expect(protocol).toHaveValue('socks5')
   await expect(page.getByLabel('清除已存代理密码')).toHaveCount(0)
@@ -259,13 +298,15 @@ try {
   await title('登录 AniRSS')
   await page.reload()
   await title('登录 AniRSS')
-  console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, qB config/test/reconnect, logout')
+  console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, qB config/test/reconnect, HTTP/SOCKS5 proxy, logout')
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())
   throw error
 } finally {
   rss.close()
   qb.close()
+  httpProxy.close()
+  socks.close()
   await browser?.close()
   await server?.close()
   if (backend.exitCode === null) {

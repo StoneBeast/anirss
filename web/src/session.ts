@@ -181,5 +181,11 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb, testQb, qbStatus, saveProxy }
+  function testProxy(input: ProxyInput, signal: AbortSignal) {
+    return request<{ ok: boolean; status: number; durationMs: number }>('proxy/test', {
+      ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
+    }, 'POST', signal)
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search,
+    saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
