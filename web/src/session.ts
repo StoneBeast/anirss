@@ -167,6 +167,10 @@ export const useSession = defineStore('session', () => {
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
   }
+  function probeLibrary(root: string) {
+    return request<{ probe: { exists: boolean; writable: boolean; message: string } }>(
+      'hardlink/probe?path=' + encodeURIComponent(root))
+  }
   async function setDefaultPath(libraryId: string) {
     if (busy.value || !data.value) return
     busy.value = true
@@ -260,7 +264,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 

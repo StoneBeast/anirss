@@ -16,6 +16,14 @@ const form = reactive({
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => dialog.value?.close())
 
+const layout = ref<HTMLInputElement>()
+function insert(value: string) {
+  const input = layout.value
+  if (!input) return
+  input.setRangeText(value, input.selectionStart ?? 0, input.selectionEnd ?? 0, 'end')
+  form.layout = input.value
+  input.focus()
+}
 async function submit() {
   error.value = ''
   try {
@@ -44,9 +52,13 @@ async function submit() {
             <input class="input mono" id="path-root" v-model.trim="form.root" required placeholder="/vol1/media/动画" spellcheck="false">
           </label>
           <label class="media-field"><span>存放布局</span>
-            <input class="input mono" id="path-layout" v-model="form.layout" spellcheck="false">
+            <input class="input mono" ref="layout" id="path-layout" v-model="form.layout" spellcheck="false">
             <small>相对于目录的路径。留空时直接使用上方目录。</small>
           </label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" @click="insert('${series}')">插入系列目录名</button>
+            <button type="button" class="btn btn-sm" @click="insert('${season}')">插入季号</button>
+          </div>
           <div v-if="used" class="field-hint">有 {{ used }} 个追番引用此预设，修改会用于之后提交的下载。</div>
         </template>
         <div v-if="error" class="notice red" role="alert">{{ error }}</div>

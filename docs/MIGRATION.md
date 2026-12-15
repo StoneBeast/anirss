@@ -79,7 +79,7 @@
 | CFG-003 | 已验收 | bases、viewLibrary | Library | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
 | CFG-004 | 部分 | openPathModal、savePath | Library、PathForm | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
 | CFG-005 | 部分 | add-default-path、set-default-download | Connection、Library | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
-| CFG-006 | 待迁移 | insert-library-variable、probe-library | — | 插入布局变量并预览，检测目标路径可用性和权限 |
+| CFG-006 | 部分 | insert-library-variable、probe-library | PathForm、Library | 插入布局变量并预览，检测目标路径可用性和权限 |
 
 ## 补番与字幕库
 
@@ -114,6 +114,8 @@
 | OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- CFG-006 · mise exec -- npm test 通过。测试布局光标插入、可写临时目录及不存在的目录。追番展开预览见 SUB-008，未验证飞牛权限。
 
 - CFG-005 · mise exec -- npm test 通过。验证模拟下载器默认路径预填、重复入口隐藏、设为默认、切换、重载和取消。待验证新追番。
 

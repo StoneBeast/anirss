@@ -7,6 +7,22 @@ import type { Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
+const checks = ref(new Map<string, string>())
+const pending = ref(new Set<string>())
+async function check(root: string) {
+  if (pending.value.has(root)) return
+  pending.value.add(root)
+  checks.value.set(root, '检查中…')
+  try {
+    const { probe } = await session.probeLibrary(root)
+    const label = !probe.exists ? '根目录不存在或不可访问' : probe.writable ? '根目录可写' : '根目录不可写'
+    checks.value.set(root, label + ' · ' + probe.message)
+  } catch (e) {
+    checks.value.set(root, e instanceof Error ? e.message : '检测失败，请重试')
+  } finally {
+    pending.value.delete(root)
+  }
+}
 const modal = ref<{ preset?: LibraryPath; removing?: boolean }>()
 function used(id?: string) {
   return id ? props.data.subs.filter(sub => sub.libraryId === id).length : 0
@@ -51,11 +67,14 @@ const counts = computed(() => {
             <div class="preset-value" :title="p.root || p.path">{{ p.root || p.path }}</div>
             <div class="preset-meta">存放布局 <code>{{ p.layout || '直接使用目录' }}</code></div>
             <div v-if="!p.root" class="preset-meta">请编辑并修正旧目录</div>
+            <div v-else class="preset-meta" aria-live="polite">{{ checks.get(p.root) }}</div>
           </div>
           <div class="preset-actions">
             <button v-if="p.root" class="icon-btn" :disabled="session.busy"
               :title="p.isDefault ? '取消默认下载目录' : '设为默认下载目录'"
               @click="session.setDefaultPath(p.isDefault ? '' : p.id)" v-html="icon('bookmark')"></button>
+            <button v-if="p.root" class="icon-btn" title="检查媒体库目录" :disabled="pending.has(p.root)"
+              @click="check(p.root)" v-html="icon('search')"></button>
             <button class="icon-btn" title="编辑" @click="modal = { preset: p }" v-html="icon('edit')"></button>
             <button class="icon-btn danger" title="删除" @click="modal = { preset: p, removing: true }" v-html="icon('trash')"></button>
           </div>
