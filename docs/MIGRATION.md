@@ -1,0 +1,118 @@
+# AniRSS Next 功能迁移对照表
+
+基线为正式版 1.16.2（dde2db7）与 Next 首包 2.0.1（445ce12）。本表追踪用户可操作的功能。[迁移清单](NEXT-TODO.md) 管理优先级、真机验收和发布。共享服务端有接口，不代表 Next 已有操作入口。
+
+## 如何使用
+
+- 每次按编号选取范围，先查旧版入口与[接口实现](../app/server/index.js)，再核对 [Next 路由](../web/src/main.ts) 和[请求实现](../web/src/session.ts)。旧版函数默认位于 [app.js](../app/www/app.js)，接口路径省略 `/api/`。
+- **有断言** 表示 [Chrome 测试](../web/test.mjs) 已对该行核心行为做断言。**有界面** 表示源码已有入口，仍需补验。**部分** 表示缺少该行中的部分行为。**待迁移** 表示未找到对应入口。**待核对** 表示还要确认旧版行为或适用范围。
+- 状态来自源码盘点。本次未重跑浏览器。只有按[开发约定](../AGENTS.md)验证后，才可改为 **已验收**，同时在表后记录编号、命令、结果和提交或 PR。保留已有编号，拆项可加后缀。旧版行为如需取消，记录用户确认的取舍。
+- 下表 Next 列使用 `web/src` 下的组件名，省略 `.vue`。破坏性操作只用临时数据和模拟服务验证。
+
+## 账号与安全
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| AUTH-001 | 有断言 | auth/setup、login、logout | App | 两次密码不一致时阻止初始化，创建后能退出、登录，刷新保持会话 |
+| AUTH-002 | 部分 | handleSessionLost | session.ts | 登录过期时清除业务视图，重新登录后不显示上一会话的数据 |
+| AUTH-003 | 待迁移 | auth/password | — | 验证旧密码，修改后验证新旧密码和恢复码提示 |
+| AUTH-004 | 待迁移 | auth/recovery-code、recover | — | 生成和更换恢复码，验证旧码失效及凭码重置流程 |
+| AUTH-005 | 待迁移 | auth/security、bypass | — | 保存免密范围，核对当前 IP、匹配与不匹配访问及退出后重新进入 |
+| AUTH-006 | 待迁移 | auth/logout-all | — | 两个独立会话中执行全部退出，核对两端访问结果 |
+
+## 导航、总览与外观
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| UI-001 | 有断言 | onRoute | main.ts | 从总览进入下载记录，浏览器后退和前进均回到正确页面 |
+| UI-002 | 有断言 | toggle-theme | AppHeader | 切换深浅色后刷新，主题保持 |
+| UI-003 | 待迁移 | set-appearance | — | 切换漫画与经典外观，核对与深浅色组合的保存行为 |
+| UI-004 | 有界面 | viewOverview | Overview | 核对四项统计、最近下载、即将检查的排序、数量和空态 |
+| UI-005 | 待迁移 | qbCardHTML、overviewExtras | — | 总览区分下载器未配置、离线和在线，展示补番进度 |
+| UI-006 | 部分 | refresh、startPolling | App、session.ts | 手动刷新后数据更新，补齐按需轮询，离开页面停止无关请求 |
+| UI-007 | 部分 | captureViewDraft、restoreViewDraft | Subscriptions | 刷新保留草稿和焦点，关闭弹层不增加历史，窄屏和键盘均能操作 |
+
+## 追番与 RSS
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| SUB-001 | 有断言 | viewSubs、toggle-sub | Subscriptions | 按名称和启停状态筛选，切换状态后刷新仍正确 |
+| SUB-002 | 待迁移 | sub-view、refresh-meta | — | 切换封面与列表，刷新元数据，封面缺失时仍能操作 |
+| SUB-003 | 有界面 | setSubMode | SubForm | 分别用完整 URL 和站点相对路径保存，重新打开核对来源 |
+| SUB-004 | 有断言 | saveSub | SubForm | 新增后编辑，重新打开核对站点、路径和包含正则 |
+| SUB-005 | 有界面 | collectSubForm | SubForm | 回读排除正则、检查间隔、单次上限和启用状态，核对边界值 |
+| SUB-006 | 待迁移 | resolveSubName、fillSubExample | — | 示例可填入，解析名称时不覆盖用户手填值 |
+| SUB-007 | 待迁移 | insert-regex、previewSubForm | — | 插入正则片段，保存前预览匹配结果，非法表达式给出提示 |
+| SUB-008 | 待迁移 | subFormHTML、library-fields.mjs | — | 选择默认或指定下载目录，预览系列目录和季号，回读媒体库设置 |
+| SUB-009 | 待迁移 | collectSubForm | — | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
+| SUB-010 | 待迁移 | delete-sub | — | 确认删除指定追番，取消时列表不变 |
+| SUB-011 | 待迁移 | check-sub、check-all | — | 分别立即检查单条和全部，显示成功、失败及新增数量 |
+| SUB-012 | 有断言 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
+| SUB-013 | 待迁移 | renderDrawer、skip-item | — | 刷新条目，逐集跳过和恢复，重新打开核对状态 |
+| SUB-014 | 待迁移 | download-item、download-existing | — | 区分单集提交和批量补下现有匹配，核对确认、去重及失败反馈 |
+| SUB-015 | 待核对 | subs/:id/reset | — | 先确认旧界面是否开放重置，再验证已见记录变更范围和重复下载风险 |
+
+## 蜜柑搜索
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| SEARCH-001 | 有断言 | runSearch、pickSubgroup | BangumiSearch | 模拟站点选字幕组，预填名称、站点和带字幕组 ID 的 RSS 路径 |
+| SEARCH-002 | 部分 | searchResultsHTML、subgroupSizeText | BangumiSearch | 现有请求仅取 core，补验第二阶段集数、体积区间、合集和超时降级 |
+| SEARCH-003 | 待迁移 | rememberSearch、clearSearchHistory | — | 复用搜索历史并清空，重开后核对 |
+
+## 下载记录
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| DL-001 | 有界面 | viewDownloads | Downloads | 核对标题、状态、时间和空列表 |
+| DL-002 | 待迁移 | filter-download、downloadCardHTML | — | 按状态筛选，查看失败详情并恢复全量列表 |
+| DL-003 | 待迁移 | retry-download | — | 重试失败条目并核对模拟下载器接收次数 |
+| DL-004 | 待迁移 | allow-redownload | — | 允许重新下载后在下次检查提交，其他记录仍去重 |
+| DL-005 | 待迁移 | clear-downloads | — | 确认前提示去重影响，清空历史不删除下载器任务 |
+
+## 连接、站点与预设
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| CFG-001 | 待迁移 | qb/test、qb/config、qb/status | — | 分别验证测试连接、保存、断线恢复和密码保留 |
+| CFG-002 | 待迁移 | proxy/test、proxy | — | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
+| CFG-003 | 待核对 | bases、viewLibrary | — | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
+| CFG-004 | 待迁移 | openPathModal、savePath | — | 创建、编辑、删除预设，检查重名及已被引用时的处理 |
+| CFG-005 | 待迁移 | add-default-path、set-default-download | — | 从下载器默认路径创建预设，更换默认目录后核对新任务 |
+| CFG-006 | 待迁移 | insert-library-variable、probe-library | — | 插入布局变量并预览，检测目标路径可用性和权限 |
+
+## 补番与字幕库
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| EX-001 | 待迁移 | extraFormHTML、submitExtras | — | 提交单条和批量磁力链接，逐项显示结果 |
+| EX-002 | 待迁移 | extras/upload | — | 上传种子，拒绝无效文件，失败后可重试 |
+| EX-003 | 待迁移 | extras/preview-paths | — | 切换预设，核对批量任务的下载位置与入库目标 |
+| EX-004 | 待迁移 | openExtraRecords、extras/status | — | 区分进行中和历史任务，刷新进度、速度、预计时间与失败状态 |
+| EX-005 | 待迁移 | extra-copy、deleteExtra | — | 复制来源，分别验证仅删记录和同时删除下载器任务的确认范围 |
+| EX-006 | 待迁移 | hardlink、hardlink/probe | — | 保存全局入库设置，探测目标，跨文件系统时显示失败原因 |
+| EX-007 | 待迁移 | editExtraHardlink、linkExtraNow | — | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
+| EX-008 | 待迁移 | extraSubsUpload、extraSubsFetch | — | 分别上传和通过链接获取字幕、字体及压缩包，核对中文文件名 |
+| EX-009 | 待迁移 | renderExtraSubsModal | — | 查看字幕库，单项删除及清空只影响选中任务 |
+
+## 本地媒体库整理
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| MEDIA-001 | 待迁移 | media-directory-picker.mjs | — | 浏览授权目录和返回上级，越界路径被拒绝 |
+| MEDIA-002 | 待迁移 | media-library/resolve | — | 解析本地来源，核对剧名、季号和目标布局 |
+| MEDIA-003 | 待迁移 | media-library.mjs | — | 预览文件树与冲突，确认后执行入库，取消不写文件 |
+| MEDIA-004 | 待迁移 | media-library/subtitles | — | 预览字幕配对，核对多版本、未匹配项和实际导入结果 |
+| MEDIA-005 | 待迁移 | media-library/rename | — | 分别预览集号和正则重命名，测试捕获组、重名冲突及取消 |
+
+## 维护与诊断
+
+| 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
+| --- | --- | --- | --- | --- |
+| OPS-001 | 待迁移 | export、importConfigFile | — | 用隔离配置导出再导入，核对敏感字段处理和无效文件错误 |
+| OPS-002 | 待迁移 | logs | — | 查看运行日志，验证空态、刷新和敏感信息遮蔽 |
+| OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
+
+## 验收记录
+
+新增记录格式为「编号 · 验证环境 · 命令或手工步骤 · 实际结果 · 提交或 PR」。真实站点、飞牛真机和升级回滚另在迁移清单中记录。
