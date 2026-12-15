@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, toRefs, watch } from 'vue'
 import { icon } from '../../app/www/ui.mjs'
-import { readFileBase64 } from './extras-helpers'
+import { newExtraDraft, readFileBase64 } from './extras-helpers'
 import { useSession, type ExtraPreviewEntry, type Snapshot } from './session'
 
 interface ExtraSource {
@@ -32,25 +33,23 @@ const seriesList = computed(() => {
 })
 const mirrorMode = computed(() => props.data.hardlink?.mode === 'mirror')
 
-const magnetsText = ref('')
-const selectedFiles = ref<File[]>([])
-const taskName = ref('')
-const downloadLibraryId = ref(defaultDownloadId.value)
-const savePath = ref('')
-const downloadFolder = ref('')
-const category = ref('')
-const tags = ref('')
-const paused = ref(false)
+const restored = session.extraDraft
+session.extraDraft = null
+const draft = reactive(restored ?? newExtraDraft(defaultDownloadId.value, props.data.hardlink?.defaultDest || ''))
+const {
+  magnetsText, selectedFiles, taskName, downloadLibraryId, savePath, downloadFolder,
+  category, tags, paused, hardlinkEnabled, libraryId, seriesName, season, batchSeasons,
+  hardlinkDest, rename, voffset, soffset
+} = toRefs(draft)
 
-const hardlinkEnabled = ref(true)
-const libraryId = ref('')
-const seriesName = ref('')
-const season = ref<number | string>(1)
-const batchSeasons = ref<Record<string, string>>({})
-const hardlinkDest = ref(props.data.hardlink?.defaultDest || '')
-const rename = ref(false)
-const voffset = ref<number | string>(0)
-const soffset = ref<number | string>('')
+const dirty = ref(Boolean(restored))
+let submitted = false
+onBeforeRouteLeave(() => !submitting.value)
+onBeforeUnmount(() => {
+  if (submitted || !dirty.value || !session.data || !session.auth?.authenticated) return
+  draft.sections = Array.from(dialog.value?.querySelectorAll('details[open]') ?? [], el => el.id)
+  session.extraDraft = draft
+})
 
 const previewEntries = ref<ExtraPreviewEntry[]>([])
 const previewLoading = ref(false)
@@ -141,6 +140,12 @@ watch(
 )
 
 onMounted(() => {
+  if (restored) {
+    for (const section of dialog.value?.querySelectorAll('details') ?? []) {
+      section.open = draft.sections.includes(section.id)
+    }
+    restoreFiles()
+  }
   dialog.value?.showModal()
   schedulePreview()
 })
@@ -149,6 +154,13 @@ onUnmounted(() => {
   clearTimeout(previewTimer)
   previewController?.abort()
 })
+
+function restoreFiles() {
+  if (!fileInput.value) return
+  const transfer = new DataTransfer()
+  for (const file of selectedFiles.value) transfer.items.add(file)
+  fileInput.value.files = transfer.files
+}
 
 function onFilesChanged(event: Event) {
   const input = event.target as HTMLInputElement
@@ -235,6 +247,7 @@ async function submit() {
     await session.sync()
     if (okCount > 0) await session.refreshExtrasStatus().catch(() => undefined)
     if (!errors.length) {
+      submitted = true
       emit('submitted', `已提交 ${okCount} 个补番任务`)
       return
     }
@@ -247,11 +260,7 @@ async function submit() {
       }
       magnetsText.value = failed.flatMap(({ source }) => source.magnet ? [source.magnet] : []).join('\n')
       selectedFiles.value = failed.flatMap(({ source }) => source.file ? [source.file] : [])
-      if (fileInput.value) {
-        const transfer = new DataTransfer()
-        for (const file of selectedFiles.value) transfer.items.add(file)
-        fileInput.value.files = transfer.files
-      }
+      restoreFiles()
     }
     submitError.value = `有 ${errors.length} 个失败：${errors.slice(0, 3).join('；')}`
   } catch (e) {
@@ -263,9 +272,9 @@ async function submit() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="modal extra-modal extra-compose" aria-labelledby="extra-compose-title"
+  <dialog :data-restored="restored ? true : undefined" ref="dialog" class="modal extra-modal extra-compose" aria-labelledby="extra-compose-title"
     @cancel.prevent="!submitting && emit('close')">
-    <form id="extra-form" autocomplete="off" @submit.prevent="submit">
+    <form id="extra-form" @input="dirty = true" @change="dirty = true" autocomplete="off" @submit.prevent="submit">
       <div class="modal-head">
         <h2 class="modal-title" id="extra-compose-title">新增补番</h2>
         <button class="icon-btn modal-close" type="button" aria-label="关闭" :disabled="submitting"

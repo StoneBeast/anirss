@@ -1,3 +1,4 @@
+import type { newExtraDraft } from './extras-helpers'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
@@ -216,6 +217,7 @@ export const useSession = defineStore('session', () => {
   const updateChecking = ref(false)
   const updateResult = ref<UpdateResult>()
   const qbLive = ref<QbLiveStatus>()
+  const extraDraft = ref<ReturnType<typeof newExtraDraft> | null>(null)
   const subDraft = ref<SubDraft | null>(null)
   const dismissedUpdate = ref('')
   try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
@@ -239,6 +241,7 @@ export const useSession = defineStore('session', () => {
     updateChecking.value = false
     updateResult.value = undefined
     qbLive.value = undefined
+    extraDraft.value = null
     subDraft.value = null
     stateEtag = ''
   }
@@ -865,7 +868,7 @@ export const useSession = defineStore('session', () => {
     dismissedUpdate.value = version
     try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
   }
-  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, subDraft, dismissedUpdate, sync, pollState, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, extraDraft, subDraft, dismissedUpdate, sync, pollState, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, loadQbLive, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder,
     previewExtraPaths, submitExtraItem, refreshExtrasStatus, deleteExtra, saveHardlinkConfig, updateExtraHardlink, linkExtraNow, uploadExtraSubs, fetchExtraSubs, deleteExtraSubs }
 })

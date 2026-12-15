@@ -86,3 +86,27 @@ export function readFileBase64(file: File): Promise<string> {
     reader.readAsDataURL(file)
   })
 }
+
+export function newExtraDraft(downloadLibraryId: string, hardlinkDest: string) {
+  return {
+    magnetsText: '',
+    selectedFiles: [] as File[],
+    taskName: '',
+    downloadLibraryId,
+    savePath: '',
+    downloadFolder: '',
+    category: '',
+    tags: '',
+    paused: false,
+    hardlinkEnabled: true,
+    libraryId: '',
+    seriesName: '',
+    season: 1 as number | string,
+    batchSeasons: {} as Record<string, string>,
+    hardlinkDest,
+    rename: false,
+    voffset: 0 as number | string,
+    soffset: '' as number | string,
+    sections: [] as string[]
+  }
+}
