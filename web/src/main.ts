@@ -6,6 +6,7 @@ import Subscriptions from './Subscriptions.vue'
 import Overview from './Overview.vue'
 import Downloads from './Downloads.vue'
 import Connection from './Connection.vue'
+import ProxySettings from './ProxySettings.vue'
 import './style.css'
 
 const router = createRouter({
@@ -15,6 +16,7 @@ const router = createRouter({
     { path: '/subs', component: Subscriptions },
     { path: '/downloads', component: Downloads },
     { path: '/connection', component: Connection },
+    { path: '/proxy', component: ProxySettings },
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]
 })

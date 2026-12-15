@@ -27,7 +27,19 @@ interface QbConfig {
   hasPassword: boolean
 }
 export type QbInput = Omit<QbConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
+interface ProxyConfig {
+  enabled: boolean
+  type: 'http' | 'https' | 'socks5'
+  host: string
+  port: number
+  username: string
+  hasPassword: boolean
+  noProxy: string
+  skipTlsVerify: boolean
+}
+export type ProxyInput = Omit<ProxyConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
 export interface Snapshot {
+  proxy: ProxyConfig
   qb: QbConfig
   bases: Site[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
@@ -158,5 +170,16 @@ export const useSession = defineStore('session', () => {
     return request<{ ok: true; version: string } | { ok: false; error: string }>(
       'qb/status?force=1', undefined, 'GET', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb, testQb, qbStatus }
+  async function saveProxy(input: ProxyInput) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const { proxy } = await request<{ proxy: ProxyConfig & { passwordCleared: boolean } }>('proxy', input, 'PUT')
+      data.value.proxy = proxy
+      return proxy
+    } finally {
+      busy.value = false
+    }
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb, testQb, qbStatus, saveProxy }
 })
