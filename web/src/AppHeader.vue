@@ -49,6 +49,7 @@ const entries = [
   ['subs', '追番', 'nav-subs', 'manga-subs'],
   ['extras', '补番', 'nav-extras', 'manga-extras'],
   ['downloads', '下载记录', 'nav-downloads', 'manga-downloads'],
+  ['media-library', '管理媒体库', 'nav-library', 'manga-media-library'],
   ['library', '站点与媒体库', 'server', 'manga-library'],
   ['connection', '设置', 'nav-settings', 'manga-settings']
 ]

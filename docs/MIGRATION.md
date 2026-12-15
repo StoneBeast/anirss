@@ -99,11 +99,11 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| MEDIA-001 | 待迁移 | media-directory-picker.mjs | — | 浏览授权目录和返回上级，越界路径被拒绝 |
-| MEDIA-002 | 待迁移 | media-library/resolve | — | 解析本地来源，核对剧名、季号和目标布局 |
-| MEDIA-003 | 待迁移 | media-library.mjs | — | 预览文件树与冲突，确认后执行入库，取消不写文件 |
-| MEDIA-004 | 待迁移 | media-library/subtitles | — | 预览字幕配对，核对多版本、未匹配项和实际导入结果 |
-| MEDIA-005 | 待迁移 | media-library/rename | — | 分别预览集号和正则重命名，测试捕获组、重名冲突及取消 |
+| MEDIA-001 | 有断言 | media-directory-picker.mjs | MediaDirectoryPicker | 浏览授权目录和返回上级，越界路径被拒绝 |
+| MEDIA-002 | 有断言 | media-library/resolve | MediaLibrary | 解析本地来源，核对剧名、季号和目标布局 |
+| MEDIA-003 | 有断言 | media-library.mjs | MediaLibrary | 预览文件树与冲突，确认后执行入库，取消不写文件 |
+| MEDIA-004 | 有断言 | media-library/subtitles | MediaToolsPanel | 预览字幕配对，核对多版本、未匹配项和实际导入结果 |
+| MEDIA-005 | 有断言 | media-library/rename | MediaToolsPanel | 分别预览集号和正则重命名，测试捕获组、重名冲突及取消 |
 
 ## 维护与诊断
 
@@ -114,6 +114,8 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- MEDIA-001～005 · mise exec -- npm test 通过。临时目录验证目录选择器（无效起始目录降级、进入子目录、返回上级与选中）、预设布局解析、本地入库预览未确认不写盘与确认硬链接、多版本与未匹配字幕配对导入，以及集号预览不写盘与正则语法校验/捕获组实时预览重命名。未验证 fnOS 授权目录边界。
 
 - EX-006～009 · mise exec -- npm test 通过。验证全局入库设置保存回读与目标目录权限探测、单任务入库规则编辑、手动硬链接创建实际目标文件及重复执行跳过已有文件，以及外挂字幕中文名上传、链接抓取、单项删除与清空仅影响选中任务。
 

@@ -815,6 +815,79 @@ try {
   await expect(page.locator('#overview-qb-card')).toContainText('连接超时')
   failQbStatus = false
 
+  // MEDIA-001～005：本地媒体库整理工具
+  const mediaSrc = join(dir, 'media-src')
+  const mediaDest = join(dir, 'media-dest')
+  await mkdir(mediaSrc, { recursive: true })
+  await mkdir(mediaDest, { recursive: true })
+  await writeFile(join(mediaSrc, 'Show - 01.mkv'), 'ep1-video')
+  await writeFile(join(mediaSrc, 'Show - 02.mkv'), 'ep2-video')
+  await page.getByRole('navigation').getByRole('link', { name: '管理媒体库' }).click()
+  await title('管理媒体库')
+  // MEDIA-001：目录选择器（无效起始目录降级 + 进入子目录 + 返回上级 + 选中）
+  await page.locator('#media-source').fill(join(dir, 'missing-folder'))
+  await page.getByRole('button', { name: '浏览源目录' }).click()
+  await expect(page.getByRole('dialog')).toContainText('已返回')
+  await button('取消').click()
+  await page.locator('#media-source').fill(dir)
+  await page.getByRole('button', { name: '浏览源目录' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'media-src' }).click()
+  await expect(page.locator('.media-picker-location p')).toContainText('media-src')
+  await page.getByRole('dialog').getByRole('button', { name: '上一级' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'media-src' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '选择当前目录' }).click()
+  await expect(page.locator('#media-source')).toHaveValue(mediaSrc)
+  // MEDIA-002：媒体库预设解析目录结构
+  await page.locator('#media-library-selected').selectOption({ label: '动画' })
+  await page.locator('#media-library-form input[name="name"]').fill('测试新番')
+  await page.locator('#media-library-form input[name="season"]').fill('2')
+  await expect(page.locator('#media-tree')).toContainText('测试新番')
+  await expect(page.locator('#media-tree')).toContainText('Season 2')
+  // MEDIA-003：预览、未确认不写盘、确认入库与重复检测
+  await page.locator('#media-library-selected').selectOption('')
+  await page.locator('#media-library-root').fill(mediaDest)
+  await page.locator('#media-library-form input[name="name"]').fill('整理测试')
+  await page.locator('#media-library-form input[name="season"]').fill('1')
+  await button('生成入库预览').click()
+  await expect(page.locator('#media-review')).toContainText('待创建 2')
+  expect(await readdir(mediaDest)).toHaveLength(0)
+  await page.getByRole('button', { name: /确认入库 2 项/ }).click()
+  await expect(page.locator('#media-review')).toContainText('已创建 2')
+  const season1Dir = join(mediaDest, '整理测试', 'Season 1')
+  const intakeFiles = (await readdir(season1Dir)).sort()
+  expect(intakeFiles).toEqual(['整理测试 S1E01.mkv', '整理测试 S1E02.mkv'])
+  // MEDIA-004：导入字幕配对（多版本 + 未匹配项 + 实际写入）
+  await button('导入字幕').click()
+  await page.locator('#media-tool-target').fill(season1Dir)
+  await page.locator('#media-tool-files').setInputFiles([
+    { name: '01.sc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\nsc') },
+    { name: '01.tc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\ntc') },
+    { name: '99.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\nunmatched') }
+  ])
+  await button('生成预览').click()
+  await expect(page.locator('#media-tool-report')).toContainText('待执行 2 项')
+  await expect(page.locator('#media-tool-report')).toContainText('已跳过 1 项')
+  await page.getByRole('button', { name: /确认导入 2 项/ }).click()
+  await expect(page.locator('#media-tool-report')).toContainText('已完成 2 项')
+  const afterSubs = (await readdir(season1Dir)).sort()
+  expect(afterSubs.filter(f => f.endsWith('.ass'))).toHaveLength(2)
+  // MEDIA-005：批量重命名（集号预览不写盘 + 正则语法校验 + 捕获组实时预览并执行）
+  await button('批量重命名').click()
+  await page.locator('#media-tool-target').fill(season1Dir)
+  await page.locator('#media-tool-form input[name="name"]').fill('重命名预览')
+  await button('生成预览').click()
+  await expect(page.locator('#media-tool-report')).toContainText('重命名预览 S1E01.mkv')
+  expect((await readdir(season1Dir)).some(f => f.startsWith('整理测试'))).toBe(true)
+  await page.locator('#media-tool-form select[name="rule"]').selectOption('regex')
+  await page.locator('#media-tool-form input[name="find"]').fill('[')
+  await expect(page.locator('#media-tool-regex-error')).toContainText('正则表达式无效')
+  await page.locator('#media-tool-form input[name="find"]').fill('(S1E\\d+)')
+  await page.locator('#media-tool-form input[name="replacement"]').fill('[$1]')
+  await expect(page.locator('#media-tool-report')).toContainText('整理测试 [S1E01].mkv')
+  await page.getByRole('button', { name: /确认重命名/ }).click()
+  await expect(page.locator('#media-tool-report')).toContainText('已完成')
+  expect((await readdir(season1Dir)).some(f => f === '整理测试 [S1E01].mkv')).toBe(true)
+
   // OPS-001、OPS-002、OPS-003
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   let updateMode = 'fail'

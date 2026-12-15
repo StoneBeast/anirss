@@ -6,6 +6,7 @@ import Subscriptions from './Subscriptions.vue'
 import Extras from './Extras.vue'
 import Overview from './Overview.vue'
 import Downloads from './Downloads.vue'
+import MediaLibrary from './MediaLibrary.vue'
 import Connection from './Connection.vue'
 import Library from './Library.vue'
 import './style.css'
@@ -17,6 +18,7 @@ const router = createRouter({
     { path: '/subs', component: Subscriptions },
     { path: '/extras', component: Extras },
     { path: '/downloads', component: Downloads },
+    { path: '/media-library', component: MediaLibrary },
     { path: '/connection', component: Connection },
     { path: '/proxy', redirect: '/connection' },
     { path: '/security', redirect: '/connection' },

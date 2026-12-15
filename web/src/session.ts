@@ -525,8 +525,22 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  function resolveLibrary(context: { libraryId: string; seriesName: string; name: string; season: number | '' }, signal: AbortSignal) {
-    return request<{ import: { path?: string; error?: string } }>('media-library/resolve', context, 'POST', signal)
+  function resolveLibrary(context: { libraryId: string; seriesName?: string; name: string; season: number | '' | string }, signal?: AbortSignal) {
+    return request<{ root?: string; import: { path?: string; folders?: string[]; error?: string } }>('media-library/resolve', context, 'POST', signal)
+  }
+  function browseDirectories(path: string, signal?: AbortSignal) {
+    return request<{
+      current: string
+      parent: string | null
+      authorized?: boolean
+      directories: { name: string; path: string }[]
+    }>('media-library/directories', { path }, 'POST', signal)
+  }
+  function mediaIntake(action: 'preview' | 'apply', body: object) {
+    return request<MediaIntakeReport>('media-library/' + action, body)
+  }
+  function mediaTool(mode: 'subtitles' | 'rename', action: 'preview' | 'apply', body: object, signal?: AbortSignal) {
+    return request<MediaToolReport>('media-library/' + mode + '/' + action, body, 'POST', signal)
   }
   function probeLibrary(root: string) {
     return request<{ probe: { exists: boolean; writable: boolean; message: string } }>(
@@ -805,11 +819,42 @@ export const useSession = defineStore('session', () => {
     dismissedUpdate.value = version
     try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
   }
-  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, qbLive, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, browseDirectories, mediaIntake, mediaTool, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
     saveQb, testQb, qbStatus, loadQbLive, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder,
     previewExtraPaths, submitExtraItem, refreshExtrasStatus, deleteExtra, saveHardlinkConfig, updateExtraHardlink, linkExtraNow, uploadExtraSubs, fetchExtraSubs, deleteExtraSubs }
 })
 
+export interface MediaIntakeRow {
+  source: string
+  target: string
+  kind: 'video' | 'sub' | 'font'
+  status: 'ready' | 'linked' | 'existing' | 'conflict' | 'blocked' | 'failed'
+  reason?: string
+}
+export interface MediaIntakeReport {
+  source: string
+  library: string
+  seriesFolder: string
+  seasonFolder: string
+  folders: string[]
+  destRoot: string
+  scanned: number
+  skipped: number
+  unmatchedSubtitles: number
+  rows: MediaIntakeRow[]
+  token?: string
+}
+export interface MediaToolRow {
+  source: string
+  target?: string
+  status: 'ready' | 'done' | 'skipped' | 'conflict' | 'failed'
+  reason?: string
+}
+export interface MediaToolReport {
+  directory: string
+  rows: MediaToolRow[]
+  token?: string
+}
 export type PathInput = { name: string; root: string; layout: string }
 export type LibraryPath = Partial<PathInput> & { id: string; name: string; path?: string; isDefault?: boolean }
 export interface SearchSubgroup {
