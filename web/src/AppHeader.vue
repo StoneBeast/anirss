@@ -13,6 +13,19 @@ const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: fa
 const time = ref(clock.format())
 const timer = window.setInterval(() => { time.value = clock.format() }, 1000)
 onUnmounted(() => clearInterval(timer))
+const refreshTimers = new Set<number>()
+onUnmounted(() => refreshTimers.forEach(id => clearTimeout(id)))
+async function checkAll() {
+  await session.checkSub()
+  if (!session.data?.subs.some(s => s.enabled)) return
+  for (const delay of [1200, 6000]) {
+    const id = window.setTimeout(() => {
+      refreshTimers.delete(id)
+      if (session.data && !session.busy) session.sync()
+    }, delay)
+    refreshTimers.add(id)
+  }
+}
 const qb = computed(() => session.data?.qb)
 const verified = computed(() => Boolean(qb.value?.verifiedAt))
 const entries = [
@@ -67,6 +80,9 @@ const entries = [
           <button class="btn btn-ghost" :disabled="session.busy" @click="session.sync()">
             <span v-html="icon('refresh')"></span>刷新数据
           </button>
+          <button class="btn btn-ghost" id="check-all-btn" :disabled="session.busy" @click="checkAll">
+            <span v-html="icon('refresh')"></span><span>全部检查</span>
+          </button>
           <button class="btn mobile-exit" :disabled="session.busy" @click="session.sync('logout')">退出登录</button>
         </div>
       </header>
@@ -75,6 +91,10 @@ const entries = [
           <RouterLink class="btn" active-class="btn-primary" to="/connection">下载器</RouterLink>
           <RouterLink class="btn" active-class="btn-primary" to="/proxy">网络代理</RouterLink>
           <button class="btn" @click="isClassic = !isClassic">{{ isClassic ? '漫画风格' : '经典风格' }}</button>
+        </div>
+        <div v-if="session.checkMessage" class="notice">
+          {{ session.checkMessage }}
+          <button class="icon-btn" aria-label="关闭检查提示" @click="session.checkMessage = ''" v-html="icon('x')"></button>
         </div>
         <slot />
       </section>
@@ -85,5 +105,5 @@ const entries = [
 <style scoped>
 .options { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px }
 .mobile-exit { display:none }
-@media(max-width:900px) { .mobile-exit { display:inline-flex } }
+@media(max-width:900px) {  .topbar-right { flex-wrap:wrap } .mobile-exit { display:inline-flex } }
 </style>

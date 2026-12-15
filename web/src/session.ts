@@ -97,6 +97,7 @@ export const useSession = defineStore('session', () => {
     try {
       if (action) await request('auth/' + action, credentials ?? {})
       if (action === 'logout') {
+        checkMessage.value = ''
         data.value = undefined
         auth.value = undefined
       }
@@ -171,6 +172,35 @@ export const useSession = defineStore('session', () => {
       truncated: boolean
       items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
     }>('preview', { url, include, exclude }, 'POST', signal)
+  }
+  const checkMessage = ref('')
+  async function checkSub(id?: string, existing = false) {
+    if (!data.value || busy.value) return
+    busy.value = true
+    error.value = checkMessage.value = ''
+    try {
+      if (id) {
+        const result = await request<{
+          newCount: number; downloaded: number; duplicates: number; skippedCount: number; failed: number
+        }>('subs/' + encodeURIComponent(id) + (existing ? '/download-existing' : '/check'), { includeExisting: true })
+        const duplicates = result.duplicates || 0
+        checkMessage.value = [
+          '检查完成，新增 ' + result.newCount + ' 条', '提交 ' + (result.downloaded - duplicates) + ' 条',
+          duplicates && '重复 ' + duplicates + ' 条',
+          result.skippedCount && '手动跳过 ' + result.skippedCount + ' 条',
+          result.failed && '失败 ' + result.failed + ' 条'
+        ].filter(Boolean).join('，')
+      } else {
+        const r = await request<{ started: number; total: number }>('check-all', {})
+        checkMessage.value = r.started ? '已开始检查 ' + r.started + ' 个追番，后台执行中'
+          : r.total ? '所有追番都在检查队列中' : '没有启用的追番'
+      }
+      data.value = await request<Snapshot>('state')
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '检查失败'
+    } finally {
+      busy.value = false
+    }
   }
   async function deleteSub(id: string) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
@@ -288,7 +318,7 @@ export const useSession = defineStore('session', () => {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
+  return { auth, data, busy, error, sync, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, preview, search,
     saveQb, testQb, qbStatus, saveProxy, testProxy }
 })
 

@@ -35,6 +35,7 @@ function count(text: string) {
       <div class="tile-actions" @click.stop>
         <button class="icon-btn tile-toggle" :class="{off: !sub.enabled}" :aria-label="sub.enabled ? '暂停' : '启用'"
           :disabled="session.busy" @click="session.setEnabled(sub.id,!sub.enabled)" v-html="icon('power',15)"></button>
+        <button class="icon-btn" title="立即检查并下载" :disabled="session.busy || sub.checking || sub.queued" @click="session.checkSub(sub.id)" v-html="icon('refresh',15)"></button>
         <button class="icon-btn" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit',15)"></button>
         <button class="icon-btn danger" title="删除追番" :disabled="session.busy" @click="emit('remove')" v-html="icon('trash',15)"></button>
       </div>
@@ -88,6 +89,7 @@ function count(text: string) {
         <button class="icon-btn" aria-label="预览" title="预览条目" @click="emit('preview')" v-html="icon('eye')"></button>
         <button v-if="sub.meta?.homeUrl || /bangumiId=\d+/i.test(sub.url)" class="icon-btn" title="刷新封面/番组信息"
           :disabled="session.busy" @click="session.refreshMeta(sub.id)" v-html="icon('image')"></button>
+        <button class="icon-btn" aria-label="立即检查并下载" title="立即检查并下载" :disabled="session.busy || sub.checking || sub.queued" @click="session.checkSub(sub.id)" v-html="icon('refresh')"></button>
         <button class="icon-btn" aria-label="编辑" title="编辑" :disabled="session.busy" @click="emit('edit')" v-html="icon('edit')"></button>
         <button class="icon-btn danger" aria-label="删除追番" title="删除追番" :disabled="session.busy" @click="emit('remove')" v-html="icon('trash')"></button>
       </div>
