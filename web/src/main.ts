@@ -5,6 +5,7 @@ import App from './App.vue'
 import Subscriptions from './Subscriptions.vue'
 import Overview from './Overview.vue'
 import Downloads from './Downloads.vue'
+import Connection from './Connection.vue'
 import './style.css'
 
 const router = createRouter({
@@ -13,6 +14,7 @@ const router = createRouter({
     { path: '/overview', component: Overview },
     { path: '/subs', component: Subscriptions },
     { path: '/downloads', component: Downloads },
+    { path: '/connection', component: Connection },
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]
 })

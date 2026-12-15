@@ -74,7 +74,7 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| CFG-001 | 待迁移 | qb/test、qb/config、qb/status | — | 分别验证测试连接、保存、断线恢复和密码保留 |
+| CFG-001 | 部分 | qb/test、qb/config、qb/status | Connection | 分别验证测试连接、保存、断线恢复和密码保留 |
 | CFG-002 | 待迁移 | proxy/test、proxy | — | 测试 HTTP 与 SOCKS5，保存及关闭代理，失败不泄露凭据 |
 | CFG-003 | 待核对 | bases、viewLibrary | — | 核对内置站点与自定义站点限制，验证站点切换和既有引用 |
 | CFG-004 | 待迁移 | openPathModal、savePath | — | 创建、编辑、删除预设，检查重名及已被引用时的处理 |

@@ -20,7 +20,15 @@ export interface SubInput {
   enabled: boolean
 }
 export type SubPreset = Pick<SubInput, 'name' | 'baseId' | 'path'>
+interface QbConfig {
+  baseUrl: string
+  username: string
+  skipTlsVerify: boolean
+  hasPassword: boolean
+}
+export type QbInput = Omit<QbConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
 export interface Snapshot {
+  qb: QbConfig
   bases: Site[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number }
   subs: (SubInput & {
@@ -131,5 +139,16 @@ export const useSession = defineStore('session', () => {
       }[]
     }>('search?' + params, undefined, 'GET', signal)
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search }
+  async function saveQb(input: QbInput) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    try {
+      const { qb } = await request<{ qb: QbConfig & { passwordCleared: boolean } }>('qb/config', input, 'PUT')
+      data.value.qb = qb
+      return qb
+    } finally {
+      busy.value = false
+    }
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb }
 })
