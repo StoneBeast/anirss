@@ -10,6 +10,21 @@ import { chromium, expect } from '@playwright/test'
 
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
+const qbSecret = randomUUID()
+const qb = createServer(async (req, res) => {
+  if (req.url === '/api/v2/auth/login') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const params = new URLSearchParams(body)
+    return res.end(params.get('username') === 'demo' && params.get('password') === qbSecret ? 'Ok.' : 'Fails.')
+  }
+  if (req.url === '/api/v2/app/version') return res.end('v5.0')
+  if (req.url === '/api/v2/app/webapiVersion') return res.end('2.11')
+  if (req.url === '/api/v2/app/defaultSavePath') return res.end('/demo')
+  res.writeHead(404).end()
+})
+qb.listen(0, '127.0.0.1')
+await once(qb, 'listening')
 const rss = createServer((_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
   if (url.pathname === '/Home/Search') {
@@ -168,10 +183,20 @@ try {
   await page.getByRole('link', {name:'下载器'}).click()
   const address = page.getByLabel('WebUI 地址')
   const qbPassword = page.getByLabel('下载器密码')
-  const qbUrl = 'http://127.0.0.1:' + rss.address().port
+  const qbUrl = 'http://127.0.0.1:' + qb.address().port
   await address.fill(qbUrl)
   await page.getByLabel('下载器用户名').fill('demo')
-  await qbPassword.fill(randomUUID())
+  await qbPassword.fill(qbSecret)
+  const testQb = async () => {
+    await button('测试连接').click()
+    await expect(page.getByRole('status')).toContainText('v5.0 · Web API 2.11 · 默认目录 /demo')
+  }
+  await testQb()
+  await button('还原').click()
+  await expect(address).not.toHaveValue(qbUrl)
+  await address.fill(qbUrl)
+  await page.getByLabel('下载器用户名').fill('demo')
+  await qbPassword.fill(qbSecret)
   const saveQb = async () => {
     await button('保存设置').click()
     await expect(page.getByText('下载器设置已保存')).toBeVisible()
@@ -183,7 +208,10 @@ try {
   await page.getByLabel('跳过 TLS').check()
   await saveQb()
   await expect(page.getByLabel('跳过 TLS')).toBeChecked()
+  await testQb()
   await page.getByLabel('清除已保存密码').check()
+  await button('测试连接').click()
+  await expect(page.getByRole('alert')).toContainText('登录失败')
   await saveQb()
   await expect(page.getByLabel('清除已保存密码')).toHaveCount(0)
   await page.getByText('退出登录').click()
@@ -196,6 +224,7 @@ try {
   throw error
 } finally {
   rss.close()
+  qb.close()
   await browser?.close()
   await server?.close()
   if (backend.exitCode === null) {

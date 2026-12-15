@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onUnmounted, reactive, ref } from 'vue'
 import { useSession, type QbInput, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
@@ -11,6 +11,23 @@ function draft(qb: Snapshot['qb']): QbInput {
 const form = reactive(draft(props.data.qb))
 const message = ref('')
 const error = ref('')
+const testing = ref(false)
+const controller = new AbortController()
+onUnmounted(() => controller.abort())
+async function test() {
+  if (testing.value || session.busy) return
+  testing.value = true
+  message.value = error.value = ''
+  try {
+    const result = await session.testQb(form, controller.signal)
+    message.value = '连接成功 · qBittorrent ' + result.version + ' · Web API ' + result.webapi
+      + (result.defaultSavePath ? ' · 默认目录 ' + result.defaultSavePath : '')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '连接失败，请重试'
+  } finally {
+    testing.value = false
+  }
+}
 function reset() {
   Object.assign(form, draft(props.data.qb))
   message.value = error.value = ''
@@ -30,7 +47,7 @@ async function save() {
 <template>
   <h1>qBittorrent 连接</h1>
   <form @submit.prevent="save" @input="message = error = ''">
-    <fieldset :disabled="session.busy">
+    <fieldset :disabled="session.busy || testing">
       <label>WebUI 地址<input v-model.trim="form.baseUrl" type="url" required placeholder="http://localhost:8080"></label>
       <label>下载器用户名<input v-model.trim="form.username" autocomplete="username" maxlength="120"></label>
       <label>下载器密码<input v-model="form.password" type="password" autocomplete="new-password"
@@ -42,6 +59,9 @@ async function save() {
       <label><input v-model="form.skipTlsVerify" type="checkbox">跳过 TLS 证书验证（不安全）</label>
       <div class="row">
         <button>保存设置</button>
+        <button type="button" class="secondary" @click="($event.currentTarget as HTMLButtonElement).form?.reportValidity() && test()">
+          {{ testing ? '测试中…' : '测试连接' }}
+        </button>
         <button type="button" class="secondary" @click="reset">还原</button>
       </div>
     </fieldset>

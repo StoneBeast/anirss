@@ -150,5 +150,9 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb }
+  function testQb(input: QbInput, signal: AbortSignal) {
+    return request<{ version: string; webapi: string; defaultSavePath: string }>(
+      'qb/test', { ...input, useSavedPassword: !input.clearPassword }, 'POST', signal)
+  }
+  return { auth, data, busy, error, sync, setEnabled, saveSub, preview, search, saveQb, testQb }
 })
