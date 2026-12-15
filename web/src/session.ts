@@ -62,8 +62,10 @@ interface QbConfig {
   username: string
   skipTlsVerify: boolean
   hasPassword: boolean
+  verifiedAt?: number
+  lastTest?: { ok: boolean; version?: string; webapi?: string; defaultSavePath?: string; error?: string; at?: number } | null
 }
-export type QbInput = Omit<QbConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
+export type QbInput = Omit<QbConfig, 'hasPassword' | 'verifiedAt' | 'lastTest'> & { password: string; clearPassword: boolean }
 interface ProxyConfig {
   enabled: boolean
   type: 'http' | 'https' | 'socks5'
@@ -73,11 +75,33 @@ interface ProxyConfig {
   hasPassword: boolean
   noProxy: string
   skipTlsVerify: boolean
+  configured?: boolean
+  label?: string
 }
-export type ProxyInput = Omit<ProxyConfig, 'hasPassword'> & { password: string; clearPassword: boolean }
+export type ProxyInput = Omit<ProxyConfig, 'hasPassword' | 'configured' | 'label'> & { password: string; clearPassword: boolean }
+export interface LogEntry { at: number; level: string; msg: string }
+export interface UpdateResult {
+  updateAvailable?: boolean
+  latestVersion?: string
+  releaseUrl?: string
+  error?: string
+}
+export interface HardlinkConfig {
+  mode: 'season' | 'mirror'
+  videoExts: string
+  subExts: string
+  excludeDirs: string
+  excludeTags: string
+  includeFonts: boolean
+  stripRoot: boolean
+  renamePattern: string
+  defaultDest: string
+}
 export interface Snapshot {
+  app: { name: string; version: string; startedAt?: number; serverTime?: number; dataDir?: string; revision?: number }
   proxy: ProxyConfig
-  qb: QbConfig & { verifiedAt?: number }
+  qb: QbConfig
+  hardlink?: HardlinkConfig
   bases: Site[]
   paths: LibraryPath[]
   stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
@@ -103,6 +127,7 @@ export interface Snapshot {
     id: string; title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string
     subName?: string; mode?: string; error?: string; dedupe?: boolean
   }[]
+  logs: LogEntry[]
 }
 
 export const useSession = defineStore('session', () => {
@@ -113,6 +138,12 @@ export const useSession = defineStore('session', () => {
   const authEpoch = ref(0)
   const securityError = ref('')
   const recoveryModal = ref<RecoveryModalState>()
+  const DISMISSED_UPDATE_KEY = 'anirss-next.dismissed-update'
+  const updateChecking = ref(false)
+  const updateResult = ref<UpdateResult>()
+  const dismissedUpdate = ref('')
+  try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
+  let nextUpdateCheckAt = 0
 
   function isPublicAuthPath(path: string) {
     const clean = path.replace(/^\/+/, '').split('?')[0]
@@ -125,6 +156,8 @@ export const useSession = defineStore('session', () => {
     checkMessage.value = ''
     securityError.value = ''
     recoveryModal.value = undefined
+    updateChecking.value = false
+    updateResult.value = undefined
   }
 
   function handleSessionLost(errData?: { code?: string; error?: string }) {
@@ -553,12 +586,53 @@ export const useSession = defineStore('session', () => {
     }
   }
   function testProxy(input: ProxyInput, signal: AbortSignal) {
-    return request<{ ok: boolean; status: number; durationMs: number }>('proxy/test', {
+    return request<{ ok: boolean; status: number; durationMs: number; url?: string; bytes?: number; proxy?: { label?: string }; error?: string }>('proxy/test', {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
-  return { auth, data, busy, error, securityError, recoveryModal, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
-    saveQb, testQb, qbStatus, saveProxy, testProxy }
+  function fetchLogs() {
+    return request<{ logs: LogEntry[] }>('logs')
+  }
+  async function importConfig(payload: unknown) {
+    if (!data.value || busy.value) throw new Error('请稍后重试')
+    busy.value = true
+    error.value = ''
+    try {
+      const result = await request<{ ok: boolean; totals?: { paths?: number; subs?: number; extras?: number } }>('import', payload as object)
+      data.value = await request<Snapshot>('state')
+      return result
+    } finally {
+      busy.value = false
+    }
+  }
+  async function checkForUpdates(background = false) {
+    if (updateChecking.value) return
+    const epoch = authEpoch.value
+    updateChecking.value = true
+    try {
+      const result = await request<UpdateResult>('updates/check', {})
+      if (epoch !== authEpoch.value) return
+      nextUpdateCheckAt = Date.now() + 6 * 3600 * 1000
+      updateResult.value = result
+    } catch (e) {
+      if (epoch !== authEpoch.value) return
+      nextUpdateCheckAt = Date.now() + 3600 * 1000
+      if (!background) updateResult.value = { error: e instanceof Error ? e.message : '检查更新失败' }
+    } finally {
+      if (epoch === authEpoch.value) updateChecking.value = false
+    }
+  }
+  function checkForUpdatesIfDue() {
+    if (data.value && auth.value?.authenticated && document.visibilityState === 'visible' && Date.now() >= nextUpdateCheckAt) {
+      void checkForUpdates(true)
+    }
+  }
+  function dismissUpdateReminder(version: string) {
+    dismissedUpdate.value = version
+    try { localStorage.setItem(DISMISSED_UPDATE_KEY, version) } catch { /* ignore */ }
+  }
+  return { auth, data, busy, error, securityError, recoveryModal, updateChecking, updateResult, dismissedUpdate, sync, loadSecurity, changePassword, generateRecoveryCode, recoverPassword, updateSecurity, logoutAll, openRecoveryModal, closeRecoveryModal, setEnabled, saveSub, refreshMeta, checkMessage, checkSub, deleteSub, resolveLibrary, probeLibrary, setDefaultPath, changePath, previewDraft, resolveName, clearDownloads, updateDownload, downloadItem, skipItem, preview, search,
+    saveQb, testQb, qbStatus, saveProxy, testProxy, fetchLogs, importConfig, checkForUpdates, checkForUpdatesIfDue, dismissUpdateReminder }
 })
 
 export type PathInput = { name: string; root: string; layout: string }

@@ -28,6 +28,18 @@ async function checkAll() {
 }
 const qb = computed(() => session.data?.qb)
 const verified = computed(() => Boolean(qb.value?.verifiedAt))
+const showUpdateBanner = computed(() => {
+  const r = session.updateResult
+  return route.path !== '/connection' && Boolean(r?.updateAvailable && r.latestVersion) && session.dismissedUpdate !== r?.latestVersion
+})
+function safeReleaseUrl(value?: string) {
+  try {
+    const u = new URL(String(value || ''))
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '#'
+  } catch {
+    return '#'
+  }
+}
 const entries = [
   ['overview', '总览', 'nav-overview', 'manga-overview'],
   ['subs', '追番', 'nav-subs', 'manga-subs'],
@@ -60,7 +72,11 @@ const entries = [
           </span>
           <span class="side-conn-arrow" v-html="icon('arrow-up-right')"></span>
         </RouterLink>
-        <div class="side-meta">Next <span class="side-meta-sep"></span>本地服务
+        <div class="side-meta">
+          <span>v{{ session.data?.app?.version || 'Next' }}</span>
+          <span class="side-meta-sep"></span>
+          <span>本地服务</span>
+          <span class="side-meta-sep"></span>
           <button class="side-logout" :disabled="session.busy" @click="session.sync('logout')">退出登录</button>
         </div>
       </div>
@@ -87,11 +103,14 @@ const entries = [
         </div>
       </header>
       <section class="view" aria-live="polite">
-        <div v-if="['/connection', '/proxy', '/security'].includes(route.path)" class="options">
-          <RouterLink class="btn" active-class="btn-primary" to="/connection">下载器</RouterLink>
-          <RouterLink class="btn" active-class="btn-primary" to="/proxy">网络代理</RouterLink>
-          <RouterLink class="btn" active-class="btn-primary" to="/security">安全与访问</RouterLink>
-          <button class="btn" @click="isClassic = !isClassic">{{ isClassic ? '漫画风格' : '经典风格' }}</button>
+        <div v-if="showUpdateBanner && session.updateResult?.latestVersion" class="notice" role="status" data-update-banner>
+          <span v-html="icon('info')"></span>
+          <div style="flex:1">
+            <strong>发现 AniRSS 新版本 v{{ session.updateResult.latestVersion }}</strong> · 前往发布页自行下载新版。
+            <a class="btn btn-sm" style="margin-left:8px" :href="safeReleaseUrl(session.updateResult.releaseUrl)" target="_blank" rel="noopener"
+              @click="session.dismissUpdateReminder(session.updateResult.latestVersion)">前往发布页</a>
+          </div>
+          <button class="icon-btn" aria-label="关闭更新提醒" @click="session.dismissUpdateReminder(session.updateResult.latestVersion)" v-html="icon('x')"></button>
         </div>
         <div v-if="session.checkMessage" class="notice">
           {{ session.checkMessage }}

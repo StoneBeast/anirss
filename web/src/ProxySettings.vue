@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
+import { fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type Snapshot, type ProxyInput } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
@@ -7,27 +8,34 @@ const session = useSession()
 const message = ref('')
 const error = ref('')
 const testing = ref(false)
+const testResult = ref<Awaited<ReturnType<typeof session.testProxy>>>()
 const settings = ref<HTMLFormElement>()
 const controller = new AbortController()
 onUnmounted(() => controller.abort())
+
 async function test() {
   if (testing.value || session.busy || !settings.value?.reportValidity()) return
   testing.value = true
   message.value = error.value = ''
   try {
     const result = await session.testProxy(payload(), controller.signal)
-    if (result.ok) message.value = `蜜柑访问成功 · HTTP ${result.status} · ${result.durationMs} ms`
+    testResult.value = result
+    if (result.ok) message.value = `蜜柑访问成功 · HTTP ${result.status} · ${Math.round(result.durationMs)} ms`
     else error.value = '访问失败，请检查代理地址、认证信息和直连规则'
-  } catch {
+  } catch (e) {
+    testResult.value = { ok: false, status: 0, durationMs: 0, error: e instanceof Error ? e.message : '无法完成测试' }
     error.value = '无法完成测试，请检查网络后重试'
   } finally {
     testing.value = false
   }
 }
+
 function draft() {
   const { enabled, type, host, port, username, noProxy, skipTlsVerify } = props.data.proxy
-  return { enabled, type, host, port: port || '', username, noProxy, skipTlsVerify,
-    password: '', clearPassword: false }
+  return {
+    enabled, type, host, port: port || '', username, noProxy, skipTlsVerify,
+    password: '', clearPassword: false
+  }
 }
 const form = ref(draft())
 function payload(): ProxyInput {
@@ -50,46 +58,93 @@ async function save() {
 </script>
 
 <template>
-  <h1>网络代理</h1>
-  <form ref="settings" @submit.prevent="save" @input="message = error = ''">
-    <fieldset :disabled="session.busy || testing">
-      <label><input type="checkbox" v-model="form.enabled">启用网络代理</label>
-      <p>qBittorrent Web API 始终直连。</p>
-      <label>代理类型
-        <select v-model="form.type">
-          <option value="http">HTTP</option>
-          <option value="https">HTTPS</option>
-          <option value="socks5">SOCKS5</option>
-        </select>
-      </label>
-      <label>代理主机<input v-model.trim="form.host" :required="form.enabled" placeholder="127.0.0.1"
-        pattern="[^@\/\s]+" title="只填写主机名或 IP，端口和凭据请单独填写"></label>
-      <label>代理端口<input v-model="form.port" type="number" min="1" max="65535" :required="form.enabled"></label>
-      <label>代理用户名<input v-model.trim="form.username" autocomplete="username" maxlength="200"></label>
-      <label>代理密码<input type="password" v-model="form.password" autocomplete="new-password"
-        :disabled="form.clearPassword" maxlength="500"></label>
-      <template v-if="data.proxy.hasPassword">
-        <p>密码留空时沿用已保存的密码。更换代理目标或用户名时请重新输入。</p>
-        <label><input type="checkbox" v-model="form.clearPassword" @change="form.password = ''">清除已存代理密码</label>
-      </template>
-      <label>直连地址（逗号分隔）<input v-model.trim="form.noProxy" maxlength="2000" placeholder="localhost, 127.0.0.1, .lan"></label>
-      <label v-if="form.type === 'https'"><input type="checkbox" v-model="form.skipTlsVerify">跳过代理证书校验（不安全）</label>
-      <p>测试使用当前表单访问 mikanime.tv，不保存设置。关闭代理或匹配直连规则时直接访问。</p>
-      <div class="row">
-        <button>保存代理</button>
-        <button type="button" class="secondary" @click="test">{{ testing ? '测试中…' : '测试访问' }}</button>
-        <button type="button" class="secondary" @click="reset">还原</button>
+  <div class="card conn-card" id="proxy-card">
+    <div class="card-head">
+      <div>
+        <div class="card-title">网络代理</div>
+        <div class="card-sub">RSS、种子、封面等应用出站请求走代理；qBittorrent 连接不受影响</div>
       </div>
-    </fieldset>
-    <p role="status" v-if="message">{{ message }}</p>
-    <p role="alert" v-if="error">{{ error }}</p>
-  </form>
+      <span class="status-pill" style="height:28px;font-size:10.5px">
+        <span class="dot" :class="data.proxy.enabled && data.proxy.configured ? 'green' : 'amber'"></span>
+        {{ data.proxy.enabled && data.proxy.configured ? (data.proxy.label || '已启用') : '未启用' }}
+      </span>
+    </div>
+    <div class="card-body">
+      <form ref="settings" id="proxy-form" class="form" autocomplete="off" @submit.prevent="save" @input="message = error = ''">
+        <fieldset :disabled="session.busy || testing" style="min-width:0;margin:0;padding:0;border:0">
+          <label class="check">
+            <input type="checkbox" id="proxy-enabled" v-model="form.enabled">
+            <span><strong>启用网络代理</strong><span class="check-hint">支持 HTTP / HTTPS / SOCKS5；qBittorrent WebAPI 请求不经过代理</span></span>
+          </label>
+          <div class="form-grid" style="margin-top:12px">
+            <div class="field">
+              <label class="field-label" for="proxy-type">代理类型</label>
+              <select class="select" id="proxy-type" v-model="form.type">
+                <option value="http">HTTP</option>
+                <option value="https">HTTPS</option>
+                <option value="socks5">SOCKS5</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="proxy-host">代理主机</label>
+              <input class="input mono" id="proxy-host" v-model.trim="form.host" :required="form.enabled"
+                placeholder="127.0.0.1 或 proxy.example.com" spellcheck="false"
+                pattern="[^@\/\s]+" title="只填写主机名或 IP，端口和凭据请单独填写">
+            </div>
+            <div class="field">
+              <label class="field-label" for="proxy-port">代理端口</label>
+              <input class="input" id="proxy-port" v-model="form.port" type="number" min="1" max="65535" :required="form.enabled" placeholder="7890">
+            </div>
+            <div class="field">
+              <label class="field-label" for="proxy-user">代理用户名</label>
+              <input class="input" id="proxy-user" v-model.trim="form.username" autocomplete="off" maxlength="200">
+            </div>
+            <div class="field">
+              <label class="field-label" for="proxy-pass">代理密码</label>
+              <input class="input" id="proxy-pass" type="password" v-model="form.password"
+                :placeholder="data.proxy.hasPassword ? '已保存，留空不修改' : '没有密码可留空'"
+                :disabled="form.clearPassword" autocomplete="new-password" maxlength="500">
+            </div>
+            <div class="field full">
+              <label class="field-label" for="proxy-noproxy">直连地址 <span class="tip">逗号或换行分隔，不走代理</span></label>
+              <input class="input mono" id="proxy-noproxy" v-model.trim="form.noProxy" maxlength="2000"
+                placeholder="localhost, 127.0.0.1, .lan" spellcheck="false">
+            </div>
+          </div>
+          <label v-if="form.type === 'https'" class="check" style="margin-top:8px">
+            <input type="checkbox" id="proxy-skip" v-model="form.skipTlsVerify">
+            <span><strong>忽略代理 HTTPS 证书校验</strong><span class="check-hint">仅在代理使用自签名证书时启用</span></span>
+          </label>
+          <label v-if="data.proxy.hasPassword" class="check" style="margin-top:8px">
+            <input type="checkbox" id="proxy-clear" v-model="form.clearPassword" @change="form.password = ''">
+            <span><strong>清除已存代理密码</strong><span class="check-hint">勾选并保存后，将使用空密码</span></span>
+          </label>
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn btn-primary" type="submit"><span v-html="icon('check')"></span>保存代理</button>
+            <button class="btn" type="button" @click="test"><span v-html="icon('shield')"></span>{{ testing ? '测试中…' : '测试访问' }}</button>
+            <button class="btn btn-ghost" type="button" @click="reset">还原</button>
+          </div>
+        </fieldset>
+        <p v-if="message" class="notice" role="status" style="margin-top:10px">{{ message }}</p>
+        <p v-if="error" class="notice red" role="alert" style="margin-top:10px">{{ error }}</p>
+      </form>
+      <div id="proxy-test-result" style="margin-top:12px">
+        <div v-if="!testResult" class="conn-result">
+          <div class="conn-result-head"><span v-html="icon('info', 14)"></span> 尚未测试代理</div>
+        </div>
+        <div v-else-if="testResult.ok" class="conn-result ok">
+          <div class="conn-result-head"><span v-html="icon('check', 14)"></span> 代理可用</div>
+          <div class="kv">
+            <div v-if="testResult.url" class="kv-row"><span>测试地址</span><span>{{ testResult.url }}</span></div>
+            <div class="kv-row"><span>HTTP 状态</span><span>{{ testResult.status }}</span></div>
+            <div class="kv-row"><span>大小 / 耗时</span><span>{{ fmtBytes(testResult.bytes || 0) }} / {{ Math.round(testResult.durationMs || 0) }} ms</span></div>
+          </div>
+        </div>
+        <div v-else class="conn-result err">
+          <div class="conn-result-head"><span v-html="icon('alert', 14)"></span> 代理测试失败</div>
+          <p>{{ testResult.error || '访问失败' }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
-
-<style scoped>
-form { max-width:560px; margin:0 0 18px }
-fieldset { min-width:0; margin:0; padding:0; border:0 }
-label { display:block }
-select { display:block; width:100%; font:inherit; padding:8px; border-radius:9px; margin:6px 0 18px }
-input[type=checkbox] { display:inline; width:auto; margin:0 8px 0 0 }
-</style>

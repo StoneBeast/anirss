@@ -109,11 +109,13 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| OPS-001 | 待迁移 | export、importConfigFile | — | 用隔离配置导出再导入，核对敏感字段处理和无效文件错误 |
-| OPS-002 | 待迁移 | logs | — | 查看运行日志，验证空态、刷新和敏感信息遮蔽 |
-| OPS-003 | 待迁移 | checkForUpdates、showUpdateReminder | — | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
+| OPS-001 | 有断言 | export、importConfigFile | DataLogsCard | 用隔离配置导出再导入，核对敏感字段处理和无效文件错误 |
+| OPS-002 | 有断言 | logs | DataLogsCard | 查看运行日志，验证空态、刷新和敏感信息遮蔽 |
+| OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- OPS-001～003 · mise exec -- npm test 通过。还原设置页原版卡片布局（外观、更新、qBittorrent、代理、安全、帮助、数据与日志），验证 390px 无横向溢出、配置导出不含密码、无效 JSON 拒绝、确认覆盖导入、运行日志刷新与敏感信息不泄露，以及手动更新检查失败/新版本链接/跨页提醒关闭。
 
 - AUTH-002～006 · mise exec -- npm test 通过。验证修改密码校验旧密码与新旧密码切换、一次性恢复码提示/生成/更换/旧码失效/凭码重置、免密白名单匹配与不匹配及退出后免密重进、双会话注销全部设备与另一端会话失效清理。
 
