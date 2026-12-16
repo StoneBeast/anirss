@@ -154,11 +154,20 @@ try {
   page.setDefaultTimeout(5000)
   const root = 'http://127.0.0.1:18778/'
   const baseUrl = packaged ? root + 'app/anirss-next/' : server.resolvedUrls.local[0]
+  async function checkFavicon(base) {
+    const href = await page.locator('link[rel="icon"]').evaluate(link => link.href)
+    expect(href.startsWith(base + 'assets/')).toBeTruthy()
+    const icon = await page.request.get(href)
+    expect(icon.status()).toBe(200)
+    expect(icon.headers()['content-type']).toContain('image/png')
+  }
   if (packaged) {
     await page.goto(root)
+    await checkFavicon(root)
     await expect(page.getByText('创建管理员')).toBeVisible()
   }
   await page.goto(baseUrl)
+  await checkFavicon(baseUrl)
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', {exact:true}).fill(password)
   await page.getByLabel('确认密码').fill('mismatch')
