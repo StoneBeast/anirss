@@ -1186,6 +1186,14 @@ async function main() {
     state = await api('/api/state');
     assert.strictEqual(state.qb.hasPassword, true);
     assert.strictEqual(state.qb.baseUrl, QB);
+    assert.ok(state.qb.verifiedAt > 0, '保存刚测试成功的配置应保留验证');
+    assert.strictEqual(state.qb.verifiedAt, state.qb.lastTest.at);
+    await api('/api/qb/test', { method: 'POST', body: { skipTlsVerify: true } });
+    await api('/api/qb/config', { method: 'PUT', body: { skipTlsVerify: true, password: 'different' } });
+    assert.strictEqual((await api('/api/state')).qb.verifiedAt, 0, '测试后换密码不能沿用验证');
+    await api('/api/qb/config', { method: 'PUT', body: { skipTlsVerify: false, password: 'secret' } });
+    await api('/api/qb/test', { method: 'POST', body: {} });
+    assert.ok((await api('/api/state')).qb.verifiedAt > 0, '先保存再测试应通过验证');
     const qbDisk = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
     assert.strictEqual(qbDisk.qb.password.$anirssSecret, 1, 'qB 密码落盘应为加密信封而非明文');
     console.log('✓ qBittorrent 配置保存 / 密码不明文回传 / 静态加密落盘');

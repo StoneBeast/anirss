@@ -521,8 +521,11 @@ try {
     await expect(qbPassword).toHaveValue('')
   }
   await saveQb()
+  const verification = page.locator('.card').filter({ has: connForm }).locator('.card-head .status-pill')
+  await expect(verification).toHaveText('已验证')
   await connForm.getByLabel('跳过 TLS').check()
   await saveQb()
+  await expect(verification).toHaveText('未验证')
   await expect(connForm.getByLabel('跳过 TLS')).toBeChecked()
   offline = true
   await button('检查状态').click()
@@ -533,6 +536,7 @@ try {
   await expect(connForm.getByText('已连接 v5.0')).toBeVisible()
   await expect(page.locator('header .status-pill')).toHaveText('qB v5.0')
   await testQb()
+  await expect(verification).toHaveText('已验证')
   await expect(connForm.getByText('已连接 v5.0')).toHaveCount(0)
   await expect(page.locator('header .status-pill')).toHaveText('已验证')
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()

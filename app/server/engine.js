@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHmac, randomBytes } = require('node:crypto');
 const {
   APP_VERSION,
   uid,
@@ -36,6 +37,14 @@ const {
   fetchSubMeta, deriveHomeUrl, cleanFeedTitle, parseMikanHome, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } = require('./meta');
+
+// 只在当前进程内比对测试草稿，不保存草稿密码或把指纹写入配置。
+const qbTestKey = randomBytes(32);
+function qbFingerprint(cfg) {
+  return createHmac('sha256', qbTestKey)
+    .update(JSON.stringify([cfg.baseUrl, cfg.username, cfg.password, !!cfg.skipTlsVerify]))
+    .digest('hex');
+}
 
 function qbTargetKey(cfg) {
   const raw = String((cfg && cfg.baseUrl) || '').trim();
@@ -447,6 +456,8 @@ class Engine {
     }
     const skipTlsVerify = src.skipTlsVerify !== undefined ? !!src.skipTlsVerify : !!stored.skipTlsVerify;
     const cfg = { baseUrl, username, password, skipTlsVerify };
+    const pending = {};
+    this.pendingQbTest = pending;
     try {
       const result = await new QBClient(cfg).test();
       const same = sameTarget &&
@@ -462,6 +473,7 @@ class Engine {
         defaultSavePath: result.defaultSavePath,
         error: '',
       };
+      if (!same) pending.fingerprint = qbFingerprint(cfg);
       this.resetQb();
       this.store.save();
       this.log('info', `qBittorrent 连接成功：${result.version}`);
@@ -504,10 +516,12 @@ class Engine {
       nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
     const next = { ...qb, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
     if (changed) {
-      next.verifiedAt = 0;
-      next.lastTest = null;
+      const tested = qb.lastTest?.ok && this.pendingQbTest?.fingerprint === qbFingerprint(next);
+      next.verifiedAt = tested ? qb.lastTest.at : 0;
+      if (!tested) next.lastTest = null;
     }
     this.store.save({ ...this.data, qb: next });
+    this.pendingQbTest = null;
     this.resetQb();
     this.log('info', `qBittorrent 连接设置已保存：${nextBase || '(未设置)'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
     return { ...this.publicQb(), passwordCleared };
