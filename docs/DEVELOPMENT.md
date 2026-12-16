@@ -1,23 +1,25 @@
 # 开发与打包参考
 
-> 面向改代码 / 重新打包的人。普通使用请看 [README](../README.md)。
+> 面向开发者与打包维护者。日常使用请看 [README](../README.md)。
 
 ## 环境
 
 - Node.js 18+（fnOS 包依赖 `nodejs_v24`）
-- 零 npm 依赖：`node app/server/index.js` 直接跑，没有构建步骤
-- 测试数据与假 qB / 假 RSS 都在 `dev/`，不会进入发布包
+- 正式版与共享后端运行时零第三方 npm 依赖：`node app/server/index.js` 直接启动，无构建步骤
+- 测试数据与模拟 qBittorrent / 模拟 RSS 均位于 `dev/`，不会打入发布包
+
+Next 前端使用 Node 24，构建测试包还需 Python 3.12 与 Chrome，详见 [Next 前端开发与打包](../web/README.md)。修改共享后端前请先阅读 [共享后端约定](SERVER-GUIDE.md)。
 
 ## 架构与扩展
 
-`app/server/index.js` 接收 HTTP 请求，`engine.js` 管理应用调度和共享依赖，并编排追番与搜索。`extras.js` 负责补番提交、状态同步、外挂字幕和入库，使用共享的 `store.js` 和 qBittorrent 客户端。`rss.js` 处理 RSS，`hardlink.js` 先生成文件计划，再执行文件操作。
+`app/server/index.js` 负责 HTTP 路由分发，`engine.js` 管理调度周期与共享依赖并编排追番和站点搜索，`extras.js` 负责补番提交、状态同步、外挂字幕与入库（复用共享的 `store.js` 和 qBittorrent 客户端），`rss.js` 处理 RSS/Atom 解析，`hardlink.js` 先生成文件计划再执行落盘操作。
 
-前端使用浏览器原生 ES Modules。`app/www/app.js` 管理路由、状态和交互，`extras-view.mjs` 根据传入的数据和表单快照生成补番页面，`ui.mjs` 提供图标、HTML 转义和格式化。后台轮询按记录 ID 更新 DOM。
+正式版前端采用浏览器原生 ES Modules：`app/www/app.js` 管理路由、状态与交互，`extras-view.mjs` 根据传入数据与表单快照渲染补番页面，`ui.mjs` 提供图标、HTML 转义与格式化能力，后台轮询按记录 ID 原地更新 DOM。
 
-- 增加入库规则时，优先扩展硬链接计划函数。上传字幕、自动巡检和手动入库都复用同一套配对与命名规则。
-- 新增页面时，把渲染放在对应的页面模块，共用主题变量、表单样式和请求入口。补番页的添加表单与记录列表各自渲染，输入时仍可更新记录状态。
-- 页面、弹层和交互控件共用 `style.css` 的动效时长与缓动变量。抽屉刷新复用原有外层节点，弹层的关闭逻辑即时完成，退场动画由独立容器承载。新增动效需遵循系统的「减少动态效果」偏好。
-- 新增完整工作流时，沿功能拆出服务或页面模块，再接入已有调度或路由。保持 API 和持久化格式兼容，并用对应的单元、烟测或浏览器用例验证原有流程。
+- 扩展入库规则时，优先修改 `hardlink.js` 中的计划函数，使上传字幕、自动巡检与手动入库共用同一套配对与命名逻辑。
+- 新增正式版页面时，将渲染逻辑拆分至对应页面模块，复用全局主题变量、表单样式与请求入口。补番页的添加表单与记录列表独立渲染，确保输入期间仍可刷新任务状态。
+- 页面、弹层与交互控件共用 `style.css` 的动效时长与缓动变量；抽屉刷新复用原有外层节点，弹层关闭逻辑即时生效，退场动画由独立容器承载；新增动效须尊重系统的「减少动态效果」偏好。
+- 新增完整工作流时，按功能拆出独立服务或页面模块后再接入既有调度或路由，保持 API 与持久化格式向后兼容，并补齐对应的单元、烟测或浏览器回归用例。
 
 ## 测试
 
@@ -33,17 +35,16 @@ npm run lint        # 代码风格
 `verify` / `verify:all` 只是把下面这些脚本串起来，每一步都能单独跑、单独看日志：
 
 ```bash
-node dev/unit.js        # 单元测试（31 项）：RSS 2.0 / Atom、实体解码、正则、URL 拼接、infohash、集数识别、硬链接规划、导入导出
-node dev/smoke.js       # 端到端烟测（54 项）：拉起真实服务 + 内置假 qBittorrent / 假 RSS 站点
+node dev/unit.js        # 单元测试：RSS 2.0 / Atom、实体解码、正则、URL 拼接、infohash、集数识别、硬链接规划、导入导出
+node dev/smoke.js       # 端到端烟测：拉起真实服务 + 内置模拟 qBittorrent / 模拟 RSS 站点
 node dev/perf-check.js  # 性能行为验证：静态资源与 /api/state 的 gzip、ETag/304、写盘合并
 node dev/deploy-test.js # 部署矩阵：release / docker / FPK / 旧数据迁移（见下）
-node dev/run-ui.js      # 浏览器交互：自动起演示数据、8777 实例和 headless Chrome，跑完自动关
+node dev/run-ui.js      # 浏览器交互：自动起演示数据、8777 实例与 headless Chrome，跑完自动回收
 ```
 
 ### 部署矩阵：`node dev/deploy-test.js`
 
-部署方式变多以后，最容易漏的不是业务逻辑，而是「打包产物在另一种形态下起不来」。
-这个脚本把同一份源码按各种形态装进临时目录，用各自的真实启动方式拉起，再跑同一套部署契约：
+部署方式变多后，最容易遗漏的往往不是业务逻辑，而是「打包产物在另一种形态下无法启动」。该脚本将同一份源码按各部署形态组装进临时目录，以各自真实的启动方式拉起服务，并验证同一套部署契约：
 
 | 形态 | 目录怎么来 | 用什么启动 | 主要证明什么 |
 | --- | --- | --- | --- |
@@ -52,9 +53,7 @@ node dev/run-ui.js      # 浏览器交互：自动起演示数据、8777 实例�
 | `fpk` | 真的执行 `python dev/build-fpk.py`，解开外层 tar 与 `app.tgz` | 先直接跑包内 `server/index.js`；POSIX 上再走 `cmd/main start|status|stop` | 安装包结构完整、生命周期脚本可用、pid/日志/退出正常 |
 | `migration` | 旧版 `QBRSS_DATA` 目录 | `node` | 1.7.0 的旧数据能被首次启动自动搬过来 |
 
-每个形态都会检查：`/api/health` 的 app/版本、首页 ETag → 304、`app.js` gzip、`/api/state` 里的
-`dataDir` 就是配置的目录、写一份 qB 配置后能落盘、退出（POSIX 走 SIGTERM）后配置还在、重启后仍在、
-以及**安装目录零写入**（运行时不往程序目录里写缓存/配置）。
+每种形态都会核验：`/api/health` 的应用名与版本、首页 `ETag` → `304`、`app.js` 的 gzip 压缩、`/api/state` 中的 `dataDir` 与配置一致、写入 qBittorrent 配置可正常落盘、退出（POSIX 走 `SIGTERM`）与重启后配置仍保留，以及**安装目录零写入**（运行时不向程序目录写入缓存或配置）。
 
 ```bash
 node dev/deploy-test.js                    # 全部形态
@@ -63,26 +62,22 @@ node dev/deploy-test.js --modes fpk --keep # 保留临时目录，翻 build 与�
 ANIRSS_PYTHON=python3 node dev/deploy-test.js
 ```
 
-CI 里跑的是同一份脚本；Docker job 还会真的 `docker run` 一个容器，验证健康检查与 `/data` 重启持久化。
+CI 中运行的是同一套脚本；Docker job 还会实际执行 `docker run`，验证容器健康检查与 `/data` 重启持久化。
 
-**还需要真机确认的**（脚本替代不了，但已经只占少数）：fnOS 的应用中心授权（「应用设置 → 访问权限」）、
-真实 qBittorrent 5.x、跨硬盘硬链接、NAS 上的实际 uid/gid 与目录 ACL、以及网关 `/app/anirss` 反向代理。
+**仍需真机确认的项目**（脚本无法完全替代，但范围已大幅收窄）：fnOS 应用中心授权（「应用设置 → 访问权限」）、真实 qBittorrent 5.x、跨硬盘硬链接、NAS 上的实际 uid/gid 与目录 ACL，以及网关 `/app/anirss` 反向代理。
 
 ### 浏览器交互：`node dev/run-ui.js`
 
-以前跑 `dev/ui-*.js` 要先手工起演示数据、起 8777 实例、再手动开一个带 `--remote-debugging-port=9222` 的 Chrome。
-现在一条命令全包：自动跑 `dev/demo.js`（假 qB 18080 / 假 RSS 18081）、起 8777 实例、启动 headless Chrome，
-依次执行交互用例，最后回收所有进程。
+以前运行 `dev/ui-*.js` 需要手工启动演示数据、启动 `8777` 实例并手动打开带 `--remote-debugging-port=9222` 的 Chrome。现在一条命令全包：自动拉起 `dev/demo.js`（模拟 qBittorrent `18080` / 模拟 RSS `18081`）、`8777` 实例与 headless Chrome，依次执行交互用例并在结束后回收全部进程。
 
 ```bash
-node dev/run-ui.js                              # ui-actions / subs / patch / modal / history
+node dev/run-ui.js                              # ui-auth / actions / subs / patch / modal / history
 node dev/run-ui.js --only ui-modal-check,ui-history-check
 node dev/run-ui.js --headed                     # 有桌面时看着它点
 ANIRSS_CHROME=/path/to/chrome node dev/run-ui.js
 ```
 
-注意：8777 / 9222 / 18080 / 18081 会被占用，跑之前先关掉手头的演示实例。
-`ui-shot.js`（会改 `docs/` 截图）和 `ui-empty.js`（需要另一个空数据实例）不在默认列表里，仍按原方式手动跑。
+注意：脚本会占用 `8777` / `9222` / `18080` / `18081` 端口，运行前请先停止本地已有的演示实例。`ui-shot.js`（会更新 `docs/` 截图）与 `ui-empty.js`（需要单独的空数据实例）不在默认列表中，仍按原方式手动运行。
 
 ### 性能要点
 
@@ -170,7 +165,7 @@ python dev/pack-dev.py anirss.fpk anirss-dev.fpk --dev-identity
 好处是两边**互不覆盖**：正式版照常升级，dev 包想装多少次装多少次，数据目录由 fnOS 按 appname 隔离（`/var/apps/anirss-dev/var` vs `/var/apps/anirss/var`）。代价：
 
 - dev 应用是另一个运行用户，需要在它的「应用设置 → 访问权限」里重新授权 qB 下载目录与硬链接目标目录；
-- 配置不互通，想用现有配置就在正式版里「配置导出」，再在 dev 版里导入。
+- 各实例独立存储配置。开发测试使用模拟 RSS 和下载器，避免导入生产任务。
 
 版本号仍按 `900 + 提交数` 递增，但只和它自己的上一版比较，所以不会把正式版挡在门外。
 
@@ -271,6 +266,7 @@ anirss/
 │   ├── server/         # Node.js 后端（HTTP、RSS、qB、调度、存储）
 │   ├── www/            # 原生 HTML/CSS/JS 前端 + 主题初始化
 │   └── ui/             # fnOS 桌面入口配置与图标
+├── web/                # Next 前端和浏览器回归测试
 ├── cmd/                # fnOS 生命周期脚本
 ├── config/             # fnOS privilege / resource
 ├── wizard/             # 卸载向导
@@ -287,54 +283,64 @@ anirss/
 
 ## 后端接口
 
+以下为常用核心接口概览，完整路由以 [app/server/index.js](../app/server/index.js) 为准：
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/state` | 全量状态（追番、预设、统计、最近下载、日志） |
-| POST | `/api/qb/test` | 测试 qBittorrent 连接 |
-| PUT | `/api/qb/config` | 保存连接配置 |
-| GET | `/api/qb/status` | qB 版本、速度、活动任务 |
+| GET | `/api/health` | 服务健康检查（应用名、版本） |
+| GET / POST / PUT | `/api/auth/*` | 鉴权状态、首次初始化、登录、登出 / 全部注销、改密、恢复码与重置、免密白名单与可信反代配置 |
+| GET | `/api/state` | 全量状态（追番、预设、统计、最近下载、日志），支持 ETag / 304 与 gzip |
+| POST | `/api/updates/check` | 手动检查 GitHub 正式版更新 |
+| POST | `/api/qb/test` | 测试 qBittorrent 连接；与已保存配置一致时写入验证时间 |
+| PUT | `/api/qb/config` | 保存连接配置；同一进程内保存刚测试成功的相同草稿时保留验证结果 |
+| GET | `/api/qb/status` | qBittorrent 版本、实时速度与活动任务 |
 | PUT | `/api/proxy` | 保存网络代理配置 |
-| POST | `/api/proxy/test` | 通过当前/表单代理测试请求 |
+| POST | `/api/proxy/test` | 使用当前或表单代理配置测试连通性 |
 | GET | `/api/cover/:id` | 同源代理追番封面图片 |
-| POST | `/api/subs/:id/meta` | 刷新追番的封面/番组信息 |
-| POST | `/api/resolve` | 从追番地址解析名称 / 番组信息，不落库 |
-| POST | `/api/guess-episode` | 从文件名/种子名猜集数（最多 50 行） |
-| GET | `/api/search` | 在站点搜索番剧与发布组（`q`、`baseId`、`limit`、`phase=core\|full`）；`core` 先返回番剧/发布组/主页大小，`full` 再补字幕组 RSS 的精确体积 |
-| GET | `/api/image` | 同源代理搜索结果封面（仅允许配置站点与 Mikan/bgm 域名） |
-| GET/POST | `/api/extras` | 补番记录列表 / 新增磁力链接 |
-| POST | `/api/extras/upload` | 新增种子文件（base64） |
-| POST | `/api/extras/status` | 批量刷新补番任务状态（下载完成的会顺带自动硬链接） |
-| PUT | `/api/hardlink` | 保存硬链接设置（扩展名 / 默认目标目录 / 去掉种子顶层目录） |
-| POST | `/api/extras/preview-paths` | 按提交时的规则计算补番的下载目录和入库目标。批量请求通过 `entries` 提供各条的磁力链接或文件名及季号 |
-| POST | `/api/extras/:id/hardlink` | 立即对某条补番执行硬链接（幂等，已有的文件跳过） |
-| PUT | `/api/extras/:id/hardlink` | 修改补番的系列目录名、目标、季号、开关、重命名及偏移。目标支持 `${series}`、`${season}` 和兼容变量 `${name}`，空串关闭入库 |
-| POST | `/api/extras/:id/subs/upload` | 批量上传外挂字幕（`{files:[{name,data(base64)}]}`）；zip/tar 压缩包自动解压，非字幕文件跳过 |
-| POST | `/api/extras/:id/subs/fetch` | 从 http 直链抓取字幕（字幕文件或 zip/tar 压缩包，≤96MB） |
+| POST | `/api/subs/:id/meta` | 刷新追番的封面与番组信息 |
+| POST | `/api/resolve` | 从追番地址解析名称与番组信息，不落库 |
+| POST | `/api/guess-episode` | 从文件名或种子名猜测集数（最多 50 行） |
+| GET | `/api/search` | 在站点搜索番剧与发布组（`q`、`baseId`、`limit`、`phase=core\|full`）；`core` 先返回番剧、发布组与主页大小，`full` 再补字幕组 RSS 的精确体积 |
+| GET | `/api/image` | 同源代理搜索结果封面（仅允许配置站点与 Mikan / bgm 域名） |
+| GET / POST / PUT / DELETE | `/api/paths`、`/api/paths/default-download` | 媒体库预设增删改查与默认下载目录设置 |
+| GET / POST | `/api/extras` | 补番记录列表 / 新增磁力链接 |
+| POST | `/api/extras/upload` | 新增种子文件（Base64） |
+| POST | `/api/extras/status` | 批量刷新补番任务状态（下载完成的会自动触发硬链接） |
+| PUT / GET | `/api/hardlink`、`/api/hardlink/probe` | 保存全局硬链接设置 / 探测目录可用性与权限 |
+| POST | `/api/extras/preview-paths` | 按提交规则计算补番的下载目录与入库目标；批量请求通过 `entries` 传入各条磁力或文件名及季号 |
+| POST | `/api/extras/:id/hardlink` | 立即对指定补番执行硬链接（幂等，已有文件跳过） |
+| PUT | `/api/extras/:id/hardlink` | 修改补番的系列目录名、目标、季号、开关、重命名与偏移；目标支持 `${series}`、`${season}` 及兼容变量 `${name}`，空串关闭入库 |
+| POST | `/api/extras/:id/subs/upload` | 批量上传外挂字幕（`{files:[{name,data(base64)}]}`）；`zip` / `tar` 压缩包自动解压，非字幕文件跳过 |
+| POST | `/api/extras/:id/subs/fetch` | 从 HTTP 直链抓取字幕或压缩包（≤ 96 MB） |
 | DELETE | `/api/extras/:id/subs` | 删除字幕库文件；`?name=<相对路径>` 删单个，`?all=1` 清空 |
-| DELETE | `/api/extras/:id` | 删除补番记录（同时清空其字幕库）；`?deleteTorrent=1&deleteFiles=1` 同时删除 qB 任务与文件 |
-| POST | `/api/preview` | 预览任意 RSS + 正则，不落库 |
-| GET/POST | `/api/subs` | 追番列表 / 新增 |
-| PUT/DELETE | `/api/subs/:id` | 修改 / 删除 |
+| DELETE | `/api/extras/:id` | 删除补番记录并清空其字幕库；`?deleteTorrent=1&deleteFiles=1` 同时删除 qBittorrent 任务与文件 |
+| POST | `/api/media-library/*` | 本地媒体库整理：目录浏览（`directories`）、预设解析（`resolve`）、入库/字幕导入/批量重命名的预览与执行（`preview` / `apply`） |
+| POST | `/api/preview` | 预览任意 RSS 与正则匹配结果，不落库 |
+| GET / POST | `/api/subs` | 追番列表 / 新增追番 |
+| PUT / DELETE | `/api/subs/:id` | 修改 / 删除追番 |
 | POST | `/api/subs/:id/check` | 立即检查并提交新匹配 |
-| POST | `/api/subs/:id/preview` | 预览该追番 |
-| POST | `/api/subs/:id/download` | 手动下载某条 |
-| POST | `/api/subs/:id/toggle` | 暂停 / 启用 |
+| POST | `/api/check-all` | 排队立即检查全部已启用的追番 |
+| POST | `/api/subs/:id/preview` | 预览该追番的 RSS 匹配情况 |
+| GET / PUT | `/api/subs/:id/items`、`/api/subs/:id/skip-item` | 查看缓存条目 / 标记或恢复单条跳过 |
+| POST | `/api/subs/:id/download`、`/api/subs/:id/download-existing` | 手动下载单条 / 补下当前全部匹配 |
+| POST | `/api/subs/:id/toggle` | 暂停 / 启用追番 |
 | POST | `/api/subs/:id/reset` | 清空已见记录 |
-| GET/DELETE | `/api/downloads` | 下载记录 / 清空 |
-| POST | `/api/downloads/:id/retry` | 重试失败记录 |
-| GET | `/api/export` | 导出配置（不含密码） |
-| POST | `/api/import` | 导入配置（站点 / 路径 / 追番 / 补番 / 连接；密码不从文件读取） |
+| GET / DELETE | `/api/downloads` | 下载记录列表 / 清空记录 |
+| POST | `/api/downloads/:id/retry`、`/api/downloads/:id/allow-redownload` | 重试失败记录 / 解除去重允许重下 |
+| GET | `/api/logs` | 查看运行日志 |
+| GET | `/api/export` | 导出预设、追番、补番、硬链接与连接设置，不含连接密码、鉴权配置或内置站点 |
+| POST | `/api/import` | [导入配置](USAGE.md#配置备份与导入)；仅在实际补全配置时返回对应的 `imported.qb` 或 `imported.proxy` 标记 |
 
-所有接口都基于同源访问，没有额外的 API Token。独立端口不要把 18181 直接暴露到公网。
+除 `/api/health` 与鉴权入口外，接口均受管理员会话鉴权与同源 CSRF 保护，目前不提供独立的 API Token。独立端口 `18181` 为明文 HTTP，切勿直接暴露到公网。
 
 ## 限制
 
-- 只按标题匹配，不解析简介、字幕组字段或集数范围。
-- 不做多用户隔离，也没有内置登录（依赖本机回环或网络访问控制）。
-- 不把追番同步到 qBittorrent 自带 RSS 列表。
-- 应用停止运行期间不会检查 RSS；重新启动后由调度器继续。
-- 预设保存绝对目录和相对存放布局。追番提交时解析所选预设或使用任务自填的下载目录。补番独立指定下载目录，提交时解析入库预设并保存布局与目标目录。启动和导入时会迁移旧预设，旧关联下载目录转为已有追番的自定义目录。
-- 站点搜索只支持 Mikan 系站点，依赖站点的 RSS 搜索与页面结构；站点改版可能导致搜索失效，此时手动填写追番路径仍然可用。
-- 补番记录里的种子文件不会保存在应用数据里（只记录 infohash、文件名和路径），需要重新上传才能再次提交。
-- 补番硬链接只作用于「补番」，追番下载暂不参与；默认「正片 + 字幕」模式依赖集数识别，识别不到集数的剧场版会退化为链接最浅一层的视频；同集多个版本只保留路径最浅/体积最大的那个；硬链接要求目标目录与 qBittorrent 保存目录在同一文件系统，跨分区会失败；qBittorrent 在 Docker 里时，容器内路径必须在本机同样存在，否则会看到「下载目录在本机不存在或应用没有访问权限」。
-- 依赖 Node.js 18+ 和 qBittorrent WebAPI v2（qB 4.x / 5.x）。
+- 追番筛选仅基于标题匹配，不解析简介、字幕组字段或集数范围。
+- 仅支持单管理员账号，不做多用户隔离。
+- 不将追番列表同步至 qBittorrent 自带 RSS 订阅。
+- 应用停止运行期间不会检查 RSS，重新启动后由调度器恢复。
+- 预设保存绝对根目录与相对存放布局：追番在提交时解析所选预设或使用任务自定义下载目录；补番独立指定下载目录，并在提交时固化入库布局与目标目录。启动与导入时会自动迁移旧版预设，旧关联下载目录会保留到对应追番的自定义目录中。
+- 站点搜索仅支持蜜柑计划（Mikan）系站点，依赖其 RSS 搜索与页面结构；若站点改版导致搜索不可用，仍可手动填写追番路径订阅。
+- 补番记录不保存 `.torrent` 文件本体（仅记录 infohash、文件名与路径），重新提交时需再次上传种子文件。
+- 补番自动硬链接仅作用于「补番」任务（本地已有文件可通过「管理媒体库」手动整理）：默认「正片 + 字幕」模式依赖集数识别，未识别出集数的剧场版会退化为链接最浅层的视频；同集多版本仅保留路径最浅、体积最大的文件；硬链接要求目标目录与 qBittorrent 保存目录位于同一文件系统，跨分区会失败；Docker 环境下容器内路径须与 qBittorrent 看到的路径一致，否则会提示「下载目录在本机不存在或应用没有访问权限」。
+- 运行依赖 Node.js 18+ 与 qBittorrent WebAPI v2（qBittorrent 4.x / 5.x）。
