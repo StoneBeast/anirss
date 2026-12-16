@@ -177,6 +177,7 @@ try {
   const button = name => page.getByRole('button', {name, exact:true})
   const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   await title('总览')
+  await expect(page.locator('.onboarding .card-title')).toHaveText('快速开始')
   if (packaged) {
     const cookies = await page.context().cookies()
     expect(cookies.some(c => c.name === 'anirss_next_sid')).toBeTruthy()
@@ -1240,6 +1241,12 @@ try {
   expect(logText.includes(password)).toBeFalsy()
   await page.getByRole('link', { name: '站点与媒体库', exact: true }).click()
   await expect(page.locator('.preset-list').first()).toContainText('导入测试库')
+  await page.getByRole('navigation').getByRole('link', { name: '总览' }).click()
+  await page.reload()
+  await expect(page.locator('#overview-qb-card .qb-empty')).toContainText('导入配置后需重新验证连接')
+  await expect(page.locator('.onboarding')).toHaveCount(0)
+  await page.locator('.configure').getByRole('link', { name: '去连接' }).click()
+  await expect(page.locator('#qb-user')).toHaveValue('imported-user')
 
   // AUTH-003、AUTH-004、AUTH-005、AUTH-006、AUTH-002
   const password2 = 'Bb2@' + randomUUID()

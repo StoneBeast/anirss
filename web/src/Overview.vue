@@ -53,7 +53,7 @@ const upcoming = computed(() => props.data.subs.filter(s => s.enabled)
   .sort((a, b) => (a.nextCheckAt ?? 0) - (b.nextCheckAt ?? 0)).slice(0, 5))
 const steps = computed(() => [
   { done: Boolean(props.data.qb.verifiedAt || props.data.qb.lastTest?.ok), title: '连接 qBittorrent', desc: '填写 WebUI 地址和账号，确保能添加种子' },
-  { done: props.data.stats.subs > 0, title: '新增追番', desc: '选内置站点 + 路径，配合包含/排除正则' }
+  { done: false, title: '新增追番', desc: '选内置站点 + 路径，配合包含/排除正则' }
 ])
 const cards = computed(() => {
   const { stats: s, extras } = props.data
@@ -88,9 +88,9 @@ const badges = new Map([['ok', ['green', '已提交']], ['failed', ['red', '失�
     </div>
   </header>
   <SubForm v-if="adding" @saved="adding = false" @close="adding = false" />
-  <div v-if="steps.some(step => !step.done)" class="card onboarding">
+  <div v-if="data.stats.subs === 0" class="card onboarding">
     <div class="card-head">
-      <div class="card-title">三步开始</div>
+      <div class="card-title">快速开始</div>
       <span class="chip accent"><span v-html="icon('zap')"></span>自动化</span>
     </div>
     <div class="card-body">
@@ -182,7 +182,8 @@ const badges = new Map([['ok', ['green', '已提交']], ['failed', ['red', '失�
               <span class="qb-logo pending" v-html="icon('server')"></span>
               <div style="min-width:0;flex:1"><div class="qb-name">qBittorrent</div><div class="qb-ver">{{ hostOf(data.qb.baseUrl) }} · 尚未验证</div></div>
             </div>
-            <div class="qb-empty">完成连接测试后，这里会显示 qBittorrent 版本、速度和活动任务。</div>
+            <div v-if="data.stats.subs > 0" class="qb-empty">导入配置后需重新验证连接。请检查账号和密码，再测试连接。</div>
+            <div v-else class="qb-empty">完成连接测试后，这里会显示 qBittorrent 版本、速度和活动任务。</div>
             <div class="configure"><RouterLink class="btn btn-sm" to="/connection"><span v-html="icon('plug')"></span>去连接</RouterLink></div>
           </template>
           <template v-else-if="!session.qbLive">
