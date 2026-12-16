@@ -944,7 +944,7 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
-  test('导入配置：qB 地址规范化 / 清验证状态 / 跨目标清除旧密码、同目标保留', () => {
+  test('导入配置：本机连接优先 / 新设备仅导入非敏感字段', () => {
     const { Store } = require('../app/server/store');
     const { Engine, sameQbTarget, sameProxyTarget } = require('../app/server/engine');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-imp-'));
@@ -1005,24 +1005,43 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
       assert.strictEqual(exported.extras[0].hardlink.season, 2);
 
-      // 3) 跨目标导入：更换地址或用户名后必须清除旧密码，防止凭据外泄
-      const diffRes = engine.importConfig({
-        qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true },
-        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u' },
-      });
+      // 3) 备份指向其他设备也不能替换本机连接或复用密码。
+      const backup = {
+        qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true, password: 'ignored', verifiedAt: 42 },
+        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u', password: 'ignored' },
+      };
+      const local = JSON.parse(JSON.stringify({ qb: store.data.qb, proxy: store.data.proxy }));
+      const client = engine.qbClient;
+      const diffRes = engine.importConfig(backup);
+      assert.deepStrictEqual(diffRes.imported, {});
+      assert.deepStrictEqual(diffRes.passwordsCleared, { qb: false, proxy: false });
+      assert.deepStrictEqual(store.data.qb, local.qb);
+      assert.deepStrictEqual(store.data.proxy, local.proxy);
+      assert.strictEqual(store.data.qb.skipTlsVerify, false);
+      assert.strictEqual(store.data.qb.verifiedAt, 1700000000000);
+      assert.strictEqual(engine.qbClient, client);
+      assert.ok(client);
 
-      assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '地址应补协议并去掉尾斜杠');
-      assert.strictEqual(store.data.qb.username, 'new');
-      assert.strictEqual(store.data.qb.password, '', '跨目标导入必须清除旧 qB 密码');
-      assert.strictEqual(diffRes.passwordsCleared.qb, true);
-      assert.strictEqual(store.data.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
-      assert.strictEqual(store.data.qb.lastTest, null, '导入后应清掉旧测试结果');
-      assert.strictEqual(engine.qbClient, null, '导入后应重置 qB 客户端');
-
-      assert.strictEqual(store.data.proxy.host, '10.0.0.2');
-      assert.strictEqual(store.data.proxy.port, 7891);
-      assert.strictEqual(store.data.proxy.password, '', '跨目标导入必须清除旧代理密码');
-      assert.strictEqual(diffRes.passwordsCleared.proxy, true);
+      const fresh = new Engine(new Store(path.join(dir, 'fresh.json')));
+      assert.throws(() => fresh.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
+      fresh.qbClient = client;
+      assert.deepStrictEqual(fresh.importConfig(backup).imported, { qb: 1, proxy: 1 });
+      assert.strictEqual(fresh.data.qb.baseUrl, 'http://new.local:9000');
+      assert.strictEqual(fresh.data.qb.username, 'new');
+      assert.strictEqual(fresh.data.qb.skipTlsVerify, true);
+      assert.strictEqual(fresh.data.qb.password, '');
+      assert.strictEqual(fresh.data.qb.verifiedAt, 0);
+      assert.strictEqual(fresh.data.qb.lastTest, null);
+      assert.strictEqual(fresh.qbClient, null);
+      assert.strictEqual(fresh.data.proxy.host, '10.0.0.2');
+      assert.strictEqual(fresh.data.proxy.port, 7891);
+      assert.strictEqual(fresh.data.proxy.password, '');
+      assert.deepStrictEqual(fresh.importConfig(exported).imported.qb, undefined);
+      assert.strictEqual(fresh.data.qb.username, 'new');
+      const mixed = new Engine(new Store(path.join(dir, 'mixed.json')));
+      mixed.saveQb({});
+      assert.deepStrictEqual(mixed.importConfig(backup).imported, { proxy: 1 });
+      assert.strictEqual(mixed.data.qb.username, 'admin');
 
       // 4) saveQb / saveProxy 更换目标时不输入新密码同样清除旧密码
       engine.saveQb({ baseUrl: 'http://new.local:9000', username: 'new', password: 'pw1' });
@@ -1060,7 +1079,7 @@ test('硬链接：正片/字幕识别与规划', () => {
       engine.extras.updateExtraHardlink(importedExtra.id, { season: 3 });
       assert.strictEqual(engine.state().extras[0].hardlink.season, 3, '补番服务应读写导入后替换的数据对象');
 
-      assert.throws(() => engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
+      assert.strictEqual(engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }).imported.qb, undefined);
       assert.strictEqual(store.data.qb.baseUrl, 'http://other.local:9000', '非法地址不应改动现有配置');
     } finally {
       console.log = origLog;

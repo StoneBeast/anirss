@@ -852,7 +852,6 @@ export const useSession = defineStore('session', () => {
     try {
       const result = await request<{
         imported: { qb?: number; proxy?: number }
-        passwordsCleared: { qb: boolean; proxy: boolean }
         totals: { paths: number; subs: number; extras: number }
       }>('import', payload as object)
       if (result.imported.qb) clearQbLive()

@@ -1,5 +1,6 @@
 'use strict';
 
+const { defaultData } = require('./store');
 const { createHmac, randomBytes } = require('node:crypto');
 const {
   APP_VERSION,
@@ -514,7 +515,7 @@ class Engine {
 
     const changed = nextBase !== qb.baseUrl || nextUser !== qb.username ||
       nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
-    const next = { ...qb, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
+    const next = { ...qb, configured: true, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
     if (changed) {
       const tested = qb.lastTest?.ok && this.pendingQbTest?.fingerprint === qbFingerprint(next);
       next.verifiedAt = tested ? qb.lastTest.at : 0;
@@ -2204,34 +2205,25 @@ class Engine {
     if (Array.isArray(src.paths)) { next.paths = src.paths; counts.paths = src.paths.length; }
     if (Array.isArray(src.subs)) { next.subs = src.subs; counts.subs = src.subs.length; }
     if (Array.isArray(src.extras)) { next.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
-    if (src.qb && typeof src.qb === 'object') {
-      const qb = { ...next.qb };
-      next.qb = qb;
-      const prevTarget = { baseUrl: qb.baseUrl, username: qb.username };
-      const nextBaseUrl = src.qb.baseUrl ? normalizeBaseUrl(src.qb.baseUrl) : qb.baseUrl;
-      const nextUsername = src.qb.username !== undefined ? String(src.qb.username || '').slice(0, 120) : qb.username;
-      const sameTarget = sameQbTarget({ baseUrl: nextBaseUrl, username: nextUsername }, prevTarget);
-      qb.baseUrl = nextBaseUrl;
-      qb.username = nextUsername;
-      if (src.qb.skipTlsVerify !== undefined) qb.skipTlsVerify = !!src.qb.skipTlsVerify;
-      // 密码不从导入文件读取：仅目标完全一致时保留本机密码，目标变化时清除旧密码防止凭据外泄
-      if (!sameTarget && qb.password) {
-        qb.password = '';
-        passwordsCleared.qb = true;
+    // 下载器和代理分别判断。旧版没有配置标记，按出厂值及测试记录识别。
+    const defaults = defaultData();
+    const untouched = (key) => Object.entries(defaults[key]).every(([k, v]) => next[key][k] === v);
+    if (src.qb && typeof src.qb === 'object' && !next.qb.configured && untouched('qb')) {
+      const qb = { ...defaults.qb };
+      if (src.qb.baseUrl) qb.baseUrl = normalizeBaseUrl(src.qb.baseUrl);
+      if (src.qb.username !== undefined) qb.username = String(src.qb.username || '').slice(0, 120);
+      qb.skipTlsVerify = !!src.qb.skipTlsVerify;
+      if (qb.baseUrl !== next.qb.baseUrl || qb.username !== next.qb.username || qb.skipTlsVerify) {
+        next.qb = qb;
+        counts.qb = 1;
       }
-      qb.verifiedAt = 0;
-      qb.lastTest = null;
-      counts.qb = 1;
     }
-    if (src.proxy && typeof src.proxy === 'object') {
-      const prevProxy = this.data.proxy;
-      const candidate = normalizeProxy(Object.assign({}, src.proxy, { password: '' }), prevProxy);
-      const sameTarget = sameProxyTarget(candidate, prevProxy);
-      const keepPass = sameTarget ? prevProxy.password : '';
-      if (!sameTarget && prevProxy.password) passwordsCleared.proxy = true;
-      const incoming = Object.assign({}, src.proxy, { password: keepPass });
-      next.proxy = normalizeProxy(incoming, prevProxy);
-      counts.proxy = 1;
+    if (src.proxy && typeof src.proxy === 'object' && untouched('proxy')) {
+      const proxy = normalizeProxy({ ...src.proxy, password: '' }, defaults.proxy);
+      if (JSON.stringify(proxy) !== JSON.stringify(defaults.proxy)) {
+        next.proxy = proxy;
+        counts.proxy = 1;
+      }
     }
     if (src.hardlink && typeof src.hardlink === 'object') {
       next.hardlink = this.extras.importedHardlinkConfig(src.hardlink);
@@ -2239,6 +2231,7 @@ class Engine {
     }
 
     this.store.save(this.store.normalize(next));
+    if (counts.qb) this.pendingQbTest = null;
     if (counts.proxy) setProxy(this.data.proxy);
     // 站点计数以归一化后的配置为准。
     if (src.bases !== undefined) counts.bases = this.data.bases.length;
@@ -2248,13 +2241,8 @@ class Engine {
     this.homeMetaCache.clear();
     this.searchJobs.clear();
     this.searchFeedCache.clear();
-    // qB 连接信息可能整体换了一台机器，清掉旧客户端与状态缓存
-    this.resetQb();
-    const clearedList = [];
-    if (passwordsCleared.qb) clearedList.push('qBittorrent');
-    if (passwordsCleared.proxy) clearedList.push('网络代理');
-    const clearedTip = clearedList.length ? `（${clearedList.join('、')}连接目标已变更，已清除旧密码，请重新输入并测试）` : '';
-    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}${clearedTip}`);
+    if (counts.qb) this.resetQb();
+    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}`);
     return {
       ok: true,
       imported: counts,
@@ -2265,9 +2253,7 @@ class Engine {
         subs: this.data.subs.length,
         extras: this.data.extras.length,
       },
-      note: clearedList.length
-        ? `出于安全考虑，导入不会读取连接密码；${clearedList.join('、')}目标已变化，已清除旧密码，请前往「设置」重新填写。`
-        : '出于安全考虑，导入不会读取 qBittorrent 与代理的密码；目标未变化，已保留本机原有的密码。',
+      note: '',
     };
   }
 

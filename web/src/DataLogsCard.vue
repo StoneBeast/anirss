@@ -58,10 +58,8 @@ async function confirmImport() {
   try {
     const r = await session.importConfig(pendingPayload.value)
     emit('imported', Boolean(r.imported.qb), Boolean(r.imported.proxy))
-    const cleared = [r.passwordsCleared.qb && 'qBittorrent', r.passwordsCleared.proxy && '网络代理'].filter(Boolean)
     const t = r.totals || {}
     importMessage.value = `已导入：路径 ${t.paths || 0}、追番 ${t.subs || 0}、补番 ${t.extras || 0}`
-    if (cleared.length) importMessage.value += '。' + cleared.join('、') + '目标已变更，旧密码已清除，请重新填写。'
     pendingPayload.value = undefined
     pendingFileName.value = ''
     fetchedLogs.value = undefined
@@ -134,8 +132,8 @@ async function refreshLogs() {
     @cancel="session.busy && $event.preventDefault()">
     <div class="modal-head"><h2 class="modal-title" id="import-title">导入配置</h2></div>
     <div class="modal-body">
-      <p style="margin:0;white-space:pre-line">会用「{{ pendingFileName }}」里的内容覆盖当前的媒体库预设、追番和补番记录（{{ data.subs.length }} 个追番 → 导入文件的条数）。
-站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响；导出文件不含 qBittorrent 与代理的密码，导入时会保留本机已保存的密码。建议先导出当前的配置作为备份。</p>
+      <p style="margin:0;white-space:pre-line">会用「{{ pendingFileName }}」里的内容覆盖当前的媒体库预设、追番、补番记录和硬链接设置（{{ data.subs.length }} 个追番 → 导入文件的条数）。
+站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响。建议先导出当前的配置作为备份。</p>
       <p v-if="importDialogError" class="notice red" role="alert" style="margin-top:12px">{{ importDialogError }}</p>
     </div>
     <div class="modal-foot">

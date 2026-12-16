@@ -1992,7 +1992,7 @@ async function main() {
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');
     assert.strictEqual(health.app, 'anirss');
-    // 导入前先让 qB 处于「已验证」、代理带密码，验证导入会重置验证状态但保留密码
+    // 导入前先让 qB 处于「已验证」、代理带密码，验证导入会保留验证状态和密码
     await api('/api/qb/test', { method: 'POST', body: {} });
     await api('/api/proxy', {
       method: 'PUT',
@@ -2033,14 +2033,14 @@ async function main() {
     assert.strictEqual(afterImport.subs.length, 1, '导入是覆盖式的');
     assert.strictEqual(afterImport.subs[0].name, '导入追番');
     assert.strictEqual(afterImport.qb.hasPassword, pwBefore, '导入不应清掉本机 qB 密码');
-    assert.strictEqual(afterImport.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
-    assert.strictEqual(afterImport.qb.lastTest, null, '导入后应清掉旧测试结果');
+    assert.deepStrictEqual(afterImport.qb, beforeImport.qb);
+    assert.deepStrictEqual(afterImport.proxy, beforeImport.proxy);
     assert.strictEqual(afterImport.proxy.hasPassword, true, '导入不应清掉本机代理密码');
     // 文件里塞的密码不能被采用：仍用本机保存的密码登录 mock qB（它只认 secret）
     const retest = await api('/api/qb/test', { method: 'POST', body: {} });
     assert.strictEqual(retest.ok, true, '导入文件里的密码不应生效');
     await expectError(() => api('/api/import', { method: 'POST', body: { hello: 1 } }), 400, '没有可导入的配置项');
-    console.log('✓ 配置导入（覆盖式 / 保留密码 / 重置 qB 验证 / 拒绝空文件）');
+    console.log('✓ 配置导入（覆盖式 / 保留密码 / 保留 qB 验证 / 拒绝空文件）');
 
     await productionChecks();
     await securityLifecycleChecks();

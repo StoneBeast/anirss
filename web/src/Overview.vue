@@ -182,8 +182,7 @@ const badges = new Map([['ok', ['green', '已提交']], ['failed', ['red', '失�
               <span class="qb-logo pending" v-html="icon('server')"></span>
               <div style="min-width:0;flex:1"><div class="qb-name">qBittorrent</div><div class="qb-ver">{{ hostOf(data.qb.baseUrl) }} · 尚未验证</div></div>
             </div>
-            <div v-if="data.stats.subs > 0" class="qb-empty">导入配置后需重新验证连接。请检查账号和密码，再测试连接。</div>
-            <div v-else class="qb-empty">完成连接测试后，这里会显示 qBittorrent 版本、速度和活动任务。</div>
+            <div class="qb-empty">完成连接测试后，这里会显示 qBittorrent 版本、速度和活动任务。</div>
             <div class="configure"><RouterLink class="btn btn-sm" to="/connection"><span v-html="icon('plug')"></span>去连接</RouterLink></div>
           </template>
           <template v-else-if="!session.qbLive">

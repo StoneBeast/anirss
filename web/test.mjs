@@ -1229,6 +1229,8 @@ try {
   expect(exportedObj.app).toBe('anirss')
   await page.locator('#import-file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{invalid') })
   await expect(page.getByText(/不是有效的 JSON 文件/)).toBeVisible()
+  const localConnections = await state()
+  expect(localConnections.qb.verifiedAt).toBeGreaterThan(0)
   const modifiedExport = {
     ...exportedObj,
     qb: { ...exportedObj.qb, username: 'imported-user' },
@@ -1237,14 +1239,19 @@ try {
   }
   await page.locator('#import-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(modifiedExport)) })
   await expect(page.getByRole('dialog')).toContainText('覆盖当前的媒体库预设')
+  await expect(page.getByRole('dialog')).not.toContainText(/代理|密码|qBittorrent|下载器/)
   await button('取消').click()
   await page.locator('#import-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(modifiedExport)) })
   await page.getByRole('dialog').getByRole('button', { name: '覆盖导入' }).click()
   await expect(page.getByText(/已导入：路径/)).toBeVisible()
-  await expect(page.locator('#qb-user')).toHaveValue('imported-user')
-  await expect(page.locator('#proxy-user')).toHaveValue('imported-proxy')
+  await expect(page.getByText(/已导入：路径/)).not.toContainText(/代理|密码|qBittorrent|下载器/)
+  await expect(page.locator('#qb-user')).toHaveValue(localConnections.qb.username)
+  await expect(page.locator('#proxy-user')).toHaveValue(localConnections.proxy.username)
   await expect(page.locator('#qb-pass')).toHaveValue('')
-  expect((await state()).qb.username).toBe('imported-user')
+  await expect(verification).toHaveText('已验证')
+  const afterImport = await state()
+  expect(afterImport.qb).toEqual(localConnections.qb)
+  expect(afterImport.proxy).toEqual(localConnections.proxy)
   await page.locator('.logs-details summary').click()
   await button('刷新日志').click()
   await expect(page.locator('.log-row').first()).toBeVisible()
@@ -1256,10 +1263,9 @@ try {
   await expect(page.locator('.preset-list').first()).toContainText('导入测试库')
   await page.getByRole('navigation').getByRole('link', { name: '总览' }).click()
   await page.reload()
-  await expect(page.locator('#overview-qb-card .qb-empty')).toContainText('导入配置后需重新验证连接')
+  await title('总览')
+  await expect(page.locator('#overview-qb-card')).not.toContainText('导入配置')
   await expect(page.locator('.onboarding')).toHaveCount(0)
-  await page.locator('.configure').getByRole('link', { name: '去连接' }).click()
-  await expect(page.locator('#qb-user')).toHaveValue('imported-user')
 
   // AUTH-003、AUTH-004、AUTH-005、AUTH-006、AUTH-002
   const password2 = 'Bb2@' + randomUUID()
