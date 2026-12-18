@@ -11,7 +11,10 @@
     "test:ui": "node dev/run-ui.js",
     "verify": "node dev/unit.js && node dev/smoke.js && node dev/perf-check.js && node dev/deploy-test.js",
     "verify:all": "npm run verify && npm run test:ui",
-    "lint": "eslint . && stylelint \"app/www/**/*.css\"",
+    "build:server": "node dev/build-server.js --write",
+    "typecheck:server": "tsc -p server --noEmit",
+    "check:server": "node dev/build-server.js",
+    "lint": "npm run check:server && eslint . && stylelint \"app/www/**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"app/www/**/*.css\" --fix"
   },
   "engines": {
@@ -19,9 +22,11 @@
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^5.10.0",
+    "@types/node": "18.19.130",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
     "stylelint": "^18.0.0",
-    "stylelint-config-standard": "^41.0.0"
+    "stylelint-config-standard": "^41.0.0",
+    "typescript": "5.9.3"
   }
 }
