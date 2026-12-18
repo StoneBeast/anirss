@@ -60,7 +60,7 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] UI-007 未编辑弹窗与抽屉可点击遮罩关闭；校验按下与释放位置，保护已编辑表单、已恢复草稿以及刚打开的弹层。
 - [x] UI-006 页面恢复可见时刷新业务数据并同步请求下载器状态，手动刷新适用于全部页面。
 - [x] UI-001、UI-005～007 对照 7 个空数据页面的导航布局，核验窄屏顶栏、下载器状态与三种弹窗的 Esc 焦点恢复，详见 [功能迁移对照表](MIGRATION.md#验收记录)。
-- [ ] 继续验证长列表与非空数据布局、其余弹层的焦点与历史记录、触屏拖动及弱网操作。
+- [x] UI-007 在 Chrome 验证非空 RSS 预览的长列表布局、触摸滚动、请求失败保留与重试，并补验 11 个弹层的焦点与历史记录。范围见[验收记录](MIGRATION.md#验收记录)。
 - [x] `2.0.9` 审查回归覆盖目录刷新、配置导入、搜索切站、补番重试、路径变量、非法种子与清空字幕确认，详见 [验收记录](MIGRATION.md#验收记录)。
 
 ## P2 · CI 与发布
@@ -68,13 +68,18 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] Next 前端改动独立执行类型检查、构建、FPK 自检与 Chrome 解包测试，并上传 FPK 与 `SHA256SUMS`。
 - [x] 纯文档改动仅检查分流规则；普通 CSS 与指定后端模块运行快速交互测试；鉴权、旧版公共入口、未分类变更及 `main` 非文档推送运行完整检查。
 - [x] 完整浏览器回归与 Node 测试并行执行，正式发布流程在打包前等待两者通过。
-- [ ] 记录各类运行耗时，拆分 `ui-actions.js`，逐步用条件等待替换固定休眠，失败时保留截图与日志。
-- [ ] 将 CI 优化单独回移至 `main` 时，按分支实际存在的脚本选择任务，并核对分支保护规则与必需检查名称。
+- [x] `81c8af9`、`ca00ccc` 拆出外观测试，按加载事件和主题状态等待。根目录 `npm run lint`、`npm run test:ui` 通过。6 组耗时约为鉴权 23 秒、综合交互 129 秒、字幕 7 秒、局部更新 16 秒、弹层 6 秒、历史 4 秒。用临时失败脚本验证 `dist/ui-results/` 下保存 PNG 和逐脚本耗时、退出码日志，下一脚本继续运行。
+- [x] 基于 `main` 的独立分支 `codex/main-ci-scope` 提交 `eafdf24`，保留正式版检查名称，快速模式只选正式版现有脚本。两分支 `python dev/test_ci_scope.py` 通过。GitHub 规则要求 PR、解决讨论、线性历史与 squash 合并，未指定必需检查名称。
+- [ ] 通过 PR 合入正式版分流并核验远端 Actions，当前只在本地提交。
 - [x] 增加 Next 测试包版本递增检查与 [隔离解包升级测试](../web/README.md#跨版本升级测试)。
-- [ ] 正式切换前完成 Docker 产物、旧数据迁移与回滚演练。
+- [x] `25c69f3` 用 1.16.2 服务生成临时数据，在副本上运行 Next、重启，再让 1.16.2 打开原目录。账号、下载预设、停用的追番与已见记录保留，重复检查未下载。另通过 2.0.21 到 2.0.22 的 Next 解包升级测试。
+- [x] `78228ee` 从已构建的 `web/dist` 组装独立 Docker 构建目录，直接启动其中的服务两次，确认 `anirss-next`、18183 端口和首页内容。
+- [ ] 本机无 Docker。待有 Docker 的 CI 实跑镜像构建、容器启动和重启检查，核验 `anirss-next-image` 产物。
 
 ## 验证入口
 
 - 在 `web` 目录执行 `npm test` 验证开发构建，执行 `npm run build:next` 验证实际安装包。
 - 使用 mise 时可在 `web` 目录执行 `mise exec -- npm run build:next`；版本覆盖与依赖维护见 [前端开发说明](../web/README.md)。
 - CI 工作流分流规则可在仓库根目录运行 `python dev/test_ci_scope.py` 检查。
+- 先在 `web` 执行 `npm run build`，再回根目录执行 `python dev/build-next.py --docker-context dist/next-context`。目标须为新目录。使用 `docker build -t anirss-next:ci dist/next-context` 构建镜像。
+- 若可信的 1.16.2 源码位于相邻的 `anirss-main-ci` 目录，可运行 `node web/test-upgrade.mjs ../anirss-main-ci/app/server/index.js dist/next-context/app/server/index.js 2.0.0 --rollback` 复跑模拟迁移与回滚。
