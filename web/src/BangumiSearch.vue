@@ -163,7 +163,7 @@ async function search() {
   } catch (e) {
     if (signal.aborted || runSeq !== seq) return
     const msg = e instanceof Error ? e.message : '请求超时'
-    enrichWarning.value = `体积统计未完成，先显示番组主页大小：${msg}`
+    enrichWarning.value = core.homePending ? `番剧详情未补全，保留已有结果：${msg}` : `体积统计未完成，先显示番组主页大小：${msg}`
   } finally {
     if (!signal.aborted && runSeq === seq) enriching.value = false
   }
@@ -224,7 +224,7 @@ async function search() {
       <div v-if="!error && !pending && result && !result.results.length" class="qb-empty" role="status">没有找到匹配的番剧，换个关键词或到站点确认名字。</div>
       <template v-else-if="result?.results.length">
         <div class="search-summary small faint">搜索「{{ result.query }}」：{{ result.results.length }} 部番剧 / {{ result.totalEpisodes }} 条单集 · {{ result.baseName || '' }}</div>
-        <div v-if="enriching" class="search-pending small"><span class="spinner"></span> 正在补齐字幕组精确体积…</div>
+        <div v-if="enriching" class="search-pending small"><span class="spinner"></span> {{ result?.homePending ? '正在加载番剧详情，补全字幕组和统计信息…' : '正在补齐字幕组精确体积…' }}</div>
         <div v-if="!pending && !error && (result.partial || enrichWarning)" class="notice amber" role="status">
           <span v-html="icon('alert')"></span>
           <div>
@@ -249,7 +249,7 @@ async function search() {
                 <span v-else-if="show.fromWorks" class="chip muted" title="这条只出现在站点搜索页：RSS 搜索里没有它的近期条目，所以本次匹配为 0 条">仅搜索页收录</span>
               </div>
               <div class="search-sub small faint">{{ show.homeUrl }}</div>
-              <p v-if="!show.subgroups.length">暂无字幕组</p>
+              <p v-if="!show.subgroups.length">{{ enriching && result.homePending ? '正在查询字幕组…' : '暂无字幕组' }}</p>
               <div class="subgroup-list">
                 <button v-for="group in show.subgroups" :key="group.id" class="subgroup-chip"
                   :class="{ hit: group.matched, 'has-size': Boolean(subgroupSizeText(group)) }"

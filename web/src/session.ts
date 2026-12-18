@@ -978,6 +978,7 @@ export interface SearchResponse {
   baseName?: string
   totalEpisodes: number
   partial?: boolean
+  homePending?: boolean
   enriched?: boolean
   pending?: boolean
   results: SearchShow[]

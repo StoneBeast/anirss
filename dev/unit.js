@@ -597,6 +597,42 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.notStrictEqual(engine.searchJobFor(base, '缺页', 4), partial);
   });
 
+  await testAsync('搜索：慢主页先显示作品，full 复用请求补齐名称和 RSS，保留其他缺页', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'test', url: 'https://example.org' });
+    engine.fetchSearchFeed = async () => ({ items: [{ link: `/Home/Episode/${'a'.repeat(40)}` }] });
+    engine.fetchEpisodeInfo = async () => ({ bangumiId: '4059', subgroupId: '1256' });
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchSubgroupRss = async () => ({ count: 2, episodes: [1, 2], items: 2 });
+    for (const missing of [false, true]) {
+      if (missing) engine.fetchSearchFeed = async () => { throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' }); };
+      let calls = 0;
+      let finish;
+      const home = new Promise((resolve) => { finish = resolve; });
+      engine.fetchHomeMetaFor = () => { calls++; return home; };
+      const q = String(missing);
+      const timer = setTimeout(() => finish(null), 4000);
+      try {
+        const core = await engine.searchBangumi({ q, phase: 'core' });
+        assert.strictEqual(core.homePending, true);
+        if (missing) assert.deepStrictEqual(core.results[0].subgroups, []);
+        else assert.strictEqual(core.results[0].subgroups[0].name, '字幕组 1256');
+        finish({ subgroups: [{ id: '1256', name: 'Nix-Raws', episodes: [], episodeCount: 0 }] });
+        const full = await engine.searchBangumi({ q });
+        assert.strictEqual(calls, 1);
+        assert.strictEqual(full.partial, missing);
+        assert.strictEqual(full.results[0].subgroups[0].name, 'Nix-Raws');
+        assert.strictEqual(full.results[0].subgroups[0].matched, missing ? 0 : 1);
+        assert.strictEqual(full.results[0].subgroups[0].episodeCount, 2);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  });
+
   await testAsync('搜索：缺页后中断再搜应补页，搜索页超时不能当作无匹配', async () => {
     const { Engine } = require('../app/server/engine');
     const engine = Object.create(Engine.prototype);

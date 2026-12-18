@@ -413,11 +413,11 @@ try {
   await expect(page.getByRole('button', {name:/星空字幕组/})).toBeVisible()
   await page.route(coreSearch, async route => {
     const response = await route.fetch()
-    await route.fulfill({ response, json: { ...await response.json(), partial: true } })
+    await route.fulfill({ response, json: { ...await response.json(), partial: true, homePending: true } })
   }, { times: 1 })
   await button('重试搜索').click()
   await expect(page.getByRole('dialog')).toContainText('番剧或字幕组可能不全')
-  await expect(page.getByRole('dialog')).toContainText('二阶段超时')
+  await expect(page.getByRole('dialog')).toContainText('番剧详情未补全，保留已有结果：二阶段超时')
   await page.route(url => url.pathname.endsWith('/api/search') && url.searchParams.get('phase') === 'full', async route => {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...await response.json(), enriched: false } })

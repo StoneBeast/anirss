@@ -95,19 +95,77 @@ const SEARCH_MAX_INFLIGHT = 6;
 const SEARCH_FEED_DEADLINE = 8000;
 const SEARCH_EPISODE_DEADLINE = 5000;
 const SEARCH_EPISODE_BUDGET = 8000;
-const SEARCH_HOME_DEADLINE = 7000;
+// 慢主页沿用同一请求，首屏只短等，余下时间交给 full。
+const SEARCH_HOME_DEADLINE = 40000;
+const SEARCH_HOME_PREVIEW = 1000;
 const SEARCH_RSS_DEADLINE = 5000;
-// 搜索页（/Home/Search）比番组主页重得多：它要列出站点上的全部作品，
-// 沿用主页的 7 秒会经常来不及，超时后只剩 RSS 里当前在播的那几部。
 const SEARCH_WORKS_DEADLINE = 12000;
 // 一次搜索最长等待：超出就返回已经拿到的部分，不再空等
 const SEARCH_CORE_BUDGET = 12000;
 const SEARCH_BUDGET = 14000;
+const SEARCH_SLOW_RSS_BUDGET = 2 * SEARCH_RSS_DEADLINE;
 const SEARCH_JOB_TTL = 5 * 60000;
 
 /** 搜索结果排序：集数多的在前，其次是本次命中数，最后按字幕组 id */
 function compareSubgroup(a, b) {
   return (b.episodeCount - a.episodeCount) || (b.matched - a.matched) || Number(a.id) - Number(b.id);
+}
+
+function buildSearchGroup(g, home, base) {
+  const homeSubs = (home && home.subgroups) || [];
+  const byId = new Map(homeSubs.map((s) => [String(s.id), s]));
+  const merged = [];
+  for (const s of g.subgroups.values()) {
+    const full = byId.get(String(s.id)) || null;
+    merged.push({
+      id: s.id,
+      name: (full && full.name) || s.name || `字幕组 ${s.id}`,
+      matched: s.hitCount,
+      sampleTitle: s.sampleTitle,
+      episodeCount: full ? full.episodeCount : 0,
+      episodeText: full ? episodeRanges(full.episodes) : '',
+      batch: !!(full && full.batch),
+      specials: full ? full.specials : 0,
+      exact: !!full,
+      ...sizeFields(full),
+      rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
+    });
+  }
+  for (const s of homeSubs) {
+    if (g.subgroups.has(String(s.id))) continue;
+    merged.push({
+      id: String(s.id),
+      name: s.name,
+      matched: 0,
+      sampleTitle: '',
+      episodeCount: s.episodeCount,
+      episodeText: episodeRanges(s.episodes),
+      batch: !!s.batch,
+      specials: s.specials || 0,
+      exact: true,
+      ...sizeFields(s),
+      rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
+    });
+  }
+  merged.sort(compareSubgroup);
+
+  const result = {
+    bangumiId: g.bangumiId,
+    title: (home && home.title) || g.title,
+    cover: (home && home.cover) || g.cover,
+    homeUrl: g.homeUrl,
+    airWeekday: (home && home.airWeekday) || '',
+    episodes: (home && home.episodes) || '',
+    episodeTotal: Number(String((home && home.episodes) || '').replace(/[^\d]/g, ''))
+      || merged.reduce((max, s) => Math.max(max, s.episodeCount || 0), 0),
+    bgmUrl: (home && home.bgmUrl) || '',
+    matched: g.hitCount,
+    hitCount: g.hitCount,
+    fromWorks: !!g.fromWorks,
+    order: g.order || 0,
+    subgroups: merged.slice(0, 40),
+  };
+  return { bangumiId: g.bangumiId, merged, result };
 }
 
 /** 把字幕组 RSS 的统计结果合并进搜索结果项（体积优先取种子真实长度） */
@@ -1573,16 +1631,18 @@ class Engine {
   }
 
   /** 站点级并发闸门：一次搜索的单集页 / 主页 / RSS 共用同一个队列 */
-  searchLimiterFor(url) {
+  searchLimiterFor(url, homesOnly = false) {
     let origin = '';
     try {
       origin = new URL(url).origin;
     } catch {
       origin = String(url);
     }
+    // 每站最多四个慢主页，给新搜索和单集请求留出两个并发位置。
+    if (homesOnly) origin = `home:${origin}`;
     let limiter = this.searchLimiters.get(origin);
     if (!limiter) {
-      limiter = createLimiter(SEARCH_MAX_INFLIGHT);
+      limiter = createLimiter(homesOnly ? SEARCH_MAX_INFLIGHT - 2 : SEARCH_MAX_INFLIGHT);
       this.searchLimiters.set(origin, limiter);
     }
     return limiter;
@@ -1653,13 +1713,19 @@ class Engine {
     const cached = this.homeMetaCache.get(homeUrl);
     if (cached && nowMs() - cached.at < 10 * 60000) return cached.data;
     return this.dedupe(this.homePending, homeUrl, async () => {
-      const res = await this.searchFetch(homeUrl, () => fetchBuffer(homeUrl, {
-        timeout: 20000,
-        deadline: SEARCH_HOME_DEADLINE,
-        maxBytes: 6 * 1024 * 1024,
-        headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
-      }), 'high');
+      const expires = nowMs() + SEARCH_HOME_DEADLINE;
+      const fetchHome = () => {
+        const remaining = expires - nowMs();
+        if (remaining <= 0) throw httpError(504, '番剧详情页排队超时', 'TIMEOUT');
+        return fetchBuffer(homeUrl, {
+          timeout: remaining,
+          deadline: remaining,
+          maxBytes: 6 * 1024 * 1024,
+          headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
+          proxy: this.data.proxy,
+        });
+      };
+      const res = await this.searchLimiterFor(homeUrl, true).run(() => this.searchFetch(homeUrl, fetchHome, 'high'));
       const data = parseMikanHome(res.buffer.toString('utf8'), res.url || homeUrl);
       this.homeMetaCache.set(homeUrl, { at: nowMs(), data });
       if (this.homeMetaCache.size > 100) this.homeMetaCache.delete(this.homeMetaCache.keys().next().value);
@@ -1718,8 +1784,8 @@ class Engine {
   }
 
   /**
-   * 一次搜索对应一个 job：`core` 在「站点搜索 + 单集页 + 番组主页」就绪时返回；
-   * `enrich()` 再补字幕组 RSS（体积 / 精确集数）。core 与 full 两次请求共享同一批抓取，
+   * 一次搜索对应一个 job：`core` 先返回已到达的页面结果，
+   * `enrichSearch()` 再补慢主页与字幕组 RSS（体积 / 精确集数）。core 与 full 两次请求共享同一批抓取，
    * 不会把同样的页面抓两遍。
    */
   searchJobFor(base, q, limit, phase) {
@@ -1768,6 +1834,7 @@ class Engine {
       enriched: !!job.enriched,
       pending: !job.enriched,
       phase: 'core',
+      homePending: job.groups.some((g) => !!g.pendingHome),
       timings: { ...job.timings, total: nowMs() - job.t0 },
     };
   }
@@ -1798,10 +1865,31 @@ class Engine {
   async runSearchEnrich(job) {
     const started = nowMs();
     job.timings.rssPartial = false;
-    const work = Promise.all(job.groups.map((g) => this.enrichGroupRss(job, g)));
+    let rssStarted;
+    const hasSlowHome = job.groups.some((g) => g.pendingHome);
+    const work = Promise.all(job.groups.map(async (g) => {
+      if (g.pendingHome) {
+        const home = await withTimeout(g.pendingHome, SEARCH_HOME_DEADLINE, null);
+        job.timings.homeEnrich = nowMs() - started;
+        if (home) {
+          const updated = g.build(home);
+          Object.assign(g.result, updated.result);
+          g.merged = updated.merged;
+        } else {
+          job.timings.homeIncomplete = true;
+          job.data.partial = true;
+        }
+        delete g.pendingHome;
+        delete g.build;
+      }
+      rssStarted ??= nowMs();
+      await this.enrichGroupRss(job, g);
+    }));
     work.catch(() => {});
-    await raceBudget(work, job.t0 + SEARCH_BUDGET, () => { job.timings.rssPartial = true; });
-    job.timings.rss = nowMs() - started;
+    const deadline = hasSlowHome ? started + SEARCH_HOME_DEADLINE + SEARCH_SLOW_RSS_BUDGET : job.t0 + SEARCH_BUDGET;
+    await raceBudget(work, deadline, () => { job.timings.rssPartial = true; });
+    job.timings.enrich = nowMs() - started;
+    job.timings.rss = rssStarted ? nowMs() - rssStarted : 0;
     job.enriched = !job.timings.rssPartial;
     job.at = nowMs();
     // 保留已经成功的单页缓存，但下次同词搜索必须能重新请求缺失的页面。
@@ -1809,7 +1897,7 @@ class Engine {
       this.searchJobs.delete(job.key);
     }
     const suffix = job.timings.rssPartial ? '（部分字幕组统计未完成，先返回主页大小）' : '';
-    this.log('info', `搜索「${job.query}」体积统计：${job.timings.rss}ms${suffix}`);
+    this.log('info', `搜索「${job.query}」补全详情和统计：${job.timings.enrich}ms${suffix}`);
   }
 
   /** 每个番剧组：用字幕组 RSS 校正集数与体积（最多 10 个发布组，请求由站点闸门排队） */
@@ -1979,63 +2067,17 @@ class Engine {
 
     const tHome = nowMs();
     const results = await Promise.all(Array.from(groups.values()).map(async (g) => {
-      const home = await ensureHome(g.bangumiId);
-      if (!home) job.timings.homeIncomplete = true;
-      const homeSubs = (home && home.subgroups) || [];
-      const byId = new Map(homeSubs.map((s) => [String(s.id), s]));
-      const merged = [];
-      for (const s of g.subgroups.values()) {
-        const full = byId.get(String(s.id)) || null;
-        merged.push({
-          id: s.id,
-          name: (full && full.name) || s.name || `字幕组 ${s.id}`,
-          matched: s.hitCount,
-          sampleTitle: s.sampleTitle,
-          episodeCount: full ? full.episodeCount : 0,
-          episodeText: full ? episodeRanges(full.episodes) : '',
-          batch: !!(full && full.batch),
-          specials: full ? full.specials : 0,
-          exact: !!full,
-          ...sizeFields(full),
-          rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
-        });
+      const task = ensureHome(g.bangumiId);
+      const home = await withTimeout(task, SEARCH_HOME_PREVIEW, undefined);
+      if (home === null) job.timings.homeIncomplete = true;
+      const build = (meta) => buildSearchGroup(g, meta, base);
+      const group = build(home);
+      if (home === undefined) {
+        group.pendingHome = task;
+        group.build = build;
       }
-      for (const s of homeSubs) {
-        if (g.subgroups.has(String(s.id))) continue;
-        merged.push({
-          id: String(s.id),
-          name: s.name,
-          matched: 0,
-          sampleTitle: '',
-          episodeCount: s.episodeCount,
-          episodeText: episodeRanges(s.episodes),
-          batch: !!s.batch,
-          specials: s.specials || 0,
-          exact: true,
-          ...sizeFields(s),
-          rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
-        });
-      }
-      merged.sort(compareSubgroup);
-
-      const result = {
-        bangumiId: g.bangumiId,
-        title: (home && home.title) || g.title,
-        cover: (home && home.cover) || g.cover,
-        homeUrl: g.homeUrl,
-        airWeekday: (home && home.airWeekday) || '',
-        episodes: (home && home.episodes) || '',
-        episodeTotal: Number(String((home && home.episodes) || '').replace(/[^\d]/g, ''))
-          || merged.reduce((max, s) => Math.max(max, s.episodeCount || 0), 0),
-        bgmUrl: (home && home.bgmUrl) || '',
-        matched: g.hitCount,
-        hitCount: g.hitCount,
-        fromWorks: !!g.fromWorks,
-        order: g.order || 0,
-        subgroups: merged.slice(0, 40),
-      };
-      job.groups.push({ bangumiId: g.bangumiId, merged, result, home });
-      return result;
+      job.groups.push(group);
+      return group.result;
     }));
     job.timings.homeWait = nowMs() - tHome;
 
@@ -2061,7 +2103,7 @@ class Engine {
 
   /**
    * 在配置好的站点里搜索番剧，返回番剧 + 发布组（字幕组）列表。
-   * `phase=core` 只等到「番剧 / 发布组 / 主页大小」，`phase=full`（默认）再补字幕组 RSS 的精确体积。
+   * `phase=core` 短等主页后返回，`phase=full`（默认）再补慢主页和字幕组 RSS 的精确体积。
    */
   async searchBangumi(input) {
     const src = input || {};
