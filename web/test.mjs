@@ -394,6 +394,47 @@ try {
   await expect(episode.getByRole('button',{name:'跳过此条'})).toBeEnabled()
   await expect(page.getByText('Demo 720p')).toBeVisible()
   await button('关闭').click()
+  await expect(button('预览')).toBeFocused()
+  const previewUrl = '**/api/subs/*/preview'
+  await page.route(previewUrl, async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const items = Array.from({length:80}, (_, i) => ({
+      ...data.items[0], key:String(i), title:`第 ${i + 1} 集 ${'长标题'.repeat(18)}`
+    }))
+    await route.fulfill({response, json:{...data, total:items.length, items}})
+  }, {times:1})
+  await button('预览').click()
+  const drawer = page.locator('dialog.drawer .drawer-body')
+  await expect(drawer.locator('.feed-item')).toHaveCount(80)
+  const savedViewport = page.viewportSize()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height:800})
+    await expect.poll(() => drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  const touch = await page.context().newCDPSession(page)
+  try {
+    const box = await drawer.boundingBox()
+    const point = ratio => [{x:box.x + 40, y:box.y + box.height * ratio}]
+    await touch.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:point(.8)})
+    for (const ratio of [.65, .45, .2]) {
+      await touch.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:point(ratio)})
+    }
+    await touch.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]})
+    await expect.poll(() => drawer.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  } finally {
+    await touch.detach()
+  }
+  await page.route(previewUrl, route => route.abort('timedout'), {times:1})
+  await button('重新预览').click()
+  await expect(drawer.getByRole('alert')).toBeVisible()
+  await expect(drawer.locator('.feed-item')).toHaveCount(80)
+  await button('重新预览').click()
+  await expect(drawer.locator('.feed-item')).toHaveCount(2)
+  await expect(drawer.getByRole('alert')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(button('预览')).toBeFocused()
+  await page.setViewportSize(savedViewport)
   expect(await page.evaluate(() => history.length)).toBe(length)
   let failFullSearch = true
   await page.route(url => url.pathname.endsWith('/api/search') && url.searchParams.get('phase') === 'full', route => {
