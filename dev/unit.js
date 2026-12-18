@@ -1148,6 +1148,40 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('搜索限流：高优先级先行，异常释放并发名额，同级按入队顺序执行', async () => {
+    const { createLimiter } = require('../app/server/limiter');
+    const limiter = createLimiter(1);
+    const order = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const first = limiter.run(() => gate);
+    const normal = limiter.run(() => { order.push('normal'); return 42; });
+    const failure = limiter.run(() => {
+      order.push('failure');
+      throw new Error('test failure');
+    }, { priority: 'high' });
+    const high = limiter.run(async () => { order.push('high'); return 'ok'; }, { priority: 'high' });
+    assert.deepStrictEqual(limiter.stats(), { active: 1, queued: 3, highQueued: 2, limit: 1 });
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('限流队列未在异常后排空')), 3000);
+    });
+    try {
+      release();
+      const results = await Promise.race([
+        Promise.all([first, assert.rejects(failure, /test failure/), high, normal]),
+        deadline,
+      ]);
+      assert.strictEqual(results[2], 'ok');
+      assert.strictEqual(results[3], 42);
+    } finally {
+      clearTimeout(timer);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(order, ['failure', 'high', 'normal']);
+    assert.deepStrictEqual(limiter.stats(), { active: 0, queued: 0, highQueued: 0, limit: 1 });
+  });
+
   await testAsync('存储：同步提交优先于正在写入的后台快照', async () => {
     const { AtomicFile } = require('../app/server/atomic-file');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-writer-unit-'));

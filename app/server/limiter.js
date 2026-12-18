@@ -1,5 +1,7 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.createLimiter = createLimiter;
 /**
  * 按站点（origin）的并发闸门。
  *
@@ -13,30 +15,24 @@ function createLimiter(max) {
   // 两条队列：high 给「卡住整体进度」的请求（站点搜索、番组主页），normal 给其余抓取
   const queue = { high: [], normal: [] };
   let active = 0;
-
   const takeNext = () => (queue.high.length ? queue.high.shift() : queue.normal.shift());
-
   const pump = () => {
     while (active < limit) {
-      const item = takeNext();
-      if (!item) return;
+      const start = takeNext();
+      if (!start) {return;}
       active++;
-      Promise.resolve()
-        .then(item.fn)
-        .then(item.resolve, item.reject)
-        .finally(() => {
-          active--;
-          pump();
-        });
+      start().finally(() => {
+        active--;
+        pump();
+      });
     }
   };
-
   return {
     /** 排队执行；resolve / reject 跟随 fn。priority='high' 时插到普通队列前面 */
     run(fn, opts) {
       const priority = opts && opts.priority === 'high' ? 'high' : 'normal';
       return new Promise((resolve, reject) => {
-        queue[priority].push({ fn, resolve, reject, priority });
+        queue[priority].push(() => Promise.resolve().then(fn).then(resolve, reject));
         pump();
       });
     },
@@ -50,5 +46,3 @@ function createLimiter(max) {
     },
   };
 }
-
-module.exports = { createLimiter };
