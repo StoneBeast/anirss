@@ -1,17 +1,20 @@
-// 只运行调用者指定的可信 Next 解包服务，共用本次测试创建的临时数据目录。
+// 仅运行可信的本地服务。跨版本演练用数据副本，回滚时重新打开原目录。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, request } from '@playwright/test'
 
-const [previous, current, expectedVersion] = process.argv.slice(2)
+const [previous, current, expectedVersion, mode] = process.argv.slice(2)
+const rollback = mode === '--rollback'
+assert(!mode || rollback)
 assert(previous && current && expectedVersion)
-const dir = await mkdtemp(join(tmpdir(), 'anirss-upgrade-'))
+const root = await mkdtemp(join(tmpdir(), 'anirss-upgrade-'))
+const dir = join(root, 'original')
 const rss = createServer((_, res) => {
   res.setHeader('Content-Type', 'application/rss+xml')
   res.end('<rss version="2.0"><channel><title>Upgrade</title><item><guid>one</guid><title>Episode 01</title></item></channel></rss>')
@@ -19,7 +22,7 @@ const rss = createServer((_, res) => {
 const host = '127.0.0.1'
 const origin = 'http://' + host + ':18778'
 const credentials = { username: 'upgrade-admin', password: randomUUID() + 'Aa1!' }
-const client = await request.newContext({ baseURL: origin + '/app/anirss-next/api/', extraHTTPHeaders: { Origin: origin } })
+const client = await request.newContext({ baseURL: origin + (rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } })
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_)/i.test(key)))
 Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_HOST: host, ANIRSS_PORT: '18778', ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
 
@@ -60,14 +63,15 @@ try {
   rss.listen(0, host)
   await once(rss, 'listening')
   const url = 'http://' + host + ':' + rss.address().port + '/feed'
-  let subId, pathId, originalKeys
+  let subId, pathId, originalKeys, previousVersion
   async function seenKeys() {
-    const config = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
+    const config = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
     return Object.keys(config.subs.find(item => item.id === subId)?.seen ?? {}).sort()
   }
   await run(previous, async () => {
     assert.equal((await api('auth/status')).initialized, false)
     await api('auth/setup', credentials)
+    previousVersion = (await api('state')).app.version
     const { path } = await api('paths', { name: '升级预设', root: dir, layout: '' })
     pathId = path.id
     const { sub, warning } = await api('subs', {
@@ -80,12 +84,12 @@ try {
     await expect.poll(seenKeys).toHaveLength(1)
     originalKeys = await seenKeys()
   })
-  async function verify() {
+  async function verify(version = expectedVersion) {
     const status = await api('auth/status')
     assert.equal(status.authenticated, true)
     assert.equal(status.username, credentials.username)
     const state = await api('state')
-    assert.equal(state.app.version, expectedVersion)
+    assert.equal(state.app.version, version)
     assert.equal(state.paths.find(p => p.id === pathId)?.root, dir)
     assert.equal(state.subs.length, 1)
     const [sub] = state.subs
@@ -102,7 +106,16 @@ try {
     assert.equal(result.downloaded, 0)
     assert.equal(result.failed, 0)
   }
+  if (rollback) {
+    assert.notEqual(previousVersion, expectedVersion)
+    env.ANIRSS_DATA = join(root, 'candidate')
+    await cp(dir, env.ANIRSS_DATA, { recursive: true })
+  }
   await run(current, async () => {
+    if (rollback) {
+      assert.equal((await api('auth/status')).authenticated, false)
+      await api('auth/login', credentials)
+    }
     await verify()
     await api('auth/logout', {})
     assert.equal((await api('auth/status')).authenticated, false)
@@ -110,9 +123,19 @@ try {
     await verify()
   })
   await run(current, verify)
+  if (rollback) {
+    env.ANIRSS_DATA = dir
+    await run(previous, async () => {
+      await verify(previousVersion)
+      await api('auth/logout', {})
+      await api('auth/login', credentials)
+      await verify(previousVersion)
+    })
+    console.log('PASS rollback to', previousVersion)
+  }
   console.log('PASS Next upgrade and restart: session, login, library, subscription, seen records')
 } finally {
   rss.close()
   await client.dispose()
-  await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+  await rm(root, { recursive: true, force: true, maxRetries: 3 })
 }
