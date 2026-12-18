@@ -158,6 +158,14 @@ jobs:
             node dev/run-ui.js
           fi
 
+      - name: 保存 UI 耗时与失败截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-results
+          path: dist/ui-results/
+          retention-days: 3
+
   package:
     needs: scope
     if: needs.scope.outputs.package == 'true'
