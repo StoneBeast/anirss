@@ -76,6 +76,15 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] `78228ee` 从已构建的 `web/dist` 组装独立 Docker 构建目录，直接启动其中的服务两次，确认 `anirss-next`、18183 端口和首页内容。
 - [ ] 本机无 Docker。待有 Docker 的 CI 实跑镜像构建、容器启动和重启检查，核验 `anirss-next-image` 产物。
 
+## P3 · 后端 TypeScript 迁移
+
+按[后端约定](SERVER-GUIDE.md#typescript-渐进迁移)逐模块迁移，保留 Node 18+ 和零第三方运行时依赖。以下记录只覆盖已迁移部分。
+
+- [x] TS-001 · `2ede41f` 引入严格类型检查、生成文件一致性校验及原子文件写入模块。根目录 `npm run typecheck:server`、`npm run lint`、`npm test`、`npm run test:deploy` 通过。Windows 部署矩阵通过 4 组，跳过 POSIX 生命周期脚本，未启动真实 Docker 容器。
+- [x] TS-002 · `0214ccf` 迁移搜索限流器，验证高优先级、同级顺序、异常释放名额及队列统计。Node 18.20.8 和 24.24.0 均通过 51 项单测。Node 24 根目录 `npm test` 和 `npm run test:ui`（6/6）通过。两模块随 Next 2.0.23 从 2.0.22 解包升级，Chrome 交互通过。
+- [ ] TS-003 · 迁移种子解析模块 `bencode.js`，核验原始字节哈希、无效输入及磁力链接。
+- [ ] 后续按模块补充迁移和验证记录，优先基础模块，再处理 API 数据结构及核心业务。
+
 ## 验证入口
 
 - 在 `web` 目录执行 `npm test` 验证开发构建，执行 `npm run build:next` 验证实际安装包。

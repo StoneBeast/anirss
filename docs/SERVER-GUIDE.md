@@ -2,6 +2,16 @@
 
 修改 `app/server` 时须遵循 [根目录约定](../AGENTS.md) 与本指南。正式版和 Next 共用同一套后端，须始终保持 Node.js 18+ 兼容及零第三方运行时依赖的部署方式。
 
+## TypeScript 渐进迁移
+
+`next` 分支中，已迁移模块以 [server/src](../server/src) 下的同名 TypeScript 文件为准。未迁移模块仍在 `app/server` 编辑。发布包、源码启动和测试都加载 `app/server` 的 CommonJS 文件，运行时无需安装 TypeScript。
+
+- 在仓库根目录用 Node 24 开发。按根目录约定确认依赖目录没有外部联接后，缺少依赖时使用 `npm ci`。
+- 修改 TS 后执行 `npm run build:server`，将源码和对应的生成 JS 一起提交。禁止手改带有 `Generated from server/src/` 标记的文件。启动、测试和打包不会自动重编译。
+- `npm run typecheck:server` 严格检查 TS 源码。`npm run check:server` 在内存中编译并按 ESLint 规则格式化，检查生成文件是否缺失、过期或失去对应源码。根目录 `npm run lint` 已包含这项检查。
+- 迁移已有模块时，从干净的工作区将原 JS 移至 `server/src` 并改为 `.ts`，保留相对路径、导出名称及调用契约。构建会拒绝覆盖手写 JS。重命名或移除 TS 时须同步移除旧产物。
+- 构建使用 [server/tsconfig.json](../server/tsconfig.json) 和 Node 18 类型定义。仍为 JS 的调用方不在严格类型检查范围内，跨模块行为继续用现有测试验证。
+
 ## 修改边界
 
 - `index.js` 负责 HTTP 路由，`engine.js` 协调调度与追番，`extras.js` 管理补番，`store.js` 管理持久化；扩展功能时沿用既有模块职责，避免在路由层复制业务逻辑。
