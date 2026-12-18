@@ -13,6 +13,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(plan(["app/server/rss.js"]), {"lint", "test", "next", "quick"})
 
     def test_combined(self):
+        self.assertEqual(plan(["Dockerfile"]), {"docker", "deploy", "next"})
         self.assertEqual(plan(["Dockerfile", "manifest"]), {"deploy", "next", "docker", "package"})
 
     def test_fallback(self):

@@ -58,6 +58,27 @@ jobs:
           python-version: '3.12'
       - run: npm ci --prefix web
       - run: npm --prefix web run build:next
+      - name: 构建并验证独立 Next 镜像
+        run: |
+          set -euo pipefail
+          python dev/build-next.py --docker-context dist/next-context
+          docker build -t anirss-next:ci dist/next-context
+          docker run -d --name next-ci -p 127.0.0.1:18183:18183 anirss-next:ci
+          trap 'docker rm -fv next-ci' EXIT
+          for attempt in 1 2; do
+            curl --retry 12 --retry-delay 1 --retry-all-errors --max-time 3 -fsS \
+              -o dist/health.json http://127.0.0.1:18183/api/health
+            jq -e '.ok and .app == "anirss-next" and .port == 18183' dist/health.json
+            curl -fsS http://127.0.0.1:18183/ | cmp - web/dist/index.html
+            if [[ "$attempt" == 1 ]]; then docker restart next-ci; fi
+          done
+          docker save anirss-next:ci | gzip > dist/anirss-next-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anirss-next-image
+          path: dist/anirss-next-image.tar.gz
+          if-no-files-found: error
+          retention-days: 3
       - run: cd dist && sha256sum anirss-next-*.fpk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

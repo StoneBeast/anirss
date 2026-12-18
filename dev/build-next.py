@@ -75,9 +75,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default="2.0.1")
     parser.add_argument("--upgrade-from", type=Path, help="Trusted earlier Next FPK for isolated upgrade testing")
+    parser.add_argument("--docker-context", type=Path, help="Create a new isolated Docker build directory instead of an FPK")
     args = parser.parse_args()
     if not re.fullmatch(r"2\.0\.[0-9]+", args.version):
         parser.error("Expected 2.0.N")
+    if args.docker_context:
+        if args.upgrade_from:
+            parser.error("--upgrade-from requires FPK mode")
+        target = args.docker_context
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage(root, args.version)
+            if not (root / "app/www/index.html").is_file():
+                raise ValueError("Build web/dist first")
+            target.mkdir(parents=True)
+            for name in ("server", "www"):
+                shutil.copytree(root / "app" / name, target / "app" / name)
+            for name in ("Dockerfile", "package.json"):
+                shutil.copyfile(ROOT / name, target / name)
+        patch(target / "Dockerfile", 'title="AniRSS"', 'title="AniRSS Next"')
+        patch(target / "Dockerfile", '8777', PORT)
+        print(target)
+        return
     output = ROOT / "dist" / f"{APP}-{args.version}.fpk"
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
