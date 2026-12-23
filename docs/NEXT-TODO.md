@@ -96,7 +96,9 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
-- [x] Next 首批路由 · `ab671bb`、`bc8c0f2` 让 FPK 和 Docker 构建目录共用独立 API 包及第三方许可。`21df0bb` 在监听前初始化 Fastify，接管 `GET /api/health` 和 `GET /api/logs`，复用原有认证和日志。其他接口、正式版和本地源码启动仍走原分发。
+- [x] Next 首批路由 · `ab671bb`、`bc8c0f2` 让 FPK 和 Docker 构建目录共用独立 API 包及第三方许可。`21df0bb` 在监听前初始化 Fastify，接管 `GET /api/health` 和 `GET /api/logs`，复用原有认证和日志。正式版和本地源码启动仍走原分发。
+- [x] Next 第二批路由 · `aff7329` 抽出认证插件与公共错误处理，保留 429 重试信息，隐藏 5xx 内部详情。`a06858f`、`5f8add9` 接管 `GET /api/bases`、`GET /api/paths`、`GET /api/downloads`、`GET /api/qb/status`，保留原有写请求分发。下一项重点是 `GET /api/state` 的 ETag、gzip 与 304 快速返回。
+- `66e47ba` 在解包服务核对四条路由的认证拒绝、成功响应和 Fastify 匹配事件。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.28 --upgrade-from ../dist/anirss-next-2.0.27.fpk` 通过升级、重启和 Chrome 测试。另在两个包的独立临时目录各载入相同的 1010 条模拟下载记录，比较 60 组匿名及登录请求的状态码、关键响应头和 JSON，动态时间戳只核对类型，结果一致。
 - `a78066a` 在解包测试中通过 Fastify 事件确认直连健康检查 200、网关日志未初始化 401、创建账号后日志 200。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.27 --upgrade-from ../dist/anirss-next-2.0.26.fpk` 通过升级及 Chrome 回归。FPK 从 439898 增至 852241 字节，保留 2.0.26 供回滚。
 - 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。待补验实际容器、POSIX Unix Socket、飞牛真机和长时间运行指标。
 
