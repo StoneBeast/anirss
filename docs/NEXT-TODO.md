@@ -91,14 +91,16 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] TS-008 · `31563f4` 迁移番组元数据解析，验证同集多版本去重、特别篇计数和无标题时按行数回退。
 - TS-006～008 在 Windows / Node 24.24.0 验证。各模块分别通过根目录 `npm run lint` 和 `npm test`，最终 57 项单测、烟测和性能检查通过，另通过 `npm run typecheck:server`。与 `5ca72c8` 比对 180 组输入，忽略抓取时间后结果一致。在 `web` 运行 `npm run build:next -- --version 2.0.26 --upgrade-from ../dist/anirss-next-2.0.25.fpk`，解包升级与 Chrome 测试通过。
 - [x] TS-009 · `3f797a7` 迁移出站连接池，保留协议、TLS 策略、公网访问与已验证地址集合的隔离。源码与生成 JS 同步提交。
-- [x] TS-010 · `67d6228` 迁移字幕压缩包解析，保留 CommonJS 接口及 ZIP、TAR、gzip 处理。临时声明 `hardlink.d.ts` 在迁移 hardlink 时移除。下一候选为 `outbound`。
+- [x] TS-010 · `67d6228` 迁移字幕压缩包解析，保留 CommonJS 接口及 ZIP、TAR、gzip 处理。临时声明 `hardlink.d.ts` 在迁移 hardlink 时移除。
+- [x] TS-011 · `98fb973`、`d556f2d` 迁移出站地址校验。覆盖固定 DNS 回调、双栈地址、混合私网结果拒绝和解析错误传递。下一候选为 `proxy`。
 
 ### 后端框架试点
 
 - 已确认 2.0 目标为 Node 24、Fastify 5、TypeBox、esbuild 自包含打包，过渡期保留生成 JS。当前仅在 [试点目录](../server/pilot/api.ts) 使用独立的 Node20 模块解析配置，运行目标为 Node 24。共享入口仍兼容 Node 18，未切换 CI、镜像和发布包。
 - [ ] BE-001～007 · 从 `e0d9b4b` 开始。`3174fe3` 在[真实入口烟测](../dev/smoke.js)覆盖匿名健康检查、初始化前后及注销重启后的日志门禁、登录后的 HEAD 与尾斜杠。仍需补齐自然过期、完整接口清单及性能基线。
-- [ ] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。两个接口仍由旧入口处理。继续验证 CLI、Worker、发布包与正式入口分发。
+- [ ] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。两个接口仍由旧入口处理。仍需验证发布包与正式入口分发。
 - `4c60ae1` 在独立包中加载真实 Store 与 AuthManager，通过调整测试会话时间戳验证空闲及绝对过期，确认轮询不续期。`29ae029` 让 TCP 和 Windows 命名管道共用分发器，验证并发匿名与登录访问、网关前缀、编码斜杠及来源隔离。路径预处理由测试宿主模拟，尚未验证 POSIX Unix Socket 或切换正式入口。
+- `5f8b43c`、`f047a64` 使用临时控制管道和独立 CLI 重置测试账号，验证重新登录前旧会话失效及新密码可登录。`5a8bdea` 验证独立正则 Worker 的替换、超时、并发限制及退出后名额复用。打包测试额外连续通过 3 次。CLI 和 Worker 仍单独配送，尚未将原型加入 FPK 或 Docker。
 - Windows / Node 24.24.0 通过根目录 `npm run typecheck:server`、`npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:deploy`（现有部署矩阵 4/4）、`npm run test:ui`（6/6）和 `web` 下的 `npm test`。Windows 跳过 POSIX 生命周期，未启动真实 Docker 容器或在飞牛真机安装。
 
 ## 验证入口
