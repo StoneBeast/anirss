@@ -814,9 +814,30 @@ try {
     const body = route.request().postDataJSON()
     return route.continue({ postData: JSON.stringify({ ...body, url: 'http://proxy-test.invalid/' }) })
   })
-  const testProxy = async () => {
+  const testProxy = async (success = true) => {
+    const start = handled.length
+    const response = page.waitForResponse(res => res.url() === api + 'proxy/test' && res.request().method() === 'POST')
     await button('测试访问').click()
-    await expect(proxyForm.getByRole('status')).toContainText('HTTP 200')
+    const res = await response
+    expect(res.status()).toBe(200)
+    const result = await res.json()
+    expect(JSON.stringify(result).includes(proxySecret)).toBeFalsy()
+    expect(result.proxy).not.toHaveProperty('password')
+    expect(result.ok).toBe(success)
+    expect(result.status).toBe(success ? 200 : 0)
+    expect(result.bytes).toBe(success ? 2 : 0)
+    if (success) {
+      expect(result.finalUrl).toBe('http://proxy-test.invalid/')
+      expect(result.error).toBe('')
+      await expect(proxyForm.getByRole('status')).toContainText('HTTP 200')
+    } else {
+      expect(result.error).toBeTruthy()
+      await expect(proxyForm.getByRole('alert')).toContainText('访问失败')
+    }
+    if (packaged) {
+      await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/proxy/test')
+        .map(item => item.status)).toEqual([200])
+    }
   }
   await proxyForm.getByLabel('代理端口').fill(String(httpProxy.address().port))
   await proxyForm.getByLabel('代理用户名').fill('proxy-user')
@@ -830,8 +851,7 @@ try {
   await expect(proxyForm.getByLabel('清除已存代理密码')).toBeVisible()
   await testProxy()
   await proxyForm.getByLabel('清除已存代理密码').check()
-  await button('测试访问').click()
-  await expect(proxyForm.getByRole('alert')).toContainText('访问失败')
+  await testProxy(false)
   expect((await page.locator('body').innerText()).includes(proxySecret)).toBeFalsy()
   await proxyForm.getByRole('button', { name: '还原', exact: true }).click()
   await protocol.selectOption('socks5')
