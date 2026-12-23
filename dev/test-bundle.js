@@ -79,6 +79,83 @@ async function verify() {
   }
 }
 
+async function verifyListeners(context, headers) {
+  const http = require('node:http');
+  const { once } = require('node:events');
+  const { createDispatcher } = require('./api.bundle.js');
+  const seen = [];
+  const dispatcher = await createDispatcher({
+    ...context,
+    resolveContext(req, source) {
+      const ctx = context.auth.resolveContext(req, source);
+      seen.push([req.url, ctx.isSocketGateway, ctx.cookiePath, ctx.trustedProxy]);
+      return ctx;
+    },
+  });
+  const listen = (isSocketGateway) => http.createServer((req, res) => {
+    let pathname;
+    try {
+      pathname = decodeURIComponent(req.url.split('?')[0]);
+    } catch {
+      return res.writeHead(400).end();
+    }
+    const prefixed = pathname.startsWith('/gateway/');
+    const accepted = dispatcher.dispatch(req, res, prefixed ? pathname.slice(8) : pathname, {
+      isSocketGateway, gatewayPrefix: prefixed || isSocketGateway ? '/gateway' : '',
+    });
+    if (!accepted) res.writeHead(404).end();
+  });
+  const tcp = listen(false);
+  const socket = listen(true);
+  const socketPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\anirss-pilot-${process.pid}`
+    : path.join(__dirname, 'pilot.sock');
+  const request = (target, url, method = 'GET', credentials = headers) => new Promise((resolve, reject) => {
+    const req = http.request({ ...target, path: url, method, headers: credentials, agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    await once(tcp.listen(0, '127.0.0.1'), 'listening');
+    await once(socket.listen(socketPath), 'listening');
+    const host = { host: '127.0.0.1', port: tcp.address().port };
+    const prefixed = '/gateway/api/logs?a=1&a=2';
+    assert.strictEqual(await request(host, prefixed), 200);
+    assert.strictEqual(await request({ socketPath }, '/api/logs'), 200);
+    assert.strictEqual(await request(host, '/api%2Flogs'), 200);
+    assert.strictEqual(await request({ socketPath }, '/gateway/api/health'), 200);
+    assert.strictEqual(await request(host, '/api%252Flogs'), 404);
+    assert.strictEqual(await request(host, '/api/%ZZ'), 400);
+    assert.strictEqual(await request(host, '/api/logs/'), 404);
+    assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
+    assert.deepStrictEqual(seen, [
+      [prefixed, false, '/gateway/', false],
+      ['/api/logs', true, '/gateway/', true],
+      ['/api%2Flogs', false, '/', false],
+    ]);
+    seen.length = 0;
+    assert.deepStrictEqual(await Promise.all([
+      request(host, '/api/logs?tcp', 'GET', {}),
+      request({ socketPath }, '/api/logs?socket'),
+      request(host, '/api/logs?tcp-active'),
+      request({ socketPath }, '/api/logs?socket-anon', 'GET', {}),
+    ]), [401, 200, 200, 401]);
+    assert.deepStrictEqual(seen.sort(), [
+      ['/api/logs?socket', true, '/gateway/', true],
+      ['/api/logs?socket-anon', true, '/gateway/', true],
+      ['/api/logs?tcp', false, '/', false],
+      ['/api/logs?tcp-active', false, '/', false],
+    ]);
+  } finally {
+    await Promise.all([tcp, socket].map((server) => new Promise((resolve) => server.close(resolve))));
+    await dispatcher.close();
+  }
+}
+
 async function verifySessions() {
   const { createApp } = require('./api.bundle.js');
   const { AuthManager, COOKIE_SESSION } = require('./server/auth');
@@ -87,7 +164,7 @@ async function verifySessions() {
   const store = new Store(path.join(__dirname, 'data', 'config.json'), { secret: { env: {} } });
   const auth = new AuthManager(store, { envTrustedProxies: '', externalOrigin: '' });
   let reads = 0;
-  const api = createApp({
+  const context = {
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
     resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
@@ -95,7 +172,8 @@ async function verifySessions() {
       reads++;
       return store.data.logs;
     },
-  });
+  };
+  const api = createApp(context);
   try {
     const base = await api.listen({ host: '127.0.0.1', port: 0 });
     const logs = (headers) => fetch(`${base}/api/logs`, { headers });
@@ -120,6 +198,8 @@ async function verifySessions() {
     assert.strictEqual((await logs(headers)).status, 200);
     assert.ok(record.lastActiveAt > previous);
     assert.strictEqual(reads, 2);
+    await verifyListeners(context, headers);
+    assert.strictEqual(reads, 7);
     record.lastActiveAt = Date.now() - record.idleMs;
     await denied(headers);
     assert.ok(!auth.sessions.has(record.idHash));
