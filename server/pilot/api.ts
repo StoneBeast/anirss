@@ -2,12 +2,13 @@ import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
 import { registerDownloads, type DownloadQueries } from './downloads';
+import { registerUpdates, type UpdateQueries } from './updates';
 import { parse } from 'node:querystring';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C>, DownloadQueries {
+interface Context<C> extends Access<C>, DownloadQueries, UpdateQueries {
   app: string;
   version: string;
   socket: boolean;
@@ -85,6 +86,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     routes.get('/api/bases', async () => ({ bases: context.readBases() }));
     routes.get('/api/paths', async () => ({ paths: context.readPaths() }));
     registerDownloads(routes, context);
+    registerUpdates(routes, context);
   }));
   return api;
 }

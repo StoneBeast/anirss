@@ -187,6 +187,7 @@ async function verifyListeners(context, headers) {
     assert.strictEqual(await request(host, '/api/paths', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
+    assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
     assert.deepStrictEqual(seen, [
       [prefixed, false, '/gateway/', false],
       ['/api/logs', true, '/gateway/', true],
@@ -244,9 +245,45 @@ async function verifyCli(auth, checkRevoked) {
   }
 }
 
+async function verifyUpdates(base, headers, csrfToken, calls, failures) {
+  const url = `${base}/api/updates/check`;
+  const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
+  const post = (credentials, body) => fetch(url, { method: 'POST', headers: credentials, body });
+  for (const [credentials, status, code] of [
+    [{}, 401, 'AUTH_REQUIRED'],
+    [headers, 403, 'CSRF_FAILED'],
+    [{ ...valid, 'X-CSRF-Token': 'invalid' }, 403, 'CSRF_FAILED'],
+    [{ ...valid, Origin: 'https://other.example.test' }, 403, 'INVALID_ORIGIN'],
+    [{ ...valid, 'Sec-Fetch-Site': 'cross-site' }, 403, 'CROSS_SITE'],
+  ]) {
+    const res = await post({ ...credentials, 'Content-Type': 'application/json' }, '{');
+    assert.strictEqual(res.status, status);
+    checkHeaders(res);
+    assert.strictEqual((await res.json()).code, code);
+  }
+  assert.strictEqual(calls(), 0);
+  const failed = await post(valid);
+  assert.strictEqual(failed.status, 502);
+  const message = '无法从 GitHub 检查更新，请确认 AniRSS 能访问 GitHub 后重试。';
+  assert.deepStrictEqual(await failed.json(), { error: message, code: 'UPDATE_CHECK_FAILED' });
+  assert.deepStrictEqual(failures, [message]);
+  const expected = {
+    latestVersion: '9.9.9', updateAvailable: true,
+    releaseUrl: 'https://github.com/StoneBeast/anirss/releases/tag/v9.9.9',
+  };
+  for (const body of ['{}', '{', undefined]) {
+    const res = await post({ ...valid, 'Content-Type': 'application/json' }, body);
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(await res.json(), expected);
+  }
+  assert.strictEqual(calls(), 2, '失败后可重试，成功后复用缓存');
+  assert.strictEqual((await post(headers)).status, 403, '缓存命中仍须验证 CSRF');
+}
+
 async function verifySessions() {
   const { createApp } = require('./api.bundle.js');
   const { createStateCache } = require('./server/state-cache');
+  const { createUpdateChecker } = require('./server/updates');
   const { AuthManager, COOKIE_SESSION } = require('./server/auth');
   const { Store } = require('./server/store');
   const { APP_NAME, APP_VERSION } = require('./server/util');
@@ -256,9 +293,19 @@ async function verifySessions() {
   let revision = 1;
   let builds = 0;
   let checks = 0;
+  let releaseCalls = 0;
+  const failures = [];
   const context = {
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
+    checkForUpdates: createUpdateChecker({
+      async fetchRelease() {
+        if (++releaseCalls === 1) throw new Error('upstream detail');
+        const release = { tag_name: 'v9.9.9', draft: false, prerelease: false };
+        return { buffer: Buffer.from(JSON.stringify(release)) };
+      },
+    }),
+    logUpdateFailure: (message) => failures.push(message),
     resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
     readBases: () => store.data.bases,
     readPaths: () => store.data.paths,
@@ -286,10 +333,14 @@ async function verifySessions() {
       assert.strictEqual(reads, before);
     }
     await denied({}, 'AUTH_SETUP_REQUIRED');
+    const setup = await fetch(`${base}/api/updates/check`, { method: 'POST' });
+    assert.strictEqual(setup.status, 401);
+    assert.strictEqual((await setup.json()).code, 'AUTH_SETUP_REQUIRED');
     const password = require('node:crypto').randomBytes(24).toString('hex');
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
     const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
     const conditional = { 'If-None-Match': '"rev-1"', 'X-AniRSS-Poll': '1' };
     const anonymous = await fetch(`${base}/api/state`, { headers: conditional });

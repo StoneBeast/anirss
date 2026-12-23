@@ -987,6 +987,8 @@ async function start() {
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
+      checkForUpdates,
+      logUpdateFailure: (message) => engine.log('error', `POST /api/updates/check -> ${message}`),
     });
   }
 
