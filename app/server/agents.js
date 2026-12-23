@@ -1,5 +1,10 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.agentFor = agentFor;
+exports.destroyAll = destroyAll;
+const http = require('http');
+const https = require('https');
 /**
  * 出站 HTTP/HTTPS 的 keep-alive 连接池。
  *
@@ -7,12 +12,7 @@
  * 握手会明显放大延迟。连接池按协议、证书策略及是否为公网抓取分开。
  * 公网连接的复用还要求 DNS 校验通过的地址集合一致。
  */
-
-const http = require('http');
-const https = require('https');
-
 const POOL = new Map();
-
 function agentFor(protocol, rejectUnauthorized, publicOutbound = false) {
   const secure = protocol === 'https:';
   const transport = secure ? `https|${rejectUnauthorized === false ? 0 : 1}` : 'http';
@@ -35,13 +35,12 @@ function agentFor(protocol, rejectUnauthorized, publicOutbound = false) {
   }
   return agent;
 }
-
 /** 关闭空闲连接（进程退出时调用；正常服务期间不需要） */
 function destroyAll() {
   for (const agent of POOL.values()) {
-    try { agent.destroy(); } catch { /* ignore */ }
+    try {
+      agent.destroy();
+    } catch { /* ignore */ }
   }
   POOL.clear();
 }
-
-module.exports = { agentFor, destroyAll };
