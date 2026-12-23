@@ -251,6 +251,30 @@ async function verifySessions() {
   }
 }
 
+async function verifyWorker() {
+  const { renameWithRegex } = require('./server/media-rename-regex');
+  const exits = [];
+  const track = (worker) => exits.push(new Promise((resolve) => worker.once('exit', resolve)));
+  process.on('worker', track);
+  try {
+    const rename = () => renameWithRegex(['Show-01.mkv'], { find: 'Show', replacement: 'Series' });
+    const slow = renameWithRegex([`${'a'.repeat(40)}!.mkv`], { find: '^(a+)+$', replacement: '' });
+    const timeout = assert.rejects(slow, { code: 'MEDIA_REGEX_TIMEOUT' });
+    const fast = rename();
+    assert.throws(rename, { code: 'MEDIA_REGEX_BUSY', status: 429 });
+    assert.deepStrictEqual(await fast, ['Series-01.mkv']);
+    await timeout;
+    assert.strictEqual(exits.length, 2);
+    await Promise.all(exits);
+    // 等两个 Worker 完全退出后，两个并发名额都应可再次使用。
+    assert.deepStrictEqual(await Promise.all([rename(), rename()]), [['Series-01.mkv'], ['Series-01.mkv']]);
+    assert.strictEqual(exits.length, 4);
+    await Promise.all(exits);
+  } finally {
+    process.off('worker', track);
+  }
+}
+
 function buildAndTest() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-pilot-'));
   try {
@@ -266,7 +290,7 @@ function buildAndTest() {
     fs.cpSync('app/server', path.join(cwd, 'server'), { recursive: true });
     fs.copyFileSync(__filename, path.join(cwd, 'verify.js'));
     execFileSync(process.execPath, ['--no-global-search-paths', 'verify.js', '--verify'], {
-      cwd, stdio: 'inherit', env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' },
+      cwd, stdio: 'inherit', timeout: 30000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' },
     });
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -274,7 +298,7 @@ function buildAndTest() {
 }
 
 if (process.argv.includes('--verify')) {
-  verify().then(verifySessions).catch((error) => {
+  verify().then(verifySessions).then(verifyWorker).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
