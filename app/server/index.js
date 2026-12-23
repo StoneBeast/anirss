@@ -243,6 +243,21 @@ function normalizeBaseBody(body, existing) {
   return { name, url, note };
 }
 
+function requireCustomBases() {
+  if (!ALLOW_CUSTOM_BASES) {
+    throw httpError(403, '站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），暂不支持添加、修改或删除', 'BASES_BUILTIN');
+  }
+}
+
+function createBase(body) {
+  const norm = normalizeBaseBody(body, null);
+  const item = { id: uid('b_'), ...norm, createdAt: nowMs() };
+  engine.data.bases.push(item);
+  store.save();
+  engine.log('info', `新增站点「${item.name}」：${item.url}`);
+  return item;
+}
+
 function normalizePathBody(body, existing) {
   const src = body || {};
   const name = String(src.name !== undefined ? src.name : existing ? existing.name : '').trim();
@@ -575,19 +590,13 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   // 站点已内置（蜜柑计划 / 蜜柑计划(境外)），生产模式下禁止增删改；
   // 仅 dev/smoke/demo 显式设置 ANIRSS_DEV_ALLOW_CUSTOM_BASES=1 时临时放开。
-  if (!ALLOW_CUSTOM_BASES && (method === 'POST' || method === 'PUT' || method === 'DELETE')
+  if ((method === 'POST' || method === 'PUT' || method === 'DELETE')
     && (pathname === '/api/bases' || /^\/api\/bases\/[^/]+$/.test(pathname))) {
-    throw httpError(403, '站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），暂不支持添加、修改或删除', 'BASES_BUILTIN');
+    requireCustomBases();
   }
 
   if (pathname === '/api/bases' && method === 'POST') {
-    const body = await readJson(req);
-    const norm = normalizeBaseBody(body, null);
-    const item = { id: uid('b_'), ...norm, createdAt: nowMs() };
-    engine.data.bases.push(item);
-    store.save();
-    engine.log('info', `新增站点「${item.name}」：${item.url}`);
-    return sendJson(res, 201, { ok: true, base: item });
+    return sendJson(res, 201, { ok: true, base: createBase(await readJson(req)) });
   }
 
   const baseMatch = pathname.match(/^\/api\/bases\/([^/]+)$/);
@@ -942,6 +951,8 @@ async function start() {
       readState,
       readLogs: () => engine.data.logs,
       readBases: () => engine.data.bases,
+      requireCustomBases,
+      createBase,
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),

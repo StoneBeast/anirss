@@ -378,6 +378,8 @@ async function verifySessions() {
   const saves = [];
   const proxySaves = [];
   const proxyTests = [];
+  const createdBases = [];
+  let allowCustomBases = false;
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
@@ -413,6 +415,13 @@ async function verifySessions() {
     logUpdateFailure: (message) => failures.push(message),
     resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
     readBases: () => store.data.bases,
+    requireCustomBases() {
+      if (!allowCustomBases) throw Object.assign(new Error('builtin'), { status: 403, code: 'BASES_BUILTIN' });
+    },
+    createBase(input) {
+      createdBases.push(input);
+      return { ...input, id: 'b_test', createdAt: 1 };
+    },
     readPaths: () => store.data.paths,
     readState: createStateCache({
       stateEtag() {
@@ -447,6 +456,26 @@ async function verifySessions() {
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
     await verifyConfig(base, headers, record.csrfToken, saves, '/api/qb/config', 'qb');
     await verifyConfig(base, headers, record.csrfToken, proxySaves, '/api/proxy', 'proxy');
+    const create = (credentials, body) => fetch(`${base}/api/bases`, { method: 'POST', headers: credentials, body });
+    const writeHeaders = { ...headers, Origin: base, 'X-CSRF-Token': record.csrfToken };
+    for (const [credentials, status, code] of [
+      [{}, 401, 'AUTH_REQUIRED'],
+      [headers, 403, 'CSRF_FAILED'],
+      [{ ...writeHeaders, Origin: 'https://other.example.test' }, 403, 'INVALID_ORIGIN'],
+      [writeHeaders, 403, 'BASES_BUILTIN'],
+    ]) {
+      const res = await create(credentials, '{');
+      assert.strictEqual(res.status, status);
+      assert.strictEqual((await res.json()).code, code);
+    }
+    allowCustomBases = true;
+    assert.strictEqual((await create(writeHeaders, '{')).status, 400);
+    assert.deepStrictEqual(createdBases, []);
+    const site = { name: 'Test', url: 'https://example.test', note: '' };
+    const created = await create(writeHeaders, JSON.stringify(site));
+    assert.strictEqual(created.status, 201);
+    assert.deepStrictEqual(await created.json(), { ok: true, base: { ...site, id: 'b_test', createdAt: 1 } });
+    assert.deepStrictEqual(createdBases, [site]);
     await verifyProxyTest(base, headers, record.csrfToken, proxyTests);
     await verifyQbJson(base, headers, record.csrfToken, inputs, qbFailures);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
