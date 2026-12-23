@@ -17,6 +17,7 @@ async function verify() {
   const { createApp } = require('./api.bundle.js');
   let state = 'corrupt';
   let reads = 0;
+  let failure;
   const logs = Array.from({ length: 230 }, (_, i) => ({ message: String(i) }));
   const api = createApp({
     app: 'anirss-next', version: 'test', socket: false, port: 0,
@@ -33,6 +34,7 @@ async function verify() {
     },
     readLogs() {
       reads++;
+      if (failure) throw failure;
       return logs;
     },
   });
@@ -74,6 +76,17 @@ async function verify() {
     checkHeaders(res);
     assert.deepStrictEqual(await res.json(), { logs: logs.slice(0, 200) });
     assert.strictEqual(reads, 1);
+    failure = Object.assign(new Error('请稍后重试'), { status: 429, code: 'LIMITED', retryAfter: 3 });
+    const limited = await fetch(`${base}/api/logs`, { headers: { 'x-anirss-poll': '1' } });
+    assert.strictEqual(limited.status, 429);
+    checkHeaders(limited);
+    assert.strictEqual(limited.headers.get('retry-after'), '3');
+    assert.deepStrictEqual(await limited.json(), { error: '请稍后重试', code: 'LIMITED', retryAfter: 3 });
+    failure = new Error('internal detail');
+    const failed = await fetch(`${base}/api/logs`, { headers: { 'x-anirss-poll': '1' } });
+    assert.strictEqual(failed.status, 500);
+    assert.deepStrictEqual(await failed.json(), { error: '服务器内部错误', code: 'INTERNAL' });
+    assert.strictEqual(reads, 3);
   } finally {
     await api.close();
   }

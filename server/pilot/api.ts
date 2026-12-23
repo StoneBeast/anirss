@@ -1,28 +1,15 @@
-import fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import fastify from 'fastify';
+import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
+import { sendError } from './errors';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Source {
-  isSocketGateway: boolean;
-  gatewayPrefix: string;
-}
-
-interface Context<C> {
+interface Context<C> extends Access<C> {
   app: string;
   version: string;
   socket: boolean;
   port: number | null;
-  resolveContext(req: IncomingMessage, source: Source): C;
-  auth: {
-    isCorrupt(): boolean;
-    corruptMessage(): string;
-    isInitialized(): boolean;
-    authenticateRequest(req: IncomingMessage, ctx: C, options: { isPoll: boolean }): {
-      ok: boolean;
-      session?: unknown;
-    };
-  };
   readLogs(): readonly unknown[];
 }
 
@@ -49,21 +36,9 @@ export function createApp<C>(context: Context<C>, requests?: Requests) {
       'Cache-Control': 'no-store',
     });
   });
-  async function authorize({ raw }: FastifyRequest, reply: FastifyReply) {
-    const { auth } = context;
-    const source = requests?.get(raw)?.source ?? { isSocketGateway: false, gatewayPrefix: '' };
-    const ctx = context.resolveContext(raw, source);
-    if (auth.isCorrupt()) {
-      return reply.code(503).send({ error: auth.corruptMessage(), code: 'AUTH_CORRUPT' });
-    }
-    if (!auth.isInitialized()) {
-      return reply.code(401).send({ error: '请先设置管理员密码', code: 'AUTH_SETUP_REQUIRED' });
-    }
-    const result = auth.authenticateRequest(raw, ctx, { isPoll: raw.headers['x-anirss-poll'] === '1' });
-    if (!result.ok || !result.session) {
-      return reply.code(401).send({ error: '请先登录', code: 'AUTH_REQUIRED' });
-    }
-  }
+  api.setErrorHandler(sendError);
+  const authorize = createAuthorization(context, (req) =>
+    requests?.get(req)?.source ?? { isSocketGateway: false, gatewayPrefix: '' });
 
   api.setNotFoundHandler({ preHandler: authorize }, (request, reply) => {
     const path = request.url.split('?')[0];
@@ -78,10 +53,9 @@ export function createApp<C>(context: Context<C>, requests?: Requests) {
     uptime: Math.round(process.uptime()),
   }));
 
-  api.register(async (protectedRoutes) => {
-    protectedRoutes.addHook('onRequest', authorize);
-    protectedRoutes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
-  });
+  api.register(protectedRoutes(authorize, (routes) => {
+    routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
+  }));
   return api;
 }
 
