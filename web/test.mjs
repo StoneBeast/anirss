@@ -175,6 +175,12 @@ try {
     await expect.poll(() => handled.slice()).toEqual([
       { route:'/api/health', status:200 }, { route:'/api/logs', status:401 }
     ])
+    for (const route of ['bases', 'paths', 'downloads', 'qb/status']) {
+      const response = await page.request.get(baseUrl + 'api/' + route)
+      expect(response.status()).toBe(401)
+      expect((await response.json()).code).toBe('AUTH_SETUP_REQUIRED')
+      await expect.poll(() => handled.slice()).toContainEqual({ route:'/api/' + route, status:401 })
+    }
     await page.goto(root)
     await checkFavicon(root)
     await expect(page.getByText('创建管理员')).toBeVisible()
@@ -644,6 +650,26 @@ try {
   const state = async () => (await page.request.get(api + 'state')).json()
   if (packaged) expect((await state()).app.version).toBe('2.0.0')
   const beforeReset = await state()
+  if (packaged) {
+    const start = handled.length
+    for (const key of ['bases', 'paths']) {
+      const response = await page.request.get(api + key)
+      expect(response.status()).toBe(200)
+      expect(await response.json()).toEqual({ [key]:beforeReset[key] })
+    }
+    const records = await page.request.get(api + 'downloads?limit=1', {headers:{'Accept-Encoding':'gzip'}})
+    expect(records.status()).toBe(200)
+    expect(records.headers()['content-encoding']).toBe('gzip')
+    expect(records.headers().vary).toBe('Accept-Encoding')
+    expect(beforeReset.downloads.length).toBeGreaterThan(0)
+    expect(await records.json()).toEqual({ downloads:beforeReset.downloads.slice(0, 1) })
+    const status = await page.request.get(api + 'qb/status?force=true')
+    expect(status.status()).toBe(200)
+    expect(typeof (await status.json()).ok).toBe('boolean')
+    for (const route of ['bases', 'paths', 'downloads', 'qb/status']) {
+      await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/' + route, status:200 })
+    }
+  }
   const target = beforeReset.subs.find(s => s.name === 'Demo 更新')
   const other = beforeReset.subs.find(s => s.id !== target.id)
   expect(target.seenCount).toBeGreaterThan(0)
