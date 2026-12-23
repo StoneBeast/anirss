@@ -131,11 +131,15 @@ const rss = createServer((_req, res) => {
 rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
 const packaged = process.env.NEXT_PACKAGED_SERVER
-const backend = spawn(process.execPath, [packaged || '../app/server/index.js'], {
+const backend = spawn(process.execPath, packaged
+  ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
+  : ['../app/server/index.js'], {
   env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
-  stdio: ['ignore','pipe','inherit']
+  stdio: packaged ? ['ignore','pipe','inherit','ipc'] : ['ignore','pipe','inherit']
 })
+const handled = []
+backend.on('message', message => handled.push(message))
 let server, browser, page
 try {
   await new Promise((resolve,reject) => {
@@ -162,6 +166,15 @@ try {
     expect(icon.headers()['content-type']).toContain('image/png')
   }
   if (packaged) {
+    const health = await page.request.get(root + 'api/health')
+    expect(health.status()).toBe(200)
+    expect(await health.json()).toMatchObject({ ok:true, app:'anirss-next', version:'2.0.0', port:18778 })
+    const denied = await page.request.get(baseUrl + 'api/logs')
+    expect(denied.status()).toBe(401)
+    expect((await denied.json()).code).toBe('AUTH_SETUP_REQUIRED')
+    await expect.poll(() => handled.slice()).toEqual([
+      { route:'/api/health', status:200 }, { route:'/api/logs', status:401 }
+    ])
     await page.goto(root)
     await checkFavicon(root)
     await expect(page.getByText('创建管理员')).toBeVisible()
@@ -176,6 +189,13 @@ try {
   await page.getByLabel('确认密码').fill(password)
   await page.getByText('创建管理员').click()
   await expect(page.getByRole('dialog')).toContainText('建议生成并保存一次性恢复码')
+  if (packaged) {
+    const logs = await page.request.get(baseUrl + 'api/logs?probe=1')
+    expect(logs.status()).toBe(200)
+    expect(logs.headers()['cache-control']).toBe('no-store')
+    expect((await logs.json()).logs.length).toBeGreaterThan(0)
+    await expect.poll(() => handled.slice()).toContainEqual({ route:'/api/logs', status:200 })
+  }
   await page.getByRole('dialog').getByRole('button', { name: '生成恢复码' }).click()
   await expect(page.locator('#sec-recovery-code')).toHaveValue(/^[a-f0-9-]{35}$/)
   await page.getByRole('button', { name: '已保存' }).click()
