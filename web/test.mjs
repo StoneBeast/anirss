@@ -295,6 +295,14 @@ try {
       .map(item => item.status)).toEqual([201])
   }
   const { base } = await response.json()
+  const updated = await page.request.put(api + 'bases/' + base.id, {
+    headers: { 'X-CSRF-Token': csrfToken }, data: { note: ' local ' }
+  })
+  expect(updated.status()).toBe(200)
+  expect(await updated.json()).toEqual({ ok: true, base: { ...base, note: 'local' }, affected: 0 })
+  if (packaged) {
+    await expect.poll(() => handled.slice(baseStart)).toContainEqual({ route:'/api/bases/:id', status:200 })
+  }
   await page.reload()
   await page.locator('.page-actions').getByText('新增追番').click()
 

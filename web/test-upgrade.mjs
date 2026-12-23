@@ -90,6 +90,9 @@ try {
       assert.equal(response.status(), 403)
       assert.equal((await response.json()).code, 'BASES_BUILTIN')
     }
+    const denied = await client.put('bases/missing', { headers, data: Buffer.from('{') })
+    assert.equal(denied.status(), 403)
+    assert.equal((await denied.json()).code, 'BASES_BUILTIN')
     assert.deepEqual(await api('bases'), before)
   }
   async function seenKeys() {
@@ -205,9 +208,9 @@ try {
   })
   if (!rollback) {
     env.ANIRSS_DEV_ALLOW_CUSTOM_BASES = '1'
-    let created
+    let created, linkedId
     await run(current, async () => {
-      const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+      const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
       const before = await api('bases')
       for (const [data, code] of [
         [{ name: '', url }, 'EMPTY_BASE_NAME'],
@@ -229,9 +232,35 @@ try {
       assert.equal(created.name, 'Test')
       assert.equal(created.url, url)
       assert.equal(created.note, 'demo')
+      const missing = await client.put('bases/missing', { headers, data: Buffer.from('{') })
+      assert.equal(missing.status(), 404)
+      assert.equal((await missing.json()).code, 'BASE_NOT_FOUND')
+      const route = 'bases/' + created.id
+      const invalid = await client.put(route, { headers, data: { url: 'ftp://example.test' } })
+      assert.equal(invalid.status(), 400)
+      assert.equal((await invalid.json()).code, 'BAD_URL')
+      const { sub } = await api('subs', {
+        name: '站点更新', baseId: created.id, path: 'relative', libraryId: pathId,
+        enabled: false, include: 'Episode', fetchMeta: false
+      })
+      linkedId = sub.id
+      const renamed = await api(route, { name: ' Renamed ' }, 'PUT')
+      assert.equal(renamed.affected, 0)
+      assert.deepEqual(renamed.base, { ...created, name: 'Renamed' })
+      const changed = await api(route, { url: url + '/new/' }, 'PUT')
+      assert.equal(changed.ok, true)
+      assert.equal(changed.affected, 1)
+      created = { ...renamed.base, url: url + '/new' }
+      assert.deepEqual(changed.base, created)
     })
     await run(current, async () => {
       assert.deepEqual((await api('bases')).bases.filter(base => base.id === created.id), [created])
+      const { subs } = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
+      const linked = subs.find(item => item.id === linkedId)
+      assert.equal(linked.url, created.url + '/relative')
+      assert.equal(linked.needsSeed, true)
+      assert.equal(linked.lastCheck, null)
+      assert.equal(subs.find(item => item.id === subId).url, url)
     })
   }
   if (rollback) {
