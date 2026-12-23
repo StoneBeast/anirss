@@ -946,6 +946,7 @@ async function start() {
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
       readJson,
+      testProxy: (input) => engine.testProxy(input),
       saveProxy: (input) => engine.saveProxy(input),
       saveQb: (input) => engine.saveQb(input),
       testQb: (input) => engine.testQb(input),

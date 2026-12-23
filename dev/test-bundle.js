@@ -189,7 +189,7 @@ async function verifyListeners(context, headers) {
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
     assert.strictEqual(await request(host, '/api/proxy', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/proxy/test', 'POST'), 404);
+    assert.strictEqual(await request(host, '/api/proxy/test', 'PUT'), 404);
     assert.strictEqual(await request(host, '/api/qb/config', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/qb/test', 'PUT'), 404);
     assert.deepStrictEqual(seen, [
@@ -247,6 +247,27 @@ async function verifyCli(auth, checkRevoked) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+async function verifyProxyTest(base, headers, csrfToken, calls) {
+  const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
+  const post = (credentials, body) => fetch(`${base}/api/proxy/test`, { method: 'POST', headers: credentials, body });
+  for (const [credentials, status, code] of [
+    [{}, 401, 'AUTH_REQUIRED'],
+    [headers, 403, 'CSRF_FAILED'],
+    [{ ...valid, Origin: 'https://other.example.test' }, 403, 'INVALID_ORIGIN'],
+    [valid, 400, 'BAD_BODY'],
+  ]) {
+    const res = await post(credentials, '{');
+    assert.strictEqual(res.status, status);
+    assert.strictEqual((await res.json()).code, code);
+  }
+  assert.deepStrictEqual(calls, []);
+  const input = { url: 'http://proxy-test.invalid/', proxy: { enabled: true, useSavedPassword: false } };
+  const res = await post(valid, JSON.stringify(input));
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(await res.json(), { ok: false, status: 0, error: 'timeout' });
+  assert.deepStrictEqual(calls, [input]);
 }
 
 async function verifyConfig(base, headers, csrfToken, saves, path, key) {
@@ -356,9 +377,14 @@ async function verifySessions() {
   const inputs = [];
   const saves = [];
   const proxySaves = [];
+  const proxyTests = [];
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    async testProxy(input) {
+      proxyTests.push(input);
+      return { ok: false, status: 0, error: 'timeout' };
+    },
     saveProxy(input) {
       proxySaves.push(input);
       return { hasPassword: false, passwordCleared: false };
@@ -421,6 +447,7 @@ async function verifySessions() {
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
     await verifyConfig(base, headers, record.csrfToken, saves, '/api/qb/config', 'qb');
     await verifyConfig(base, headers, record.csrfToken, proxySaves, '/api/proxy', 'proxy');
+    await verifyProxyTest(base, headers, record.csrfToken, proxyTests);
     await verifyQbJson(base, headers, record.csrfToken, inputs, qbFailures);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
     const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
