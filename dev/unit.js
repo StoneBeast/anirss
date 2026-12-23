@@ -205,6 +205,20 @@ test('torrent infohash 解析', () => {
   assert.strictEqual(parseTorrentInfo(Buffer.alloc(0)), null);
 });
 
+test('torrent 保留二进制 info 边界，截断数据返回 null', () => {
+  const prefix = Buffer.from('d4:info');
+  const info = Buffer.concat([Buffer.from('d4:name3:'), Buffer.from([0xff, 0, 0x65]), Buffer.from('e')]);
+  const raw = Buffer.concat([prefix, info, Buffer.from('7:comment1:xe')]);
+  assert.deepStrictEqual(parseTorrentInfo(raw), {
+    hash: crypto.createHash('sha1').update(info).digest('hex'),
+    infoStart: prefix.length,
+    infoEnd: prefix.length + info.length,
+  });
+  for (const input of [null, 'de', Buffer.from('de'), raw.subarray(0, -1), Buffer.from('d4:info9:xe')]) {
+    assert.strictEqual(parseTorrentInfo(input), null);
+  }
+});
+
 test('magnet infohash（hex / base32）', () => {
   const hex = '0123456789abcdef0123456789abcdef01234567';
   assert.strictEqual(magnetInfoHash(`magnet:?xt=urn:btih:${hex}`), hex);
@@ -212,6 +226,8 @@ test('magnet infohash（hex / base32）', () => {
     magnetInfoHash('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&dn=x'),
     '0'.repeat(40),
   );
+  assert.strictEqual(magnetInfoHash('magnet:?dn=x&xt=urn:btih:'.concat(hex.toUpperCase())), hex);
+  assert.strictEqual(magnetInfoHash('magnet:?xt=urn:btih:'.concat('1'.repeat(32))), '');
   assert.strictEqual(magnetInfoHash('not-a-magnet'), '');
 });
 
