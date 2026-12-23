@@ -1578,6 +1578,30 @@ test('硬链接：正片/字幕识别与规划', () => {
       dnsLookup: async () => [{ address: '104.21.1.2', family: 4 }],
     });
     assert.strictEqual(typeof pub.lookup, 'function');
+    const answers = [{ address: '104.21.1.2', family: 4 }, { address: '2606:4700:4700::1111', family: 6 }];
+    const pinned = await validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => answers,
+    });
+    const lookup = (target, ...options) => new Promise((resolve, reject) => {
+      target.lookup('feed.example.test', ...options, (error, address, family) => {
+        if (error) reject(error);
+        else resolve(Array.isArray(address) ? address : { address, family });
+      });
+    });
+    assert.deepStrictEqual(await lookup(pinned), answers[0]);
+    const all = await lookup(pinned, { all: true });
+    assert.deepStrictEqual(all, answers);
+    all[0].address = '127.0.0.1';
+    assert.deepStrictEqual(await lookup(pinned, {}), { address: '104.21.1.2', family: 4 });
+    const literal = await validateOutboundTarget('https://[2606:4700:4700::1111]/', { allowLocal: false });
+    assert.deepStrictEqual(await lookup(literal, { all: true }), [answers[1]]);
+    await assert.rejects(() => validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => [...answers, { address: '10.0.0.1', family: 4 }],
+    }), { code: 'OUTBOUND_PRIVATE_DENIED', status: 403 });
+    const failure = new Error('DNS unavailable');
+    await assert.rejects(() => validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => { throw failure; },
+    }), (error) => error.code === 'NETWORK' && error.status === 502 && error.cause === failure);
     await assert.rejects(() => validateOutboundTarget(new URL('https://evil.example.com/a'), {
       allowLocal: false,
       viaProxy: false,
