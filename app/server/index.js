@@ -63,6 +63,7 @@ function migrateLegacyData(dir) {
 let store;
 let engine;
 let auth;
+let nextApi;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -892,10 +893,9 @@ function handleRequest(req, res, opts) {
   }
 
   if (pathname.startsWith('/api/')) {
-    const ctx = auth.resolveContext(req, {
-      isSocketGateway,
-      gatewayPrefix: matchedGatewayPrefix,
-    });
+    const source = { isSocketGateway, gatewayPrefix: matchedGatewayPrefix };
+    if (nextApi && nextApi.dispatch(req, res, pathname, source)) return;
+    const ctx = auth.resolveContext(req, source);
     handleApi(req, res, pathname, parsed.query || {}, ctx)
       .catch((e) => {
         const status = Number(e && e.status) || 500;
@@ -983,6 +983,20 @@ async function start() {
   // 在启动 HTTP 监听前完成环境变量管理员初始化，确保首个请求即看到已初始化状态
   await auth.initFromEnv();
 
+  // 仅 Next 组装包配送 Fastify。缺包或初始化失败时在监听前退出。
+  if (APP_NAME === 'anirss-next') {
+    const { createDispatcher } = require('./api.bundle.js');
+    nextApi = await createDispatcher({
+      app: APP_NAME,
+      version: APP_VERSION,
+      port: PORT,
+      socket: !!SOCKET,
+      auth,
+      resolveContext: (req, source) => auth.resolveContext(req, source),
+      readLogs: () => engine.data.logs,
+    });
+  }
+
   const servers = [];
   if (process.env.ANIRSS_PASSWORD_SOCKET) {
     try {
@@ -1057,6 +1071,7 @@ async function start() {
     for (const s of servers) {
       try { s.close(); } catch { /* ignore */ }
     }
+    if (nextApi) nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));
     try {
       if (SOCKET && fs.existsSync(SOCKET)) fs.unlinkSync(SOCKET);
     } catch { /* ignore */ }
