@@ -1,12 +1,12 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.32**。本地 `next` 已验证至 `f143790`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.33**。本地 `next` 已验证至 `70fd86b`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
-**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、2 个 POST 和 1 个 PUT 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.32` 是 FPK 升级序号。
+**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、2 个 POST 和 2 个 PUT 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.33` 是 FPK 升级序号。
 
-**下一批**：以 2.0.32 作对照包，迁移 `PUT /api/proxy`。使用模拟代理核对密码保留与清除、禁用、地址校验及配置重载。独立 TS 任务下一候选为 `proxy.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
+**下一批**：以 2.0.33 作对照包，迁移 `POST /api/proxy/test`。使用模拟代理核对鉴权、超时、错误响应和密码脱敏。独立 TS 任务下一候选为 `proxy.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
 
 1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
 2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
@@ -78,7 +78,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.32 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.33 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -91,6 +91,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 | `GET /api/qb/status` | 登录 | 仅单个 `force=1` 或 `force=true` 强制刷新，沿用下载器状态缓存 |
 | `POST /api/updates/check` | 登录、来源和 CSRF | [更新检查](../server/pilot/updates.ts)不解析请求体，缓存命中仍须校验会话和 CSRF |
 | `POST /api/qb/test` | 登录、来源和 CSRF | [连接测试](../server/pilot/qb.ts)复用宿主解析器和 `engine.testQb`，保留已知下载器 502、504 提示 |
+| `PUT /api/proxy` | 登录、来源和 CSRF | [代理配置](../server/pilot/proxy.ts)复用 `engine.saveProxy`，返回公开配置与 `passwordCleared` |
 | `PUT /api/qb/config` | 登录、来源和 CSRF | [配置保存](../server/pilot/qb.ts)复用 `engine.saveQb`，返回公开配置与 `passwordCleared` |
 
 其余接口仍由 `handleApi` 处理。更新检查的 502 返回固定提示和 `UPDATE_CHECK_FAILED`，不返回上游异常。认证失败保留原有错误码，429 保留重试信息，其他 5xx 隐藏内部详情。后续迁移遵循以下约束。
@@ -172,7 +173,7 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 | 2 · BE-020～028 | 环境、身份、Cookie、旧数据开关、上下文、启动和关闭 | 已隔离身份并接入共享上下文。待拆分配置和验证完整关闭流程 |
 | 3 · BE-030～039 | 工厂、类型提供器、错误处理、认证、CSRF、解析器、双路由、inject 测试 | 已接入认证插件、写请求 CSRF、错误处理和双路由。下载器连接测试和配置保存已使用共享 JSON 解析器，inject 测试待补 |
 | 4 · BE-040～047 | 健康、日志、更新、站点查询、路径查询、下载记录查询、下载器状态、状态缓存 | Next 已接管 7 个 GET 和更新检查 POST，正式版仍保留原入口 |
-| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器连接测试和配置保存，下一步迁移代理配置保存 |
+| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器连接测试、下载器和代理配置保存，下一步迁移代理连接测试 |
 | 6 · BE-060～069 | 补番、种子、字幕、硬链接、媒体库、重命名、备份、认证及会话管理接口 | 待迁移。覆盖上传边界、文件冲突、密码恢复和会话 |
 | 7 · BE-070～077 | 移除旧分发，收尾双监听、网关、静态资源、CLI、重置 Socket 和关闭 | 待收尾。双入口、重启及升级通过后再移除旧分发 |
 | 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～011，剩余 17 个手写模块 |
@@ -199,6 +200,10 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.33 · `8fd0673` 接管 `PUT /api/proxy`，`70fd86b` 验证解包后请求由 Fastify 处理。旧包保存的密码在同目标下保留，端口越界时归零并清除密码，另覆盖主动清除、禁用、重启重载和配置文件无明文密码。
+- 从 `32a2257` 重建 2.0.32 对照包。在 `web` 执行 `npm run build:next -- --version 2.0.33 --upgrade-from ../dist/anirss-next-2.0.32.fpk`，升级、重启和 Chrome 模拟 HTTP/SOCKS5 代理回归通过。
+- 本地包 `dist/anirss-next-2.0.33.fpk` 为 854612 字节，SHA-256 为 `8AC4C192C0B997EFA796CA04079A5C6B01A3747D0AC3EBAA63D619379254EC3F`。
 
 - 2.0.32 · `3ec3b8e` 接管 `PUT /api/qb/config`，复用原有鉴权、JSON 解析和配置保存逻辑。`f143790` 核对解包后保存请求由 Fastify 处理，验证同目标保留密码、切换用户清除密码、重启后配置保持及配置文件无明文密码。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.32 --upgrade-from ../dist/anirss-next-2.0.31.fpk` 通过升级、重启与 Chrome 回归。新旧包对照 15 组保存请求，覆盖 CSRF、错误输入、密码保留与清除、切换地址和 2 MiB 边界。归一化模拟端口后响应一致，超限 1 字节均断开连接。另用同一临时数据目录验证旧包保存的已验证配置在新包可复用密码连接，切换用户名后密码和验证记录均清除。
