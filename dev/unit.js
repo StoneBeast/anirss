@@ -122,6 +122,17 @@ test('媒体库迁移：保留预设身份和已有任务的下载位置', () =>
   }
 });
 
+test('RSS：编码回退、磁力优先、空源与网页错误', () => {
+  const { decodeBuffer } = require('../app/server/rss');
+  assert.strictEqual(decodeBuffer(Buffer.from([0xd6, 0xd0]), 'text/xml; charset=gb2312'), '中');
+  assert.strictEqual(decodeBuffer(Buffer.from('追番'), 'text/xml; charset=unknown-charset'), '追番');
+  const url = 'https://example.test/feed';
+  const xml = '<rss><item><enclosure url="/a.torrent"/><link href="magnet:?xt=urn:btih:abc"/></item></rss>';
+  assert.strictEqual(parseFeed(xml, url).items[0].torrentUrl, 'magnet:?xt=urn:btih:abc');
+  assert.deepStrictEqual(parseFeed('<rss/>', url).items, []);
+  assert.throws(() => parseFeed('<html>offline</html>', url), { status: 502, code: 'NOT_A_FEED' });
+});
+
 test('RSS 2.0：CDATA、实体、相对 enclosure、guid', () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
   <rss version="2.0"><channel>
