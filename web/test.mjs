@@ -284,11 +284,16 @@ try {
     await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/updates/check')
       .map(item => item.status)).toEqual([403, 200])
   }
+  const baseStart = handled.length
   const response = await page.request.post(api + 'bases', {
     headers: { 'X-CSRF-Token': csrfToken },
     data: { name: '本地站点', url: 'http://127.0.0.1:' + rss.address().port }
   })
-  expect(response.ok()).toBeTruthy()
+  expect(response.status()).toBe(201)
+  if (packaged) {
+    await expect.poll(() => handled.slice(baseStart).filter(item => item.route === '/api/bases')
+      .map(item => item.status)).toEqual([201])
+  }
   const { base } = await response.json()
   await page.reload()
   await page.locator('.page-actions').getByText('新增追番').click()

@@ -82,6 +82,16 @@ try {
     assert(!JSON.stringify(result).includes(qbPassword))
     return result.qb
   }
+  async function checkBuiltinBases() {
+    const before = await api('bases')
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+    for (const data of [Buffer.from('{'), { name: 'Test', url }]) {
+      const response = await client.post('bases', { headers, data })
+      assert.equal(response.status(), 403)
+      assert.equal((await response.json()).code, 'BASES_BUILTIN')
+    }
+    assert.deepEqual(await api('bases'), before)
+  }
   async function seenKeys() {
     const config = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
     return Object.keys(config.subs.find(item => item.id === subId)?.seen ?? {}).sort()
@@ -101,6 +111,7 @@ try {
     // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
     await expect.poll(seenKeys).toHaveLength(1)
     originalKeys = await seenKeys()
+    if (!rollback) await checkBuiltinBases()
     if (!rollback) {
       assert.equal((await saveProxy({ ...proxyTarget, password: proxyPassword })).hasPassword, true)
     }
@@ -143,6 +154,7 @@ try {
     await api('auth/login', credentials)
     await verify()
     if (!rollback) {
+      await checkBuiltinBases()
       const previousProxy = (await api('state')).proxy
       for (const [key, value] of Object.entries(proxyTarget)) {
         assert.equal(previousProxy[key], value, 'proxy.' + key)
@@ -191,6 +203,37 @@ try {
       assert(!disk.includes(qbPassword))
     }
   })
+  if (!rollback) {
+    env.ANIRSS_DEV_ALLOW_CUSTOM_BASES = '1'
+    let created
+    await run(current, async () => {
+      const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+      const before = await api('bases')
+      for (const [data, code] of [
+        [{ name: '', url }, 'EMPTY_BASE_NAME'],
+        [{ name: 'Test', url: 'ftp://example.test/' }, 'BAD_URL'],
+      ]) {
+        const response = await client.post('bases', { headers, data })
+        assert.equal(response.status(), 400)
+        assert.equal((await response.json()).code, code)
+      }
+      assert.deepEqual(await api('bases'), before)
+      const data = { name: ' Test ', url: url + '/#fragment', note: ' demo ' }
+      const response = await client.post('bases', { headers, data })
+      assert.equal(response.status(), 201)
+      const result = await response.json()
+      assert.equal(result.ok, true)
+      created = result.base
+      assert.match(created.id, /^b_/)
+      assert(created.createdAt > 0)
+      assert.equal(created.name, 'Test')
+      assert.equal(created.url, url)
+      assert.equal(created.note, 'demo')
+    })
+    await run(current, async () => {
+      assert.deepEqual((await api('bases')).bases.filter(base => base.id === created.id), [created])
+    })
+  }
   if (rollback) {
     env.ANIRSS_DATA = dir
     await run(previous, async () => {
