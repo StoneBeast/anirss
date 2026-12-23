@@ -245,7 +245,7 @@ async function verifyCli(auth, checkRevoked) {
   }
 }
 
-async function verifyQbJson(base, headers, csrfToken, inputs) {
+async function verifyQbJson(base, headers, csrfToken, inputs, qbFailures) {
   const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
   const post = (body, credentials = valid) => fetch(`${base}/api/qb/test`, {
     method: 'POST', headers: credentials, body,
@@ -267,6 +267,13 @@ async function verifyQbJson(base, headers, csrfToken, inputs) {
   await assert.rejects(post('{}'.padEnd(limit + 1)), /fetch failed/);
   assert.strictEqual((await post('{}')).status, 200);
   assert.deepStrictEqual(inputs, [{}, {}, {}, input, {}]);
+  for (const [status, code] of [[502, 'QB_AUTH'], [504, 'QB_TIMEOUT'], [502, 'UNEXPECTED']]) {
+    const res = await post(JSON.stringify({ status, code }));
+    assert.strictEqual(res.status, status);
+    const error = code === 'UNEXPECTED' ? '服务器内部错误' : `模拟错误 ${code}`;
+    assert.deepStrictEqual(await res.json(), { error, code });
+  }
+  assert.deepStrictEqual(qbFailures, ['模拟错误 QB_AUTH', '模拟错误 QB_TIMEOUT']);
 }
 
 async function verifyUpdates(base, headers, csrfToken, calls, failures) {
@@ -320,9 +327,14 @@ async function verifySessions() {
   let releaseCalls = 0;
   const failures = [];
   const inputs = [];
+  const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    logQbFailure: (message) => qbFailures.push(message),
     async testQb(input) {
+      if (input.status) {
+        throw Object.assign(new Error(`模拟错误 ${input.code}`), input, { cause: 'internal detail' });
+      }
       inputs.push(input);
       return { ok: true };
     },
@@ -370,7 +382,7 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
-    await verifyQbJson(base, headers, record.csrfToken, inputs);
+    await verifyQbJson(base, headers, record.csrfToken, inputs, qbFailures);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
     const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
     const conditional = { 'If-None-Match': '"rev-1"', 'X-AniRSS-Poll': '1' };
