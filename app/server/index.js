@@ -945,6 +945,9 @@ async function start() {
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
+      readJson,
+      testQb: (input) => engine.testQb(input),
+      logQbFailure: (message) => engine.log('error', `POST /api/qb/test -> ${message}`),
       checkForUpdates,
       logUpdateFailure: (message) => engine.log('error', `POST /api/updates/check -> ${message}`),
     });

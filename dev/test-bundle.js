@@ -245,6 +245,30 @@ async function verifyCli(auth, checkRevoked) {
   }
 }
 
+async function verifyQbJson(base, headers, csrfToken, inputs) {
+  const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
+  const post = (body, credentials = valid) => fetch(`${base}/api/qb/test`, {
+    method: 'POST', headers: credentials, body,
+  });
+  assert.strictEqual((await post('{', {})).status, 401);
+  assert.strictEqual((await post('{', headers)).status, 403);
+  for (const body of ['{', '[]', 'null', 'false', '1']) {
+    const res = await post(body, { ...valid, 'Content-Type': 'application/json' });
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual((await res.json()).code, 'BAD_BODY');
+  }
+  assert.deepStrictEqual(inputs, []);
+  const limit = 2 * 1024 * 1024;
+  for (const body of [undefined, '  ', '{}'.padEnd(limit)]) {
+    assert.strictEqual((await post(body)).status, 200);
+  }
+  const input = { username: '测试', useSavedPassword: false, password: null };
+  assert.strictEqual((await post(JSON.stringify(input), { ...valid, 'Content-Type': 'application/octet-stream' })).status, 200);
+  await assert.rejects(post('{}'.padEnd(limit + 1)), /fetch failed/);
+  assert.strictEqual((await post('{}')).status, 200);
+  assert.deepStrictEqual(inputs, [{}, {}, {}, input, {}]);
+}
+
 async function verifyUpdates(base, headers, csrfToken, calls, failures) {
   const url = `${base}/api/updates/check`;
   const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
@@ -295,7 +319,13 @@ async function verifySessions() {
   let checks = 0;
   let releaseCalls = 0;
   const failures = [];
+  const inputs = [];
   const context = {
+    readJson: require('./server/json-body').readJson,
+    async testQb(input) {
+      inputs.push(input);
+      return { ok: true };
+    },
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
     checkForUpdates: createUpdateChecker({
@@ -340,6 +370,7 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    await verifyQbJson(base, headers, record.csrfToken, inputs);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
     const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
     const conditional = { 'If-None-Match': '"rev-1"', 'X-AniRSS-Poll': '1' };
