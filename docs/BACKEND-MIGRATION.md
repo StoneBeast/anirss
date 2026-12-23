@@ -1,0 +1,248 @@
+# AniRSS 后端迁移交接方案
+
+> **实施中 · Next 2.0.31**。本地 `next` 已验证至 `167ae3f`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+
+## 1. 接手先看这里
+
+**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET 和 2 个 POST 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.31` 是 FPK 升级序号。
+
+**下一批**：以 2.0.31 作对照包，迁移 `PUT /api/qb/config`。使用模拟下载器核对同目标密码复用、切换目标、主动清除、验证状态和重启后配置。独立 TS 任务下一候选为 `proxy.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
+
+1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
+2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
+3. 按第 5 节建立接口对照表，按第 8 节记录基线。仅用独立临时目录、模拟 RSS 和模拟下载器。Next 也会执行已启用任务，禁止载入生产配置或连接真实下载任务。
+4. 下表记录已确认的决定。新增范围外生产依赖、架构变更或兼容性调整仍需另行确认。
+
+| 已确认事项 | 采用方案 | 对用户和维护者的影响 |
+|---|---|---|
+| 最低运行版本 | Next 2.0 采用 Node.js 24，Next CI、Docker 构建目录和飞牛依赖使用 24 | 正式版仍支持 Node 18+。共享模块仍使用 Node 18 类型，尚未统一到 24 |
+| 第三方运行时依赖 | 引入 Fastify 与 TypeBox，由 esbuild 组装自包含产物 | FPK、镜像和独立运行包仍可离线启动。源码开发需要根目录依赖，维护者需跟踪版本、安全更新和许可证 |
+| 构建产物 | 过渡期继续提交 TS 和对应生成 JS，最终是否停止提交另议 | 删除生成 JS 会影响源码直启、单测、前端启动脚本和发布流程，需要单独切换 |
+| 发布范围 | 在 `next` 验证，共享后端同时回归两个前端 | 正式版按[开发与打包参考](DEVELOPMENT.md)走 PR，不为测试包改正式版版本号或入口 |
+
+本次范围包括 HTTP 层、接口类型、启动与打包。保留 JSON 存储、凭据格式、会话机制、追番调度和现有 REST API。数据库、JWT、队列、依赖注入框架、ESM 全量切换均不在本次范围内。
+
+## 2. TS 迁移如何接续
+
+[app/server](../app/server) 有 30 个 JS 文件，其中 13 个由 [server/src](../server/src) 生成，17 个仍为手写 JS。`http.d.ts` 和 `hardlink.d.ts` 是临时声明。已迁移模块只改 TS，执行 `npm run build:server` 后检查并同步提交生成 JS。[Fastify 模块](../server/pilot) 单独打包，不计入这 30 个文件。
+
+| 已完成编号 | 源码 | 接续方式 |
+|---|---|---|
+| TS-001～005 | `atomic-file.ts`、`limiter.ts`、`bencode.ts`、`ip.ts`、`library-paths.ts` | 原位保留实现、导出和回归测试。升级 Node 类型后重新检查 |
+| TS-006 | [公共工具](../server/src/util.ts) | 工具函数保留。待身份配置切换时调整 `APP_NAME`、`APP_VERSION` 来源，兼容现有导出及 User-Agent |
+| TS-007～008 | [RSS 解析](../server/src/rss.ts)、[番组元数据](../server/src/meta.ts) | 继续调用 `fetchBuffer`。Fastify 接收入站请求，现有 `http.js` 负责出站访问，两者独立 |
+| TS-009 | [连接池](../server/src/agents.ts) · `3f797a7` | 保留协议、TLS 策略、公网访问和已验证地址集合的隔离 |
+| TS-010 | [字幕解压](../server/src/archive.ts) · `67d6228` | 保留 ZIP、TAR 和 gzip 行为。迁移 hardlink 时移除[路径临时声明](../server/src/hardlink.d.ts) |
+| TS-011 | [出站校验](../server/src/outbound.ts) · `98fb973`、`d556f2d` | 保留固定 DNS 回调、双栈地址校验、混合私网地址拒绝及错误原因 |
+| 状态轮询 | [状态缓存](../server/src/state-cache.ts) · `7515395` | 从共享入口拆出，按每个 Engine 的 ETag 复用原文和压缩结果，不占用后续整文件迁移编号 |
+| 临时声明 | [出站 HTTP 类型](../server/src/http.d.ts) | 迁移 `http.js` 时由实现导出 `FetchOptions` 和返回类型，同步移除声明并验证两个调用方 |
+
+以下顺序覆盖剩余 17 个手写模块。编号只作排期参考，接手时按最新清单分配，避免与后续 TS 工作冲突。
+
+| 建议顺序 | 模块名（省略 .js） | 迁移与验收重点 |
+|---|---|---|
+| TS-012～015 | `proxy`、`http`、`qb`、`updates` | 可独立推进。保留连接复用、地址限制、超时、代理、错误语义和下载器接口 |
+| TS-016～019 | `media-rename-regex`、`secret`、`store` | Worker 单独测试。先定义存储模型，再迁移读写。验证旧配置、密钥兼容和重启持久化 |
+| TS-020～025 | `hardlink`、`media-library`、`media-tools`、`auth`、`extras`、`engine` | 按业务行为分批，小步迁移。路径授权、冲突检查、会话和调度保留专项测试 |
+| 独立小任务 | `password-input` | 可提前迁移，验证终端交互及取消，不记录密码 |
+| 随框架入口迁移 | `index`、`cli`、`control` | 分拆启动、HTTP、离线重置和控制通信。保留原命令入口及参数 |
+
+TS 迁移与框架接入可并行。仍为 JS 的服务只声明路由需要的方法和返回类型，在实现迁移后删除临时声明。业务函数接收业务参数，避免引入 `FastifyRequest`、`FastifyReply`。目录搬迁与行为变更分开提交。
+
+## 3. 目标架构与依赖
+
+Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证。现有业务实例由宿主注入。以下版本以[根目录锁文件](../package-lock.json)为准。
+
+| 组件 | 当前版本或候选 | 使用范围 |
+|---|---|---|
+| Node.js、TypeScript | Node 24、TypeScript 5.9.3、`@types/node` 18.19.130 | [共享 TS 配置](../server/tsconfig.json) 和 [Fastify 配置](../server/pilot/tsconfig.json) 分开，后者使用 Node20 模块解析 |
+| HTTP | Fastify 5.12.10 | [应用与分发器](../server/pilot/api.ts)、[认证插件](../server/pilot/access.ts)、[错误处理](../server/pilot/errors.ts) |
+| 接口模型 | `typebox` 1.4.12、`@fastify/type-provider-typebox` 6.3.1 | 健康检查已使用响应 Schema，其余响应模型待补齐 |
+| 打包 | esbuild 0.28.2 | 构建器独立执行类型检查，输出 Node 24 CommonJS，依赖随包配送 |
+| 后续可选 | `@fastify/swagger`、`openapi-typescript` | 稳定响应模型后离线生成前端类型。生产环境默认不开放文档 |
+
+后端依赖先沿用[根目录清单](../package.json)及锁文件，前端继续由 [web](../web/package.json) 独立管理。安装前检查目录联接与符号链接，避免在外部依赖联接上执行会清空目录的安装命令。
+
+### 目标目录职责（尚未整体搬迁）
+
+| 建议位置（均在 server/src 下） | 职责 |
+|---|---|
+| `index.ts`、`bootstrap.ts` | 读取环境，处理离线命令，初始化业务实例，管理监听、后台任务和关闭 |
+| `app.ts`、`context.ts` | `createApp(context)` 只组装应用。上下文共享 Store、Engine、AuthManager 和配置，接口测试不启动调度 |
+| `config/` | 应用身份、端口和环境变量，兼容 `ANIRSS_*`、旧 `QBRSS_*` 和飞牛环境 |
+| `http/` | TCP、Unix Socket、网关前缀、静态资源、状态缓存及二进制响应 |
+| `plugins/` | 请求上下文、认证、CSRF、错误转换和安全响应头 |
+| `routes/`、`schemas/` | 按业务分组注册路由、定义请求及响应模型。业务函数继续由现有模块提供 |
+
+后续可将稳定模块归入 `services/`、`infrastructure/`、`parsers/`、`shared/`、`workers/` 和 `cli/`。先保留已有相对路径，减少生成文件、测试和打包脚本的连锁调整。
+
+## 4. 新旧路由如何共存
+
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.31 实际归属。
+
+| Next 的方法与路径 | 权限 | 行为 |
+|---|---|---|
+| `GET /api/health` | 匿名 | 返回身份、版本、端口、Socket 标记和运行时间 |
+| `GET /api/state` | 登录 | 先认证，再校验 ETag。命中直接返回 304，未命中按 Accept-Encoding 选择快照，保留 Vary |
+| `GET /api/logs` | 登录 | 返回最近最多 200 条日志，轮询不延长空闲期 |
+| `GET /api/bases` | 登录 | 返回 `{ bases }`，沿用 Engine 的站点列表 |
+| `GET /api/paths` | 登录 | 返回 `{ paths }`，沿用媒体库预设 |
+| `GET /api/downloads` | 登录 | [下载查询](../server/pilot/downloads.ts)保留 limit 默认值 200、范围 1～1000、gzip 和 Vary |
+| `GET /api/qb/status` | 登录 | 仅单个 `force=1` 或 `force=true` 强制刷新，沿用下载器状态缓存 |
+| `POST /api/updates/check` | 登录、来源和 CSRF | [更新检查](../server/pilot/updates.ts)不解析请求体，缓存命中仍须校验会话和 CSRF |
+| `POST /api/qb/test` | 登录、来源和 CSRF | [连接测试](../server/pilot/qb.ts)复用宿主解析器和 `engine.testQb`，保留已知下载器 502、504 提示 |
+
+其余接口仍由 `handleApi` 处理。更新检查的 502 返回固定提示和 `UPDATE_CHECK_FAILED`，不返回上游异常。认证失败保留原有错误码，429 保留重试信息，其他 5xx 隐藏内部详情。后续迁移遵循以下约束。
+
+1. 保留 TCP 和 Unix Socket 两个原生监听入口，在开始接收请求前完成 Fastify 的 `ready()`。从实际监听入口确定来源，保留原始 URL 和网关信息。
+2. 统一处理网关前缀。覆盖保留前缀、已剥离前缀和缺少末尾斜杠时的 302。只解码一次，单测无效编码、编码斜杠、重复查询参数和尾斜杠。
+3. 按 HTTP 方法和路径明确路由归属。已迁移请求通过 [fastify.routing(req, res)](https://fastify.dev/docs/latest/Reference/Server/) 分发，其余仍进 `handleApi`。单个请求只读取一次请求体，只执行一次业务动作。新处理器出错时不得再走旧实现。
+4. Fastify 侧在 [onRequest](https://fastify.dev/docs/latest/Reference/Hooks/) 接入同一 AuthManager，先验证访问策略，再解析请求体、校验 Schema 和调用业务。避免外层与插件各认证一次。验证受保护子路由实际继承了门禁。
+5. 对照未初始化、未登录、已登录及会话过期的响应。登录后仍返回 `{ logs: [...] }`，确认字段、顺序和数量。错误方法、未知 API、自动 HEAD 路由也需保持原行为。
+6. 所有 API 迁完后移除旧分发。监听层仍须区分两种来源。全进程只创建一套业务实例，后台任务仅启动一次。
+
+启动顺序保留离线 `--reset-auth` 提前退出、监听前完成环境管理员初始化、密码重置 Socket 和飞牛端口占用处理。关闭时停止接收新请求并处理在途写入，停止调度，刷新配置和会话，释放连接池，关闭监听并清理 Socket。覆盖重复信号、启动中途失败及退出兜底。
+
+## 5. 接口兼容清单
+
+第 4 节仅列已迁移接口。继续从 `handleApi` 提取每个方法和路径，核对[正式版调用方](../app/www)及 [Next 调用方](../web/src)。每条记录包含访问策略、请求体限制、可选字段、默认值、响应体、状态码、关键响应头、持久化副作用、对应测试及当前处理器。
+
+| 检查点 | 需要保留的行为 |
+|---|---|
+| 认证 | 仅显式放行健康检查和认证入口。初始化、登录、恢复、免登录仍验证预认证 CSRF。保留 `AUTH_CORRUPT`、`AUTH_SETUP_REQUIRED`、`AUTH_REQUIRED` 的顺序及状态码 |
+| 会话 | 保留多条 `Set-Cookie`、Cookie 属性、代理信任和 `x-anirss-poll` 语义。已登录的 POST、PUT、DELETE、PATCH 先执行写请求检查 |
+| JSON | 空体和纯空白按 `{}` 处理。数组、原始值、无效 JSON 返回兼容错误。比较缺失或不同 Content-Type、超限和中断连接的实际结果 |
+| 错误 | 统一保留 `error`、`code`、必要的 `retryAfter` 与 `Retry-After`。覆盖 `BAD_BODY`、`BODY_TOO_LARGE`、`API_NOT_FOUND`。响应与日志不泄露凭据、令牌或完整配置 |
+| 类型 | 区分输入、内部业务对象、脱敏输出。保留字段缺失、空值和默认值差异，核查 [Ajv 默认转换行为](https://fastify.dev/docs/latest/Reference/Validation-and-Serialization/)。请求体先禁用自动转换、静默删除和自动填值，查询串单独验证 |
+| 配置 | 测试下载器同目标与跨目标密码继承、未配置实例、含密码的备份导入。生产环境仍禁止内置站点增删改，保留 `BASES_BUILTIN` |
+| 缓存 | `/api/state` 保留 ETag、Vary、gzip 和 304 快速返回，命中时不调用完整状态重建。响应字段对齐后再启用响应 Schema |
+| 文件与网络 | 图片、封面、导出保留二进制和下载响应头。保留出站访问限制、路径授权、冲突检查及[硬链接计划](../app/server/hardlink.js)。验证失败时不覆盖原文件 |
+
+按路由设置请求体上限，不能用单个全局值覆盖所有接口。
+
+| 当前上限 | 适用范围 |
+|---|---|
+| 4 KiB | 初始化、登录、恢复、修改密码等显式限制为 4096 字节的认证操作 |
+| 16 KiB | `PUT /api/auth/security` |
+| 2 MiB | 普通 `readJson` 默认值，含媒体重命名 |
+| 12 MiB | 补番种子上传、媒体库字幕预览与执行、配置导入 |
+| 64 MiB | `POST /api/extras/:id/subs/upload` |
+
+共享解析器已覆盖各档临界值、超出 1 字节、分块 UTF-8 和流中断。超限时内部报 413 并销毁请求。实测 2.0.30 和 2.0.31 的下载器连接测试在 2 MiB 时进入业务处理，多 1 字节时 Node 客户端收到 `UND_ERR_SOCKET`。其他接口迁移时仍需实测。
+
+## 6. 发布产物与版本隔离
+
+### 当前构建链和待验证项
+
+[Next 组装脚本](../dev/build-next.py)的 `stage()` 同时服务 FPK 和 Docker 构建目录。正式版的 [FPK 构建](../dev/build-fpk.py) 和 [Dockerfile](../Dockerfile) 保持原有入口。
+
+1. [后端构建器](../dev/bundle-server.js)在临时目录输出 `api.bundle.js` 和 `THIRD-PARTY.txt`，检查输入范围与外部依赖。正式版仍使用原有 `build:server` 和 `check:server`。
+2. `npm run test:bundle` 在仓库外临时目录运行，禁用全局模块搜索。已验证 TCP、Windows 命名管道、真实会话、轮询与模拟过期、认证拒绝和错误响应。
+3. CLI 和正则 Worker 独立配送。已验证重置密码、旧会话吊销、新密码登录，以及 Worker 的成功替换、超时、并发限制和退出后名额复用。Worker 依赖 `new Worker(__filename)`，不得合入主入口。
+4. 组装后逐一核对解包的 API 包、许可文件、CLI 和 Worker。通过[测试专用监听器](../web/test-fastify.mjs)观察 Fastify 实际命中的路由，避免只凭 HTTP 结果判断是否迁移。
+5. [Next CI](../.github/workflows/ci.yml) 已安装根目录和 web 依赖，包含独立包检查与 Next 镜像构建。Docker 构建目录已在本地运行 Node 验证，真实容器和飞牛仍待补验。[正式发布](../.github/workflows/release.yml)未切换。
+6. 全量 TS 化后再评估直接从 TS 多入口构建至 `dist/server`。移除已提交 JS 前，逐一切换[本地 Next 启动](../web/server.mjs)、源码启动、测试、打包、CLI 和发布脚本。保留 `tsc --noEmit` 与产物可重建检查。
+
+### 避免打包破坏 Next 身份
+
+[Next 组装脚本](../dev/build-next.py)目前在临时目录删除 `index.js` 的旧数据迁移调用，替换 `util.js` 中的应用名和版本，替换 `auth.js` 中三个 Cookie 名。局部打包初期保留这些文件及替换点。移动或打包其中任一文件前，同步切换身份配置和解包测试，禁止继续对压缩后的 JS 做正则替换。
+
+建议各发布临时目录生成独立身份配置，由同一入口读取。身份配置缺失或不合法时，Next 包应拒绝启动，避免误用正式版设置。
+
+| 检查项 | 正式版 | Next |
+|---|---|---|
+| 应用标识 | `anirss` | `anirss-next` |
+| 飞牛端口 | 18181 | 18183 |
+| Cookie 前缀 | `anirss_` | `anirss_next_` |
+| 旧 QBRSS 数据迁移 | 保留原判断 | 禁止 |
+| 前端来源 | `app/www` | 只使用 `web/dist` |
+| 版本 | 跟随正式发布 | 应用内部版本与 FPK 升级序号分别管理 |
+
+两套实例使用独立数据目录、端口、Socket 和 Cookie。飞牛端口不覆盖源码、开发或 Docker 的默认值。检查网关路径、Socket 权限、桌面入口、环境变量优先级和同机并行运行。Next 安装与升级期间用模拟旧目录验证不会导入正式数据。
+
+## 7. 分阶段交付
+
+BE 编号表示任务范围，部分阶段并行推进。下表按实际完成情况标注，详细提交见[迁移清单](NEXT-TODO.md)。每批补充测试，保留上一版可运行包。共享入口仍服务正式版和源码启动，暂时保留其旧处理分支。
+
+| 阶段与编号 | 工作范围 | 当前进度或验收条件 |
+|---|---|---|
+| 0 · BE-001～007 | 接口和鉴权清单、对照测试、性能基线、发布入口、兼容性决策 | 已确认兼容性并完成部分对照。待补全接口清单、自然过期与性能基线 |
+| 1 · BE-010～019 | Node 24、依赖组合、局部打包、CLI、Worker、FPK、Docker、CI | Next 已组装并验证解包。待补真实容器与飞牛验证 |
+| 2 · BE-020～028 | 环境、身份、Cookie、旧数据开关、上下文、启动和关闭 | 已隔离身份并接入共享上下文。待拆分配置和验证完整关闭流程 |
+| 3 · BE-030～039 | 工厂、类型提供器、错误处理、认证、CSRF、解析器、双路由、inject 测试 | 已接入认证插件、写请求 CSRF、错误处理和双路由。下载器连接测试已使用共享 JSON 解析器，inject 测试待补 |
+| 4 · BE-040～047 | 健康、日志、更新、站点查询、路径查询、下载记录查询、下载器状态、状态缓存 | Next 已接管 7 个 GET 和更新检查 POST，正式版仍保留原入口 |
+| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器连接测试，下一步迁移下载器配置保存 |
+| 6 · BE-060～069 | 补番、种子、字幕、硬链接、媒体库、重命名、备份、认证及会话管理接口 | 待迁移。覆盖上传边界、文件冲突、密码恢复和会话 |
+| 7 · BE-070～077 | 移除旧分发，收尾双监听、网关、静态资源、CLI、重置 Socket 和关闭 | 待收尾。双入口、重启及升级通过后再移除旧分发 |
+| 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～011，剩余 17 个手写模块 |
+| 9 · BE-090～096 | 补齐响应模型，离线生成 OpenAPI 和前端类型，检查类型漂移，更新文档 | 待开展。前端编译可发现不兼容变化，生产环境不暴露文档 |
+
+阶段 8 的独立业务模块可并行推进。阶段 9 可单独发布。后续排期按剩余接口复杂度、打包和测试缺口重新估算。
+
+## 8. 验证、回滚和交接记录
+
+### 现有命令
+
+先核对根目录和 `web` 各自的 Node 版本和依赖目录。下表列出仓库已有命令，按变更范围组合执行。打包测试使用独立测试版本及可信旧包，避免覆盖留作回滚的产物。
+
+| 目录 | 命令 | 用途 |
+|---|---|---|
+| 根目录 | `npm run typecheck:server`、`npm run check:server` | 严格类型和生成一致性。改动 TS 后先运行 `npm run build:server` |
+| 根目录 | `npm run lint`、`npm test` | 代码检查、单测、烟测及性能行为 |
+| 根目录 | `npm run test:ui` | 正式版前端回归 |
+| 根目录 | `npm run test:deploy` | 独立运行包、Docker 文件布局、FPK 解包及旧数据迁移 |
+| 根目录 | `python dev/test_ci_scope.py` | 修改 CI 分流时核对触发条件 |
+| `web` | `npm test`、`npm run build:next` | Next 前端及实际打包。升级时追加 `-- --version <新版本> --upgrade-from <可信旧包路径>`，占位符需替换 |
+| 根目录 | `npm run test:bundle` | 独立类型检查、打包、鉴权、查询、CLI 与 Worker 验证 |
+
+`bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
+
+### 最近交付与验证
+
+- 2.0.31 · `f8ae784` 提取共享 JSON 解析器并保留生成 JS，`3042d0e` 将 `POST /api/qb/test` 接入 Fastify。`fa96aaa` 从解包进程确认 403、400、200、502 均由新路由处理，`167ae3f` 补测登录失败、超时和未知异常脱敏。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.31 --upgrade-from ../dist/anirss-next-2.0.30.fpk` 通过升级、重启与 Chrome 回归。使用随机端口模拟下载器，新旧包 12 组请求结果一致，覆盖空正文、不同内容类型、非法 JSON、CSRF 和默认 2 MiB 边界。
+- 本地包 `dist/anirss-next-2.0.31.fpk` 为 854425 字节，SHA-256 为 `41202C2DED40AAFA96DB209AEF663E06B6A9FA0F2842427ED6B77B07ACFBF520`。保留 2.0.30 用于回滚。
+- 既有风险：`QB_NETWORK` 的提示可能包含完整地址，地址中的用户信息或查询串可能进入日志及响应。配置迁移时复核。测试必须显式指定模拟地址，避免空配置连接默认端口。
+
+- 2.0.30 · `9f0359e` 按方法与路径分发，复用会话、来源和 CSRF 校验。`cf66842` 接管 `POST /api/updates/check`，仅该接口忽略请求体，沿用原有检查器的并发合并、5 分钟成功缓存与失败重试。`3b394f6` 在解包进程模拟发布源，确认 Fastify 实际处理 403 和 200。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.30 --upgrade-from ../dist/anirss-next-2.0.29.fpk` 通过升级、重启与 Chrome 测试。新旧包对照 12 组请求，涵盖初始化前、匿名、CSRF、来源、错误方法、上游失败、重试和缓存，状态码、关键响应头与 JSON 一致。
+- 本地包 `dist/anirss-next-2.0.30.fpk` 为 853961 字节，SHA-256 为 `E4A25106E5926CEB27C5568542C038470E28737EF538B331CA115683A4F7E419`。保留 2.0.29 用于回滚。
+
+- 2.0.29 · `7515395` 提取[共享状态缓存](../server/src/state-cache.ts)，`9d1ee69` 将 `GET /api/state` 接入 Fastify，`0dc1b59` 验证解包后的鉴权、gzip、304 空响应及修改订阅后旧 ETag 失效。条件命中时不调用 `engine.state()`，同一版本的原文与压缩响应只构建一次状态。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.29 --upgrade-from ../dist/anirss-next-2.0.28.fpk`，升级、重启与 Chrome 回归通过。两个包各载入 1010 条模拟下载记录，对照匿名与登录、identity 与 gzip、无条件与 ETag 命中或失配共 12 组请求。状态码、关键响应头与响应体一致，已归一化时间、临时目录和监听端口，并分别核对各实例的 ETag。
+- 本地测试包 `dist/anirss-next-2.0.29.fpk` 为 853604 字节，SHA-256 为 `ACF81C0ABE9425A8FAFE3E991541C4E3821469E9BE464308749A291A6C888DB2`。保留 2.0.28 用于回滚。
+
+- 2.0.27 · `ab671bb`、`bc8c0f2`、`21df0bb`、`a78066a`。FPK 和 Docker 共用组装流程，健康和日志首先接入。2.0.26 → 2.0.27 升级和 Chrome 回归通过。Docker 构建目录副本验证缺包拒绝启动、网关前缀保留与剥离、302 及无效编码 400。
+- 2.0.28 · `aff7329`、`a06858f`、`5f8add9`、`66e47ba`。认证插件、公共错误处理和另外四条 GET 已接入。Windows / Node 24.24.0 下在 `web` 执行 `npm run build:next -- --version 2.0.28 --upgrade-from ../dist/anirss-next-2.0.27.fpk`，解包升级、重启与 Chrome 回归通过。两份独立数据目录各载入 1010 条模拟下载记录，对比 60 组匿名及登录响应，动态时间戳只核对类型，状态码、关键响应头和 JSON 一致。
+- 本地测试包 `dist/anirss-next-2.0.28.fpk` 为 853234 字节，SHA-256 为 `DCBCC0651B228F878E2FBBB952062A63AB91A881267C20CF244B8C33B56A9129`。保留 2.0.27 作为上一版，未进行真机回滚。
+- 最近一批通过根目录类型检查、lint、单测、烟测、性能检查、独立包测试、部署矩阵 4/4、正式版 UI 6/6 和 `web` 下的 `npm test`。未验证 POSIX Unix Socket 与生命周期脚本、真实 Docker 容器、飞牛真机和长时间内存变化。
+
+### 如何判断结果
+
+- **对照测试**：旧版和新版分别从同一份模拟数据副本启动。比较状态码、字段及类型、响应头、Cookie 属性、写入次数和重启结果。时间与随机令牌只比较语义，不把令牌原值写进快照。禁止将真实请求复制给两套服务。
+- **真实入口**：`inject()` 用于路由层。仍须用真实 TCP 和 Unix Socket 检查路径、连接中断、超时和会话。Windows 跳过的 POSIX 生命周期、真实 Docker 容器、飞牛真机安装分别记录，不能用文件布局测试代替。
+- **性能**：在同一机器、相同数据量和并发下记录空闲进程常驻内存、冷启动、状态轮询 P95、304 重建次数、FPK 大小及长时间内存变化。初拟观察线为空闲内存增量 20 MiB、冷启动增量 500 ms、P95 增幅 10%。这些数值未经实测，需基线确认。304 命中不得重建状态。
+- **差异检查**：交付前运行 `git status -sb`、`git diff`、`git diff --cached`、`git diff --check`，单独核对未跟踪文件。测试跳过项写清原因和补验环境。
+
+### 回滚
+
+1. 路由行为有差异时暂停该组切换，保留失败样本，回退该组独立变更并复跑契约测试。不能在一次失败写请求中重试旧处理器。
+2. 若发现串用身份、重复下载、凭据泄露、写入异常或包无法启动，立即停止候选实例，保留脱敏诊断信息。确认调度已停止后再恢复同身份上一版产物。
+3. 迁移期间保持配置格式兼容。先在独立副本验证旧版本可读取候选版本写出的配置。若不兼容，停止回滚并核对备份及新增数据，禁止直接覆盖用户目录。
+4. 恢复后复核身份、会话、网关、配置、下载记录和后台任务数量。记录失败原因、受影响版本及重新开放条件。
+
+### 每批交接模板
+
+将以下内容填写到对应 PR 或迁移清单。只有验证通过的行为可以标记完成。
+
+~~~text
+任务编号与负责人：
+基线提交、候选提交、构建版本：
+已确认的兼容性决定：
+已迁移接口和仍由旧入口处理的接口：
+源码、生成文件和发布产物变化：
+验证环境、命令、实际结果与证据位置：
+未验证项、原因与补验条件：
+回滚产物及恢复验证：
+下一项任务、阻塞点和接手入口：
+~~~
