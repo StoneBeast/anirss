@@ -16,6 +16,7 @@ export interface Access<C> {
       ok: boolean;
       session?: unknown;
     };
+    verifyWriteRequest(req: IncomingMessage, ctx: C, options: { session: unknown }): void;
   };
 }
 
@@ -32,6 +33,9 @@ export function createAuthorization<C>(context: Access<C>, sourceFor: (req: Inco
     const result = auth.authenticateRequest(raw, ctx, { isPoll: raw.headers['x-anirss-poll'] === '1' });
     if (!result.ok || !result.session) {
       return reply.code(401).send({ error: '请先登录', code: 'AUTH_REQUIRED' });
+    }
+    if (raw.method && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(raw.method)) {
+      auth.verifyWriteRequest(raw, ctx, { session: result.session });
     }
   };
 }

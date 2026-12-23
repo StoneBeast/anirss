@@ -29,7 +29,7 @@ const health = Type.Object({
 
 interface Host {
   requests: WeakMap<IncomingMessage, { source: Source; originalUrl: string }>;
-  getPaths: Set<string>;
+  routes: Set<string>;
 }
 
 export function createApp<C>(context: Context<C>, host?: Host) {
@@ -38,9 +38,9 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     // 与宿主 url.parse(url, true) 保持相同的重复参数和数量上限。
     routerOptions: { querystringParser: parse },
   }).withTypeProvider<TypeBoxTypeProvider>();
-  // 只接管已注册的精确 GET 路径，其他方法仍交给原生入口。
+  // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
   api.addHook('onRoute', ({ method, url }) => {
-    if (method === 'GET') host?.getPaths.add(url);
+    if (method === 'GET' || method === 'POST') host?.routes.add(`${method} ${url}`);
   });
   api.addHook('onRequest', async ({ raw }, reply) => {
     const incoming = host?.requests.get(raw);
@@ -91,12 +91,12 @@ export function createApp<C>(context: Context<C>, host?: Host) {
 
 // 只接收宿主已解码并剥离网关前缀的路径。未接管的请求由宿主继续处理。
 export async function createDispatcher<C>(context: Context<C>) {
-  const host: Host = { requests: new WeakMap(), getPaths: new Set() };
+  const host: Host = { requests: new WeakMap(), routes: new Set() };
   const api = createApp(context, host);
   await api.ready();
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
-      if (req.method !== 'GET' || !host.getPaths.has(pathname)) return false;
+      if (!host.routes.has(`${req.method} ${pathname}`)) return false;
       const originalUrl = req.url ?? '/';
       host.requests.set(req, { source, originalUrl });
       const query = originalUrl.indexOf('?');
