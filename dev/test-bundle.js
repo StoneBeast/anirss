@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 
 function checkHeaders(response) {
   assert.strictEqual(response.headers.get('cache-control'), 'no-store');
@@ -156,6 +156,38 @@ async function verifyListeners(context, headers) {
   }
 }
 
+async function verifyCli(auth) {
+  const { createResetServer } = require('./server/control');
+  const { once } = require('node:events');
+  const { randomBytes } = require('node:crypto');
+  const socketPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\anirss-reset-${randomBytes(12).toString('hex')}`
+    : path.join(__dirname, 'reset.sock');
+  const server = createResetServer((password) => auth.resetPassword(password, { source: '容器终端' }));
+  const password = randomBytes(24).toString('hex');
+  try {
+    await once(server.listen(socketPath), 'listening');
+    await new Promise((resolve, reject) => {
+      const child = execFile(process.execPath, [
+        '--no-global-search-paths', 'server/cli.js', 'reset-password', '--password-stdin',
+      ], {
+        cwd: __dirname, timeout: 10000,
+        env: { ...process.env, ANIRSS_PASSWORD_SOCKET: socketPath },
+      }, (err, stdout, stderr) => {
+        if (stdout.includes(password) || stderr.includes(password)) return reject(new Error('CLI 输出泄露密码'));
+        if (err || stderr || !stdout.includes('已吊销旧会话')) return reject(new Error('CLI 密码重置失败'));
+        resolve();
+      });
+      child.stdin.on('error', reject);
+      child.stdin.end(`${password}\n`);
+    });
+    const login = await auth.login({ username: 'admin', password }, { clientIp: '127.0.0.1' });
+    assert.ok(login.record);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 async function verifySessions() {
   const { createApp } = require('./api.bundle.js');
   const { AuthManager, COOKIE_SESSION } = require('./server/auth');
@@ -207,6 +239,11 @@ async function verifySessions() {
     second.record.expiresAt = Date.now();
     await denied({ Cookie: `${COOKIE_SESSION}=${second.rawToken}` });
     assert.ok(!auth.sessions.has(second.record.idHash));
+    const active = auth.createSession();
+    const oldCookie = { Cookie: `${COOKIE_SESSION}=${active.rawToken}` };
+    assert.strictEqual((await logs(oldCookie)).status, 200);
+    await verifyCli(auth);
+    await denied(oldCookie);
   } finally {
     await api.close();
     auth.flushSessions();
