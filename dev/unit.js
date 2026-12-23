@@ -840,6 +840,33 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.strictEqual((await checkOlder()).updateAvailable, false);
   });
 
+  await testAsync('JSON 请求体：空白、分块 UTF-8、对象限制、各档字节上限和中断', async () => {
+    const { Readable, PassThrough } = require('node:stream');
+    const { readJson, BODY_LIMIT } = require('../app/server/json-body');
+    const parse = (...chunks) => readJson(Readable.from(chunks));
+    assert.deepStrictEqual(await parse(), {});
+    assert.deepStrictEqual(await parse(Buffer.from(' \n\t')), {});
+    const json = Buffer.from('{"name":"动画","enabled":false,"value":null}');
+    assert.deepStrictEqual(await parse(json.subarray(0, 10), json.subarray(10)), JSON.parse(json));
+    for (const value of ['null', '[]', 'true', '1', '"text"', '{']) {
+      await assert.rejects(parse(Buffer.from(value)), { status: 400, code: 'BAD_BODY' });
+    }
+    assert.strictEqual(BODY_LIMIT, 2 * 1024 * 1024);
+    for (const limit of [4096, 16384, BODY_LIMIT, 12 * 1024 * 1024, 64 * 1024 * 1024]) {
+      const padding = Buffer.alloc(limit - json.length, 32);
+      const exact = Readable.from([padding, json]);
+      assert.deepStrictEqual(await readJson(exact, limit), JSON.parse(json));
+      const over = Readable.from([padding, json, Buffer.from(' ')]);
+      await assert.rejects(readJson(over, limit), { status: 413, code: 'BODY_TOO_LARGE' });
+      assert.ok(over.destroyed);
+    }
+    const interrupted = new PassThrough();
+    const result = readJson(interrupted);
+    interrupted.write('{');
+    interrupted.destroy(new Error('connection closed'));
+    await assert.rejects(result, /connection closed/);
+  });
+
   await testAsync('检查更新：合并并发请求并缓存成功结果，失败后可重试', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     let calls = 0;

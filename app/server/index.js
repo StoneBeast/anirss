@@ -10,6 +10,7 @@ const zlib = require('zlib');
 const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { createStateCache } = require('./state-cache');
+const { readJson, BODY_LIMIT } = require('./json-body');
 const { AuthManager } = require('./auth');
 const { createUpdateChecker } = require('./updates');
 const { startResetServer } = require('./control');
@@ -38,7 +39,6 @@ const PORT = env('PORT')
   : (Number(process.env.TRIM_SERVICE_PORT) || (SOCKET ? 0 : 8777));
 const HOST = env('HOST') || (IS_FNOS ? '0.0.0.0' : '127.0.0.1');
 const GATEWAY_PREFIX = `/app/${process.env.TRIM_APPNAME || APP_NAME}`;
-const BODY_LIMIT = 2 * 1024 * 1024;
 
 /** 1.7.0 起应用 id 由 qbrss 改为 anirss；首次启动时把旧目录的数据搬过来 */
 function migrateLegacyData(dir) {
@@ -168,48 +168,6 @@ function sendJsonGz(req, res, status, obj, extraHeaders) {
   headers['Content-Length'] = body.length;
   res.writeHead(status, baseHeaders(headers));
   return res.end(body);
-}
-
-function readJson(req, limit) {
-  const maxBytes = Number(limit) > 0 ? Number(limit) : BODY_LIMIT;
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    let done = false;
-    req.on('data', (chunk) => {
-      if (done) return;
-      size += chunk.length;
-      if (size > maxBytes) {
-        done = true;
-        reject(httpError(413, '请求体过大', 'BODY_TOO_LARGE'));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (done) return;
-      done = true;
-      if (!chunks.length) return resolve({});
-      try {
-        const text = Buffer.concat(chunks).toString('utf8');
-        if (!text.trim()) return resolve({});
-        const parsed = JSON.parse(text);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return reject(badRequest('请求体必须是 JSON 对象', 'BAD_BODY'));
-        }
-        resolve(parsed);
-      } catch {
-        reject(badRequest('请求体不是有效的 JSON', 'BAD_BODY'));
-      }
-    });
-    req.on('error', (e) => {
-      if (!done) {
-        done = true;
-        reject(e);
-      }
-    });
-  });
 }
 
 // 静态文件内存缓存：stat 校验 mtime/size 未变就直接复用，
