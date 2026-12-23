@@ -156,7 +156,7 @@ async function verifyListeners(context, headers) {
   }
 }
 
-async function verifyCli(auth) {
+async function verifyCli(auth, checkRevoked) {
   const { createResetServer } = require('./server/control');
   const { once } = require('node:events');
   const { randomBytes } = require('node:crypto');
@@ -181,6 +181,7 @@ async function verifyCli(auth) {
       child.stdin.on('error', reject);
       child.stdin.end(`${password}\n`);
     });
+    await checkRevoked();
     const login = await auth.login({ username: 'admin', password }, { clientIp: '127.0.0.1' });
     assert.ok(login.record);
   } finally {
@@ -242,8 +243,7 @@ async function verifySessions() {
     const active = auth.createSession();
     const oldCookie = { Cookie: `${COOKIE_SESSION}=${active.rawToken}` };
     assert.strictEqual((await logs(oldCookie)).status, 200);
-    await verifyCli(auth);
-    await denied(oldCookie);
+    await verifyCli(auth, () => denied(oldCookie));
   } finally {
     await api.close();
     auth.flushSessions();
