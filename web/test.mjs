@@ -589,11 +589,27 @@ try {
   await address.fill(qbUrl)
   await connForm.getByLabel('下载器用户名').fill('demo')
   await qbPassword.fill(qbSecret)
+  const qbStart = handled.length
+  if (packaged) {
+    const url = api + 'qb/test'
+    const token = (await (await page.request.get(api + 'auth/status')).json()).csrfToken
+    for (const [csrf, status, code] of [['', 403, 'CSRF_FAILED'], [token, 400, 'BAD_BODY']]) {
+      const response = await page.request.post(url, {
+        headers:{ 'Content-Type':'application/json', 'X-CSRF-Token':csrf }, data:'{'
+      })
+      expect(response.status()).toBe(status)
+      expect((await response.json()).code).toBe(code)
+    }
+  }
   const testQb = async () => {
     await button('测试连接').click()
     await expect(connForm.getByRole('status')).toContainText('v5.0 · Web API 2.11 · 默认目录 /demo')
   }
   await testQb()
+  if (packaged) {
+    await expect.poll(() => handled.slice(qbStart).filter(item => item.route === '/api/qb/test')
+      .map(item => item.status)).toEqual([403, 400, 200])
+  }
   await button('添加为媒体库预设').click()
   await expect(page.locator('#path-root')).toHaveValue('/demo')
   await expect(page.locator('#path-layout')).toHaveValue('')
@@ -759,9 +775,13 @@ try {
   expect(submitted).toHaveLength(3)
   await button('关闭检查提示').click()
   await page.getByRole('link', {name:'设置'}).click()
+  const failureStart = handled.length
   await connForm.getByLabel('清除已保存密码').check()
   await button('测试连接').click()
   await expect(connForm.getByRole('alert')).toContainText('登录失败')
+  if (packaged) {
+    await expect.poll(() => handled.slice(failureStart)).toContainEqual({ route:'/api/qb/test', status:502 })
+  }
   await saveQb()
   await expect(connForm.getByLabel('清除已保存密码')).toHaveCount(0)
   await expect(page.locator('header .status-pill')).toHaveText('未验证')
