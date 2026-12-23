@@ -194,6 +194,20 @@ test('文件名与大小格式化', () => {
   assert.strictEqual(formatBytes(1024 * 1024), '1.0 MB');
 });
 
+test('IP 列表：地址族隔离、前缀边界、去重及严格模式错误码', () => {
+  const { parseIpList, ipMatchesParsed } = require('../app/server/ip');
+  const allV4 = parseIpList('0.0.0.0/0');
+  assert.strictEqual(ipMatchesParsed('255.255.255.255', allV4), true);
+  assert.strictEqual(ipMatchesParsed('::1', allV4), false);
+  const list = parseIpList(['::ffff:c000:0201', '192.0.2.1', '2001:db8::/127', 'bad']);
+  assert.deepStrictEqual(list.map((entry) => entry.raw), ['192.0.2.1', '2001:db8::/127']);
+  assert.strictEqual(ipMatchesParsed('192.0.2.2', list), false);
+  assert.strictEqual(ipMatchesParsed('2001:db8::1', list), true);
+  assert.strictEqual(ipMatchesParsed('2001:db8::2', list), false);
+  assert.throws(() => parseIpList('::1/129', { strict: true }), { status: 400, code: 'BAD_IP_CIDR' });
+  assert.throws(() => parseIpList('::1;::2', { strict: true, max: 1 }), { status: 400, code: 'IP_LIST_TOO_LONG' });
+});
+
 test('torrent infohash 解析', () => {
   const info = 'd4:name4:test6:lengthi1024ee';
   const raw = Buffer.from(`d8:announce3:url4:info${info}e`, 'utf8');
