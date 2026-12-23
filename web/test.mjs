@@ -621,8 +621,13 @@ try {
   await connForm.getByLabel('下载器用户名').fill('demo')
   await qbPassword.fill(qbSecret)
   const saveQb = async () => {
+    const start = handled.length
     await button('保存设置').click()
     await expect(connForm.getByText('下载器设置已保存')).toBeVisible()
+    if (packaged) {
+      await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/qb/config')
+        .map(item => item.status)).toEqual([200])
+    }
     await page.reload()
     await expect(address).toHaveValue(qbUrl)
     await expect(qbPassword).toHaveValue('')

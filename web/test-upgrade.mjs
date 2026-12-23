@@ -47,10 +47,10 @@ async function run(server, check) {
   }
 }
 
-async function api(path, data) {
+async function api(path, data, method = 'POST') {
   const options = { timeout: 10000 }
   if (data) {
-    options.method = 'POST'
+    options.method = method
     options.data = data
     options.headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
   }
@@ -64,6 +64,15 @@ try {
   await once(rss, 'listening')
   const url = 'http://' + host + ':' + rss.address().port + '/feed'
   let subId, pathId, originalKeys, previousVersion
+  const qbTarget = { baseUrl: new URL(url).origin, username: 'upgrade-test' }
+  const qbPassword = randomUUID()
+  async function saveQb(input) {
+    const result = await api('qb/config', input, 'PUT')
+    assert.equal(result.ok, true)
+    assert(!Object.hasOwn(result.qb, 'password'))
+    assert(!JSON.stringify(result).includes(qbPassword))
+    return result.qb
+  }
   async function seenKeys() {
     const config = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
     return Object.keys(config.subs.find(item => item.id === subId)?.seen ?? {}).sort()
@@ -121,8 +130,32 @@ try {
     assert.equal((await api('auth/status')).authenticated, false)
     await api('auth/login', credentials)
     await verify()
+    if (!rollback) {
+      assert.equal((await saveQb({ ...qbTarget, password: qbPassword })).hasPassword, true)
+      const retained = await saveQb({ password: '', skipTlsVerify: true })
+      assert.equal(retained.hasPassword, true)
+      assert.equal(retained.passwordCleared, false)
+      const changed = await saveQb({ username: 'other-user' })
+      assert.equal(changed.passwordCleared, true)
+      assert.equal(changed.hasPassword, false)
+      assert.equal(changed.verifiedAt, 0)
+      assert.equal(changed.lastTest, null)
+      await saveQb({ ...qbTarget, password: qbPassword })
+    }
   })
-  await run(current, verify)
+  await run(current, async () => {
+    await verify()
+    if (!rollback) {
+      const { qb } = await api('state')
+      assert.equal(qb.baseUrl, qbTarget.baseUrl)
+      assert.equal(qb.username, qbTarget.username)
+      assert.equal(qb.hasPassword, true)
+      assert.equal(qb.skipTlsVerify, true)
+      assert(!Object.hasOwn(qb, 'password'))
+      const disk = await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8')
+      assert(!disk.includes(qbPassword))
+    }
+  })
   if (rollback) {
     env.ANIRSS_DATA = dir
     await run(previous, async () => {
