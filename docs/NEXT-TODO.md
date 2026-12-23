@@ -96,6 +96,9 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 更新检查 · `9f0359e` 按方法与路径分发，复用会话、来源和 CSRF 校验。`cf66842` 接管 `POST /api/updates/check`，仅该接口忽略请求体，沿用原有检查器的并发合并、5 分钟成功缓存与失败重试。`3b394f6` 在解包进程模拟发布源，确认 Fastify 实际处理 403 和 200。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.30 --upgrade-from ../dist/anirss-next-2.0.29.fpk` 通过升级、重启与 Chrome 测试。新旧包对照 12 组请求，涵盖初始化前、匿名、CSRF、来源、错误方法、上游失败、重试和缓存，状态码、关键响应头与 JSON 一致。下一步先补齐 JSON 请求体兼容性测试，再迁移下载器接口。
+
 - [x] Next 首批路由 · `ab671bb`、`bc8c0f2` 让 FPK 和 Docker 构建目录共用独立 API 包及第三方许可。`21df0bb` 在监听前初始化 Fastify，接管 `GET /api/health` 和 `GET /api/logs`，复用原有认证和日志。正式版和本地源码启动仍走原分发。
 - [x] Next 第二批路由 · `aff7329` 抽出认证插件与公共错误处理，保留 429 重试信息，隐藏 5xx 内部详情。`a06858f`、`5f8add9` 接管 `GET /api/bases`、`GET /api/paths`、`GET /api/downloads`、`GET /api/qb/status`，保留原有写请求分发。
 - [x] Next 状态轮询 · `7515395` 提取[共享状态缓存](../server/src/state-cache.ts)，`9d1ee69` 将 `GET /api/state` 接入 Fastify，`0dc1b59` 验证解包后的鉴权、gzip、304 空响应及修改订阅后旧 ETag 失效。条件命中时不调用 `engine.state()`，同一版本的原文与压缩响应只构建一次状态。
