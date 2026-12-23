@@ -52,10 +52,14 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: npm ci
+      - run: npm run test:bundle
       - run: npm ci --prefix web
       - run: npm --prefix web run build:next
       - name: 构建并验证独立 Next 镜像

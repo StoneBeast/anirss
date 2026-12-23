@@ -33,6 +33,8 @@ def stage(root, package_version):
     for name in ("config", "cmd", "wizard", "app/ui", "app/server"):
         shutil.copytree(ROOT / name, root / name)
     shutil.copytree(WEB / "dist", root / "app/www")
+    subprocess.run(["node", "dev/bundle-server.js", str((root / "app/server").resolve())],
+                   cwd=ROOT, check=True)
     for key, value in {
         "appname": APP, "display_name": TITLE, "version": package_version,
         "desktop_applaunchname": APP + ".main", "service_port": PORT,
@@ -94,6 +96,7 @@ def main():
             for name in ("Dockerfile", "package.json"):
                 shutil.copyfile(ROOT / name, target / name)
         patch(target / "Dockerfile", 'title="AniRSS"', 'title="AniRSS Next"')
+        patch(target / "Dockerfile", 'node:20-alpine', 'node:24-alpine')
         patch(target / "Dockerfile", '8777', PORT)
         print(target)
         return
@@ -108,6 +111,9 @@ def main():
         target = root / "unpacked"
         if unpack(candidate, target) != args.version:
             raise ValueError("Wrong FPK package version")
+        for name in ("api.bundle.js", "THIRD-PARTY.txt", "cli.js", "media-rename-regex.js"):
+            if (target / "server" / name).read_bytes() != (root / "app/server" / name).read_bytes():
+                raise ValueError(f"Wrong server file in FPK: {name}")
         if args.upgrade_from:
             previous = root / "previous"
             old_version = unpack(args.upgrade_from, previous)
