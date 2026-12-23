@@ -65,6 +65,15 @@ try {
   const url = 'http://' + host + ':' + rss.address().port + '/feed'
   let subId, pathId, originalKeys, previousVersion
   const qbTarget = { baseUrl: new URL(url).origin, username: 'upgrade-test' }
+  const proxyPassword = randomUUID()
+  const proxyTarget = { enabled: false, type: 'http', host, port: rss.address().port, username: 'proxy-test' }
+  async function saveProxy(input) {
+    const result = await api('proxy', input, 'PUT')
+    assert.equal(result.ok, true)
+    assert(!Object.hasOwn(result.proxy, 'password'))
+    assert(!JSON.stringify(result).includes(proxyPassword))
+    return result.proxy
+  }
   const qbPassword = randomUUID()
   async function saveQb(input) {
     const result = await api('qb/config', input, 'PUT')
@@ -92,6 +101,9 @@ try {
     // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
     await expect.poll(seenKeys).toHaveLength(1)
     originalKeys = await seenKeys()
+    if (!rollback) {
+      assert.equal((await saveProxy({ ...proxyTarget, password: proxyPassword })).hasPassword, true)
+    }
   })
   async function verify(version = expectedVersion) {
     const status = await api('auth/status')
@@ -131,6 +143,22 @@ try {
     await api('auth/login', credentials)
     await verify()
     if (!rollback) {
+      const previousProxy = (await api('state')).proxy
+      for (const [key, value] of Object.entries(proxyTarget)) {
+        assert.equal(previousProxy[key], value, 'proxy.' + key)
+      }
+      assert.equal(previousProxy.hasPassword, true)
+      const retainedProxy = await saveProxy({ password: '', noProxy: 'localhost' })
+      assert.equal(retainedProxy.hasPassword, true)
+      assert.equal(retainedProxy.passwordCleared, false)
+      const invalid = await saveProxy({ port: 65536 })
+      assert.equal(invalid.port, 0)
+      assert.equal(invalid.configured, false)
+      assert.equal(invalid.passwordCleared, true)
+      assert.equal(invalid.hasPassword, false)
+      await saveProxy({ ...proxyTarget, password: proxyPassword })
+      assert.equal((await saveProxy({ clearPassword: true })).hasPassword, false)
+      await saveProxy({ ...proxyTarget, password: proxyPassword })
       assert.equal((await saveQb({ ...qbTarget, password: qbPassword })).hasPassword, true)
       const retained = await saveQb({ password: '', skipTlsVerify: true })
       assert.equal(retained.hasPassword, true)
@@ -146,13 +174,20 @@ try {
   await run(current, async () => {
     await verify()
     if (!rollback) {
-      const { qb } = await api('state')
+      const { qb, proxy } = await api('state')
+      assert.equal(proxy.enabled, false)
+      assert.equal(proxy.host, proxyTarget.host)
+      assert.equal(proxy.port, proxyTarget.port)
+      assert.equal(proxy.hasPassword, true)
+      assert.equal(proxy.noProxy, 'localhost')
+      assert(!Object.hasOwn(proxy, 'password'))
       assert.equal(qb.baseUrl, qbTarget.baseUrl)
       assert.equal(qb.username, qbTarget.username)
       assert.equal(qb.hasPassword, true)
       assert.equal(qb.skipTlsVerify, true)
       assert(!Object.hasOwn(qb, 'password'))
       const disk = await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8')
+      assert(!disk.includes(proxyPassword))
       assert(!disk.includes(qbPassword))
     }
   })

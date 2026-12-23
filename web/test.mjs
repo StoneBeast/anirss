@@ -795,8 +795,13 @@ try {
   const protocol = proxyForm.getByLabel('代理类型')
   const secret = proxyForm.getByLabel('代理密码', {exact:true})
   const saveProxy = async (expected = '代理设置已保存') => {
+    const start = handled.length
     await button('保存代理').click()
     await expect(proxyForm.getByRole('status')).toHaveText(expected)
+    if (packaged) {
+      await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/proxy')
+        .map(item => item.status)).toEqual([200])
+    }
     await page.reload()
     await expect(proxyForm.getByLabel('代理主机')).toHaveValue('127.0.0.1')
     await expect(secret).toHaveValue('')
