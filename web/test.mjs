@@ -269,6 +269,21 @@ try {
   await page.keyboard.press('Escape')
   const api = baseUrl + 'api/'
   const { csrfToken } = await (await page.request.get(api + 'auth/status')).json()
+  if (packaged) {
+    const start = handled.length
+    const url = api + 'updates/check'
+    const denied = await page.request.post(url, { data:{} })
+    expect(denied.status()).toBe(403)
+    expect((await denied.json()).code).toBe('CSRF_FAILED')
+    const checked = await page.request.post(url, { headers:{ 'X-CSRF-Token':csrfToken }, data:{} })
+    expect(checked.status()).toBe(200)
+    expect(await checked.json()).toEqual({
+      latestVersion:'2.0.1', updateAvailable:true,
+      releaseUrl:'https://github.com/StoneBeast/anirss/releases/tag/v2.0.1'
+    })
+    await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/updates/check')
+      .map(item => item.status)).toEqual([403, 200])
+  }
   const response = await page.request.post(api + 'bases', {
     headers: { 'X-CSRF-Token': csrfToken },
     data: { name: '本地站点', url: 'http://127.0.0.1:' + rss.address().port }
