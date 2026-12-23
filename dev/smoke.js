@@ -901,6 +901,9 @@ async function securityLifecycleChecks() {
     await waitUp();
     const deadRes = await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: savedCookie, 'X-CSRF-Token': savedCsrf } });
     assert.strictEqual(deadRes.status, 401, '退出后重启，旧会话仍须被拒绝');
+    const deadLogs = await fetch(`${SEC_APP}/api/logs`, { headers: { Cookie: savedCookie } });
+    assert.strictEqual(deadLogs.status, 401);
+    assert.strictEqual((await deadLogs.json()).code, 'AUTH_REQUIRED');
 
     // 7) 改密后重启，旧会话被拒绝
     const c2 = new AuthClient(SEC_APP);
@@ -1124,6 +1127,19 @@ async function main() {
     const anonState = await fetch(`${APP}/api/state`);
     assert.strictEqual(anonState.status, 401);
     assert.strictEqual((await anonState.json()).code, 'AUTH_SETUP_REQUIRED');
+    const healthResponse = await fetch(`${APP}/api/health?probe=1`);
+    assert.strictEqual(healthResponse.status, 200);
+    assert.match(healthResponse.headers.get('content-type'), /^application\/json/);
+    const healthProbe = await healthResponse.json();
+    assert.strictEqual(healthProbe.ok, true);
+    assert.strictEqual(healthProbe.app, 'anirss');
+    assert.strictEqual(healthProbe.version, require('../package.json').version);
+    assert.strictEqual(healthProbe.port, Number(new URL(APP).port));
+    assert.strictEqual(typeof healthProbe.socket, 'boolean');
+    assert.ok(Number.isInteger(healthProbe.uptime) && healthProbe.uptime >= 0);
+    const setupLogs = await fetch(`${APP}/api/logs`);
+    assert.strictEqual(setupLogs.status, 401);
+    assert.strictEqual((await setupLogs.json()).code, 'AUTH_SETUP_REQUIRED');
 
     const racers = [0, 1, 2, 3].map(() => new AuthClient(APP));
     await Promise.all(racers.map((c) => c.status()));
@@ -1146,6 +1162,15 @@ async function main() {
 
     const recoveryRequest = { method: 'POST', body: {} };
     const setupClient = racers[winnerIdx];
+    const anonymousLogs = await fetch(`${APP}/api/logs`);
+    assert.strictEqual(anonymousLogs.status, 401);
+    assert.strictEqual((await anonymousLogs.json()).code, 'AUTH_REQUIRED');
+    for (const path of ['/api/health', '/api/logs']) {
+      assert.strictEqual((await setupClient.json(path, { method: 'HEAD' })).status, 404);
+      const trailing = await setupClient.json(`${path}/`);
+      assert.strictEqual(trailing.status, 404);
+      assert.strictEqual(trailing.body.code, 'API_NOT_FOUND');
+    }
     const otherClient = new AuthClient(APP);
     await otherClient.ensureAuthenticated({ password: `smoke-pass-${winnerIdx}-ok` });
     const missingCurrentPassword = await setupClient.json('/api/auth/password', { method: 'PUT', body: { newPassword: 'change-pass-1234' } });
@@ -1999,6 +2024,8 @@ async function main() {
       body: { enabled: false, type: 'http', host: '', port: 0, noProxy: '', password: 'proxy-secret' },
     });
     const beforeImport = await api('/api/state');
+    const logPage = await api('/api/logs');
+    assert.ok(Array.isArray(logPage.logs) && logPage.logs.length > 0 && logPage.logs.length <= 200);
     assert.ok(beforeImport.qb.verifiedAt > 0, '导入前应处于已验证状态');
     assert.strictEqual(beforeImport.proxy.hasPassword, true, '导入前代理应已保存密码');
     const pwBefore = beforeImport.qb.hasPassword;
