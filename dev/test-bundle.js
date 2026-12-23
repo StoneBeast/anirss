@@ -246,18 +246,29 @@ async function verifyCli(auth, checkRevoked) {
 
 async function verifySessions() {
   const { createApp } = require('./api.bundle.js');
+  const { createStateCache } = require('./server/state-cache');
   const { AuthManager, COOKIE_SESSION } = require('./server/auth');
   const { Store } = require('./server/store');
   const { APP_NAME, APP_VERSION } = require('./server/util');
   const store = new Store(path.join(__dirname, 'data', 'config.json'), { secret: { env: {} } });
   const auth = new AuthManager(store, { envTrustedProxies: '', externalOrigin: '' });
   let reads = 0;
+  let revision = 1;
+  let builds = 0;
+  let checks = 0;
   const context = {
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
     resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
     readBases: () => store.data.bases,
     readPaths: () => store.data.paths,
+    readState: createStateCache({
+      stateEtag() {
+        checks++;
+        return `"rev-${revision}"`;
+      },
+      state: () => ({ revision, builds: ++builds }),
+    }),
     readLogs() {
       reads++;
       return store.data.logs;
@@ -279,6 +290,33 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
+    const conditional = { 'If-None-Match': '"rev-1"', 'X-AniRSS-Poll': '1' };
+    const anonymous = await fetch(`${base}/api/state`, { headers: conditional });
+    assert.strictEqual(anonymous.status, 401);
+    assert.strictEqual(anonymous.headers.get('etag'), null);
+    assert.strictEqual(checks, 0);
+    const hit = await state(conditional);
+    assert.strictEqual(hit.status, 304);
+    assert.strictEqual(hit.headers.get('etag'), '"rev-1"');
+    assert.strictEqual(hit.headers.get('vary'), 'Accept-Encoding');
+    assert.strictEqual(hit.headers.get('content-encoding'), null);
+    assert.strictEqual(await hit.text(), '');
+    assert.strictEqual(builds, 0);
+    for (const encoding of ['identity', 'gzip']) {
+      const response = await state({ 'Accept-Encoding': encoding });
+      assert.strictEqual(response.status, 200);
+      checkHeaders(response);
+      assert.strictEqual(response.headers.get('etag'), '"rev-1"');
+      assert.strictEqual(response.headers.get('vary'), 'Accept-Encoding');
+      assert.strictEqual(response.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null);
+      assert.deepStrictEqual(await response.json(), { revision: 1, builds: 1 });
+    }
+    revision++;
+    const refreshed = await state(conditional);
+    assert.strictEqual(refreshed.status, 200);
+    assert.strictEqual(refreshed.headers.get('etag'), '"rev-2"');
+    assert.deepStrictEqual(await refreshed.json(), { revision: 2, builds: 2 });
     for (const key of ['bases', 'paths']) {
       const url = `${base}/api/${key}`;
       assert.strictEqual((await fetch(url)).status, 401);

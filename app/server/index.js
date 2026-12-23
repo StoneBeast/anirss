@@ -981,6 +981,7 @@ async function start() {
       socket: !!SOCKET,
       auth,
       resolveContext: (req, source) => auth.resolveContext(req, source),
+      readState,
       readLogs: () => engine.data.logs,
       readBases: () => engine.data.bases,
       readPaths: () => engine.data.paths,

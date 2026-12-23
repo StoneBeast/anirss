@@ -12,6 +12,7 @@ interface Context<C> extends Access<C>, DownloadQueries {
   version: string;
   socket: boolean;
   port: number | null;
+  readState(ifNoneMatch: string | undefined, gzip: boolean): { etag: string; body: Buffer | null };
   readLogs(): readonly unknown[];
   readBases(): readonly unknown[];
   readPaths(): readonly unknown[];
@@ -68,6 +69,18 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   }));
 
   api.register(protectedRoutes(authorize, (routes) => {
+    routes.get('/api/state', async ({ headers }, reply) => {
+      const gzip = /\bgzip\b/i.test(headers['accept-encoding'] || '');
+      const { etag, body } = context.readState(headers['if-none-match'], gzip);
+      reply.header('ETag', etag).header('Vary', 'Accept-Encoding');
+      if (body === null) {
+        // 与原生入口一致，304 只返回缓存校验头，不附带实体。
+        reply.removeHeader('Cache-Control').removeHeader('Referrer-Policy').removeHeader('X-Content-Type-Options');
+        return reply.code(304).send();
+      }
+      if (gzip) reply.header('Content-Encoding', 'gzip');
+      return reply.type('application/json; charset=utf-8').send(body);
+    });
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     routes.get('/api/bases', async () => ({ bases: context.readBases() }));
     routes.get('/api/paths', async () => ({ paths: context.readPaths() }));
