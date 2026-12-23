@@ -996,6 +996,8 @@ async function start() {
       readLogs: () => engine.data.logs,
       readBases: () => engine.data.bases,
       readPaths: () => engine.data.paths,
+      readDownloads: (limit) => engine.downloadsPublic(limit),
+      qbStatus: (force) => engine.qbStatus(force),
     });
   }
 

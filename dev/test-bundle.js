@@ -18,6 +18,8 @@ async function verify() {
   let state = 'corrupt';
   let reads = 0;
   let failure;
+  const limits = [];
+  const forces = [];
   const logs = Array.from({ length: 230 }, (_, i) => ({ message: String(i) }));
   const api = createApp({
     app: 'anirss-next', version: 'test', socket: false, port: 0,
@@ -36,6 +38,15 @@ async function verify() {
       reads++;
       if (failure) throw failure;
       return logs;
+    },
+    readDownloads(limit) {
+      limits.push(limit);
+      return [{ title: '测试', episode: null }];
+    },
+    async qbStatus(force) {
+      forces.push(force);
+      if (failure) throw failure;
+      return { ok: false, at: 1, error: '未配置' };
     },
   });
   try {
@@ -58,6 +69,11 @@ async function verify() {
       assert.strictEqual((await res.json()).code, code);
     }
     assert.strictEqual(reads, 0);
+    for (const route of ['downloads', 'qb/status']) {
+      assert.strictEqual((await fetch(`${base}/api/${route}`)).status, 401);
+    }
+    assert.deepStrictEqual(limits, []);
+    assert.deepStrictEqual(forces, []);
     assert.strictEqual((await fetch(`${base}/api/logs/`)).status, 401);
     assert.strictEqual((await fetch(`${base}/api/health`, { method: 'HEAD' })).status, 401);
     state = 'active';
@@ -87,6 +103,29 @@ async function verify() {
     assert.strictEqual(failed.status, 500);
     assert.deepStrictEqual(await failed.json(), { error: '服务器内部错误', code: 'INTERNAL' });
     assert.strictEqual(reads, 3);
+    failure = Object.assign(new Error('internal detail'), { status: 502, code: 'NETWORK' });
+    const unavailable = await fetch(`${base}/api/qb/status`);
+    assert.strictEqual(unavailable.status, 502);
+    assert.deepStrictEqual(await unavailable.json(), { error: '服务器内部错误', code: 'NETWORK' });
+    failure = null;
+    for (const query of ['1', 'true', 'TRUE', '0', '1&force=1']) {
+      const response = await fetch(`${base}/api/qb/status?force=${query}`);
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(await response.json(), { ok: false, at: 1, error: '未配置' });
+    }
+    assert.deepStrictEqual(forces, [false, true, true, false, false, false]);
+    for (const query of ['', '0', '-7', '1001', '7', '2&limit=3', 'invalid']) {
+      const encoding = query === '7' ? 'gzip' : 'identity';
+      const response = await fetch(`${base}/api/downloads?limit=${query}`, {
+        headers: { 'Accept-Encoding': encoding },
+      });
+      assert.strictEqual(response.status, 200);
+      checkHeaders(response);
+      assert.strictEqual(response.headers.get('vary'), 'Accept-Encoding');
+      assert.strictEqual(response.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null);
+      assert.deepStrictEqual(await response.json(), { downloads: [{ title: '测试', episode: null }] });
+    }
+    assert.deepStrictEqual(limits, [200, 200, 1, 1000, 7, 200, 200]);
   } finally {
     await api.close();
   }
@@ -147,6 +186,7 @@ async function verifyListeners(context, headers) {
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/paths', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
+    assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
     assert.deepStrictEqual(seen, [
       [prefixed, false, '/gateway/', false],
       ['/api/logs', true, '/gateway/', true],

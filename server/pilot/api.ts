@@ -1,11 +1,13 @@
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
+import { registerDownloads, type DownloadQueries } from './downloads';
+import { parse } from 'node:querystring';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C> {
+interface Context<C> extends Access<C>, DownloadQueries {
   app: string;
   version: string;
   socket: boolean;
@@ -30,7 +32,11 @@ interface Host {
 }
 
 export function createApp<C>(context: Context<C>, host?: Host) {
-  const api = fastify({ exposeHeadRoutes: false }).withTypeProvider<TypeBoxTypeProvider>();
+  const api = fastify({
+    exposeHeadRoutes: false,
+    // 与宿主 url.parse(url, true) 保持相同的重复参数和数量上限。
+    routerOptions: { querystringParser: parse },
+  }).withTypeProvider<TypeBoxTypeProvider>();
   // 只接管已注册的精确 GET 路径，其他方法仍交给原生入口。
   api.addHook('onRoute', ({ method, url }) => {
     if (method === 'GET') host?.getPaths.add(url);
@@ -65,6 +71,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     routes.get('/api/bases', async () => ({ bases: context.readBases() }));
     routes.get('/api/paths', async () => ({ paths: context.readPaths() }));
+    registerDownloads(routes, context);
   }));
   return api;
 }

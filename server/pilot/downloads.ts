@@ -1,0 +1,23 @@
+import type { FastifyInstance } from 'fastify';
+import type { ParsedUrlQuery } from 'node:querystring';
+import { gzipSync } from 'node:zlib';
+
+export interface DownloadQueries {
+  readDownloads(limit: number): readonly unknown[];
+  qbStatus(force: boolean): Promise<{ ok: boolean; at: number; error?: string }>;
+}
+
+export function registerDownloads(routes: FastifyInstance, context: DownloadQueries) {
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/qb/status', async ({ query }) => {
+    return context.qbStatus(query.force === '1' || query.force === 'true');
+  });
+
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/downloads', async (request, reply) => {
+    const limit = Math.min(1000, Math.max(1, Number(request.query.limit) || 200));
+    const result = { downloads: context.readDownloads(limit) };
+    reply.header('Vary', 'Accept-Encoding');
+    if (!/\bgzip\b/i.test(request.headers['accept-encoding'] || '')) return result;
+    const body = gzipSync(JSON.stringify(result), { level: 6 });
+    return reply.type('application/json; charset=utf-8').header('Content-Encoding', 'gzip').send(body);
+  });
+}
