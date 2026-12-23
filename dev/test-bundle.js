@@ -278,15 +278,8 @@ async function verifyWorker() {
 function buildAndTest() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-pilot-'));
   try {
-    const result = require('esbuild').buildSync({
-      entryPoints: ['server/pilot/api.ts'],
-      write: false,
-      bundle: true,
-      platform: 'node',
-      target: 'node24',
-      format: 'cjs',
-    });
-    fs.writeFileSync(path.join(cwd, 'api.bundle.js'), result.outputFiles[0].contents);
+    require('./bundle-server').bundleServer(cwd);
+    assert.match(fs.readFileSync(path.join(cwd, 'THIRD-PARTY.txt'), 'utf8'), /fastify@5\./);
     fs.cpSync('app/server', path.join(cwd, 'server'), { recursive: true });
     fs.copyFileSync(__filename, path.join(cwd, 'verify.js'));
     execFileSync(process.execPath, ['--no-global-search-paths', 'verify.js', '--verify'], {
