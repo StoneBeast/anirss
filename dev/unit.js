@@ -466,6 +466,20 @@ test('体积文本解析与单集/合集分类', () => {
   });
 });
 
+test('番组主页：同集多版本去重，特别篇单计，无标题时回退到行数', () => {
+  const row = (title) => `<tr><td class="js-episode-select"></td><td><a class="magnet-link-wrap">${title}</a></td></tr>`;
+  const html = `<div class="subgroup-text" id="1"></div>${row('Demo [01]')}${row('Demo [01v2]')}${row('Demo OVA')}
+    <div class="subgroup-text" id="2"></div>${row('')}${row('')}`;
+  const [first, second] = parseMikanHome(html, 'https://example.test/Home/Bangumi/42').subgroups;
+  assert.deepStrictEqual(first.episodes, [1]);
+  assert.strictEqual(first.episodeRows, 3);
+  assert.strictEqual(first.episodeCount, 1);
+  assert.strictEqual(first.specials, 1);
+  assert.strictEqual(second.episodeCount, 2);
+  assert.deepStrictEqual(second.episodes, []);
+  assert.strictEqual(second.name, '字幕组 2');
+});
+
 test('番组主页：字幕组单集体积范围与合集合计', () => {
   const row = (t, size) => `<tr><td><input type="checkbox" class="js-episode-select" /></td><td><a class="magnet-link-wrap" href="/Home/Episode/${'a'.repeat(40)}">${t}</a></td><td>${size}</td></tr>`;
   const html = `

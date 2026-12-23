@@ -1,9 +1,24 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
-const { fetchBuffer } = require('./http');
-const { decodeEntities } = require('./rss');
-const { guessEpisode } = require('./util');
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.deriveHomeUrl = deriveHomeUrl;
+exports.parseMikanHome = parseMikanHome;
+exports.parseMikanSearch = parseMikanSearch;
+exports.parseEpisodePage = parseEpisodePage;
+exports.parseSubgroups = parseSubgroups;
+exports.parseSubgroupEpisodes = parseSubgroupEpisodes;
+exports.parseSizeText = parseSizeText;
+exports.classifySizeItem = classifySizeItem;
+exports.sizeStats = sizeStats;
+exports.fetchSubMeta = fetchSubMeta;
+exports.cleanText = cleanText;
+exports.cleanFeedTitle = cleanFeedTitle;
+exports.rssUrlFor = rssUrlFor;
+exports.homeUrlFor = homeUrlFor;
+const http_1 = require('./http');
+const rss_1 = require('./rss');
+const util = require('./util');
+const { guessEpisode } = util;
 /** 从 Mikan 追番地址推导番组主页，例如 /RSS/Bangumi?bangumiId=4059 -> /Home/Bangumi/4059 */
 function deriveHomeUrl(subUrl) {
   let u;
@@ -13,27 +28,24 @@ function deriveHomeUrl(subUrl) {
     return '';
   }
   const homeMatch = /^\/Home\/Bangumi\/(\d+)\/?$/i.exec(u.pathname);
-  if (homeMatch) return `${u.origin}/Home/Bangumi/${homeMatch[1]}`;
-  if (!/\/RSS\/Bangumi/i.test(u.pathname)) return '';
+  if (homeMatch) {return `${u.origin}/Home/Bangumi/${homeMatch[1]}`;}
+  if (!/\/RSS\/Bangumi/i.test(u.pathname)) {return '';}
   const id = u.searchParams.get('bangumiId');
-  if (!id || !/^\d+$/.test(id)) return '';
+  if (!id || !/^\d+$/.test(id)) {return '';}
   return `${u.origin}/Home/Bangumi/${id}`;
 }
-
 function stripTags(input) {
   return String(input == null ? '' : input)
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<[^>]*>/g, ' ');
 }
-
 function cleanText(input) {
-  return decodeEntities(stripTags(input))
+  return (0, rss_1.decodeEntities)(stripTags(input))
     .replace(/[\u0000-\u001f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
-
 function absoluteUrl(base, href) {
   try {
     return new URL(String(href), base).href;
@@ -41,7 +53,6 @@ function absoluteUrl(base, href) {
     return String(href || '');
   }
 }
-
 /** 把追番源标题整理成适合做追番名称的短标题 */
 function cleanFeedTitle(title) {
   let s = String(title || '').replace(/\s+/g, ' ').trim();
@@ -49,23 +60,21 @@ function cleanFeedTitle(title) {
   s = s.replace(/\s*[-–—|·]\s*(?:RSS|Feed)\s*$/i, '');
   return s.trim().slice(0, 80);
 }
-
 /** 从 Mikan 页面提取番剧封面（.bangumi-poster 背景图或 og:image） */
 function extractPoster(text, baseUrl) {
   const poster = /class=["'][^"']*bangumi-poster[^"']*["'][^>]*style=["]([^"]*)["]/i.exec(text)
-    || /class=["'][^"']*bangumi-poster[^"']*["'][^>]*style=[']([^']*)[']/i.exec(text)
-    || /style=["]([^"]*)["][^>]*class=["'][^"']*bangumi-poster/i.exec(text)
-    || /style=[']([^']*)['][^>]*class=["'][^"']*bangumi-poster/i.exec(text);
+        || /class=["'][^"']*bangumi-poster[^"']*["'][^>]*style=[']([^']*)[']/i.exec(text)
+        || /style=["]([^"]*)["][^>]*class=["'][^"']*bangumi-poster/i.exec(text)
+        || /style=[']([^']*)['][^>]*class=["'][^"']*bangumi-poster/i.exec(text);
   if (poster) {
     const m = /background-image\s*:\s*url\(\s*(['"]?)([^'")]+)\1\s*\)/i.exec(poster[1]);
-    if (m && m[2]) return absoluteUrl(baseUrl, decodeEntities(m[2].trim()));
+    if (m && m[2]) {return absoluteUrl(baseUrl, (0, rss_1.decodeEntities)(m[2].trim()));}
   }
   const og = /<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i.exec(text)
-    || /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i.exec(text);
-  if (og && og[1]) return absoluteUrl(baseUrl, decodeEntities(og[1].trim()));
+        || /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i.exec(text);
+  if (og && og[1]) {return absoluteUrl(baseUrl, (0, rss_1.decodeEntities)(og[1].trim()));}
   return '';
 }
-
 function rssUrlFor(baseUrl, bangumiId, subgroupId) {
   try {
     const origin = new URL(baseUrl).origin;
@@ -74,7 +83,6 @@ function rssUrlFor(baseUrl, bangumiId, subgroupId) {
     return '';
   }
 }
-
 function homeUrlFor(baseUrl, bangumiId) {
   try {
     return `${new URL(baseUrl).origin}/Home/Bangumi/${bangumiId}`;
@@ -82,20 +90,17 @@ function homeUrlFor(baseUrl, bangumiId) {
     return '';
   }
 }
-
 const SIZE_POWERS = { '': 0, K: 1, M: 2, G: 3, T: 4, P: 5 };
 const BATCH_TITLE_RE = /(?:合集|全集|全\s*\d+\s*[集话話]|BDBOX|BD\s*BOX|Blu-?ray\s*BOX|COMPLETE\s*BOX)/i;
-
 /** 把「48.5 GB」「466.82 MB」这类人类可读大小换算成字节；无法识别返回 0 */
 function parseSizeText(input) {
   const m = /(\d+(?:[.,]\d+)*)\s*([KMGTP]?)i?B(?![A-Za-z])/i.exec(String(input == null ? '' : input));
-  if (!m) return 0;
+  if (!m) {return 0;}
   const value = Number(String(m[1]).replace(/,/g, ''));
   const power = SIZE_POWERS[String(m[2] || '').toUpperCase()];
-  if (!Number.isFinite(value) || value <= 0 || power === undefined) return 0;
+  if (!Number.isFinite(value) || value <= 0 || power === undefined) {return 0;}
   return Math.round(value * Math.pow(1024, power));
 }
-
 /**
  * 判断一条发布标题是单集、合集还是特别篇。
  * 合集既包括「01-12」这种范围标题，也包括「合集 / 全集 / BDBOX」这类关键词。
@@ -103,13 +108,12 @@ function parseSizeText(input) {
 function classifySizeItem(title) {
   const text = String(title == null ? '' : title);
   const guess = guessEpisode(text);
-  if (guess && guess.kind === 'range') return { kind: 'batch', label: guess.label, guess };
-  if (guess && guess.kind === 'single') return { kind: 'single', label: guess.label, guess };
-  if (guess && guess.kind === 'special') return { kind: 'special', label: guess.label, guess };
-  if (BATCH_TITLE_RE.test(text)) return { kind: 'batch', label: '合集', guess: guess || null };
+  if (guess && guess.kind === 'range') {return { kind: 'batch', label: guess.label, guess };}
+  if (guess && guess.kind === 'single') {return { kind: 'single', label: guess.label, guess };}
+  if (guess && guess.kind === 'special') {return { kind: 'special', label: guess.label, guess };}
+  if (BATCH_TITLE_RE.test(text)) {return { kind: 'batch', label: '合集', guess: guess || null };}
   return { kind: 'unknown', label: '', guess: guess || null };
 }
-
 /**
  * 汇总一组条目的体积：单集取最小/最大，合集取最大的一份作为「合计大小」。
  * entries: [{ size, kind, label }]
@@ -124,10 +128,10 @@ function sizeStats(entries) {
   let batchCount = 0;
   for (const item of list) {
     const size = Number(item && item.size) || 0;
-    if (size <= 0) continue;
+    if (size <= 0) {continue;}
     if (item.kind === 'single') {
-      if (!sizeCount || size < sizeMin) sizeMin = size;
-      if (size > sizeMax) sizeMax = size;
+      if (!sizeCount || size < sizeMin) {sizeMin = size;}
+      if (size > sizeMax) {sizeMax = size;}
       sizeCount++;
     } else if (item.kind === 'batch') {
       batchCount++;
@@ -139,7 +143,6 @@ function sizeStats(entries) {
   }
   return { sizeMin, sizeMax, sizeCount, batchSize, batchLabel, batchCount };
 }
-
 /** 解析番组主页的「字幕组列表」：id -> 名称 */
 function parseSubgroups(html, homeUrl, bangumiId) {
   const text = String(html || '');
@@ -149,11 +152,11 @@ function parseSubgroups(html, homeUrl, bangumiId) {
   let m;
   while ((m = re.exec(text))) {
     const id = m[1];
-    if (!id || seen.has(id)) continue;
+    if (!id || seen.has(id)) {continue;}
     seen.add(id);
     const body = m[2];
     const nameMatch = /<a[^>]+href=["'][^"']*\/Home\/PublishGroup\/\d+[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(body)
-      || /<a[^>]+href=["'][^"']*\/RSS\/Bangumi[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(body);
+            || /<a[^>]+href=["'][^"']*\/RSS\/Bangumi[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(body);
     const name = nameMatch ? cleanText(nameMatch[1]) : '';
     out.push({
       id,
@@ -170,7 +173,7 @@ function parseSubgroupEpisodes(html) {
   const re = /class=["']subgroup-text["'][^>]*id=["'](\d+)["']/g;
   const marks = [];
   let m;
-  while ((m = re.exec(text))) marks.push({ id: m[1], idx: m.index });
+  while ((m = re.exec(text))) {marks.push({ id: m[1], idx: m.index });}
   const map = new Map();
   for (let i = 0; i < marks.length; i++) {
     const end = i + 1 < marks.length ? marks[i + 1].idx : text.length;
@@ -182,7 +185,7 @@ function parseSubgroupEpisodes(html) {
     let rm;
     while ((rm = rowRe.exec(seg))) {
       const body = rm[1];
-      if (!/js-episode-select/i.test(body)) continue;
+      if (!/js-episode-select/i.test(body)) {continue;}
       const link = /<a\b[^>]*\bmagnet-link-wrap\b[^>]*>([\s\S]*?)<\/a>/i.exec(body);
       const sizeCell = /<td\b[^>]*>\s*([\d.,]+\s*[KMGTP]?i?B)\s*<\/td>/i.exec(body);
       rows.push({
@@ -201,10 +204,10 @@ function parseSubgroupEpisodes(html) {
       if (info.kind === 'batch') {
         batch = true;
         if (guess && guess.kind === 'range') {
-          for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) episodes.add(n);
+          for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) {episodes.add(n);}
         }
       } else if (info.kind === 'single') {
-        if (guess && guess.episode) episodes.add(guess.episode);
+        if (guess && guess.episode) {episodes.add(guess.episode);}
       } else if (info.kind === 'special') {
         specials++;
       }
@@ -220,7 +223,6 @@ function parseSubgroupEpisodes(html) {
   }
   return map;
 }
-
 function parseMikanHome(html, homeUrl) {
   const text = String(html || '');
   const meta = {
@@ -237,22 +239,18 @@ function parseMikanHome(html, homeUrl) {
     subgroups: [],
     fetchedAt: Date.now(),
   };
-
   meta.cover = extractPoster(text, homeUrl);
-
   const title = /<p[^>]*class=["'][^"']*bangumi-title[^"']*["'][^>]*>([\s\S]*?)<\/p>/i.exec(text);
-  if (title) meta.title = cleanText(title[1]).replace(/\s*RSS\s*$/i, '').trim();
+  if (title) {meta.title = cleanText(title[1]).replace(/\s*RSS\s*$/i, '').trim();}
   if (!meta.bangumiId) {
     const bg = /\/Home\/Bangumi\/(\d+)/i.exec(text);
-    if (bg) meta.bangumiId = bg[1];
+    if (bg) {meta.bangumiId = bg[1];}
   }
-
   const bgm = /https?:\/\/(?:bgm\.tv|bangumi\.tv)\/subject\/(\d+)/i.exec(text);
   if (bgm) {
     meta.bgmId = bgm[1];
     meta.bgmUrl = `https://bgm.tv/subject/${bgm[1]}`;
   }
-
   const info = (label) => {
     const re = new RegExp(`class=["'][^"']*bangumi-info[^"']*["'][^>]*>\\s*${label}：([\\s\\S]*?)<\\/p>`, 'i');
     const m = re.exec(text);
@@ -261,10 +259,8 @@ function parseMikanHome(html, homeUrl) {
   meta.airWeekday = info('放送日期');
   meta.episodes = info('总集数');
   meta.startDate = info('放送开始');
-
   const official = /官方网站：[\s\S]{0,240}?href=["']([^"']+)["']/i.exec(text);
-  if (official) meta.officialSite = absoluteUrl(homeUrl, decodeEntities(official[1].trim()));
-
+  if (official) {meta.officialSite = absoluteUrl(homeUrl, (0, rss_1.decodeEntities)(official[1].trim()));}
   const episodeMap = parseSubgroupEpisodes(text);
   meta.subgroups = parseSubgroups(text, homeUrl, meta.bangumiId).map((s) => {
     const info = episodeMap.get(String(s.id)) || null;
@@ -287,7 +283,6 @@ function parseMikanHome(html, homeUrl) {
   });
   return meta;
 }
-
 /** 解析 Mikan 单集页面：所属番剧、字幕组、封面 */
 /** 站点搜索页（/Home/Search?searchStr=）→ 番剧列表。
  *  RSS/Search 只返回最近有更新的条目，早就完结的作品根本不会出现；
@@ -300,10 +295,10 @@ function parseMikanSearch(html, baseUrl) {
   let m;
   while ((m = re.exec(text))) {
     const bangumiId = m[2];
-    if (!bangumiId || seen.has(bangumiId)) continue;
+    if (!bangumiId || seen.has(bangumiId)) {continue;}
     const body = m[3] || '';
     // 只认搜索结果卡片，排除导航 / 推荐位里的同名链接
-    if (!/an-text/.test(body)) continue;
+    if (!/an-text/.test(body)) {continue;}
     seen.add(bangumiId);
     const attr = /class=["'][^"']*an-text[^"']*["'][^>]*title=["']([^"']*)["']/i.exec(body);
     const inner = /class=["'][^"']*an-text[^"']*["'][^>]*>([\s\S]*?)<\/div>/i.exec(body);
@@ -313,13 +308,12 @@ function parseMikanSearch(html, baseUrl) {
       bangumiId,
       title,
       // 去掉 ?width=&height=&format= 之类的缩略图参数，尽量拿原图
-      cover: coverRaw ? absoluteUrl(baseUrl, decodeEntities(coverRaw.split('?')[0])) : '',
+      cover: coverRaw ? absoluteUrl(baseUrl, (0, rss_1.decodeEntities)(coverRaw.split('?')[0])) : '',
       homeUrl: absoluteUrl(baseUrl, m[1]),
     });
   }
   return works;
 }
-
 function parseEpisodePage(html, pageUrl) {
   const text = String(html || '');
   const url = String(pageUrl || '');
@@ -333,7 +327,7 @@ function parseEpisodePage(html, pageUrl) {
     rssUrl: '',
   };
   const bg = /\/Home\/Bangumi\/(\d+)/i.exec(text);
-  if (bg) meta.bangumiId = bg[1];
+  if (bg) {meta.bangumiId = bg[1];}
   const title = /<p[^>]*class=["'][^"']*bangumi-title[^"']*["'][^>]*>([\s\S]*?)<\/p>/i.exec(text);
   if (title) {
     const a = /<a[^>]*>([\s\S]*?)<\/a>/i.exec(title[1]);
@@ -346,16 +340,15 @@ function parseEpisodePage(html, pageUrl) {
     meta.subgroupId = rss[2];
     meta.rssUrl = rssUrlFor(url, rss[1], rss[2]);
   }
-  if (meta.bangumiId) meta.homeUrl = homeUrlFor(url, meta.bangumiId);
+  if (meta.bangumiId) {meta.homeUrl = homeUrlFor(url, meta.bangumiId);}
   return meta;
 }
-
 /** 抓取并解析追番对应的番组元数据；无法推导主页时返回 null */
 async function fetchSubMeta(subUrl, opts) {
   const homeUrl = deriveHomeUrl(subUrl);
-  if (!homeUrl) return null;
+  if (!homeUrl) {return null;}
   const options = opts || {};
-  const res = await fetchBuffer(homeUrl, {
+  const res = await (0, http_1.fetchBuffer)(homeUrl, {
     timeout: options.timeout || 20000,
     maxBytes: options.maxBytes || 5 * 1024 * 1024,
     headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
@@ -366,9 +359,3 @@ async function fetchSubMeta(subUrl, opts) {
   meta.fetchedAt = Date.now();
   return meta;
 }
-
-module.exports = {
-  deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes,
-  parseSizeText, classifySizeItem, sizeStats,
-  fetchSubMeta, cleanText, cleanFeedTitle, rssUrlFor, homeUrlFor,
-};
