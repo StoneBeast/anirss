@@ -5,6 +5,10 @@ type JsonObject = Record<string, unknown>;
 
 export interface QbQueries {
   readJson(stream: Readable): Promise<JsonObject>;
+  saveQb(input: JsonObject): {
+    baseUrl: string; username: string; hasPassword: boolean; skipTlsVerify: boolean;
+    verifiedAt: number; lastTest: JsonObject | null; passwordCleared: boolean;
+  };
   testQb(input: JsonObject): Promise<{
     ok: true; version: string; webapi: string; defaultSavePath: string; baseUrl: string;
   }>;
@@ -21,6 +25,10 @@ export function registerQb(routes: FastifyInstance, context: QbQueries) {
     // 沿用宿主的流式字节上限和空正文规则，仅在鉴权后读取一次。
     qb.removeAllContentTypeParsers();
     qb.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
+    qb.put<{ Body: JsonObject }>('/api/qb/config', async (request) => ({
+      ok: true,
+      qb: context.saveQb(request.body ?? {}),
+    }));
     qb.post<{ Body: JsonObject }>('/api/qb/test', async (request, reply) => {
       try {
         return await context.testQb(request.body ?? {});

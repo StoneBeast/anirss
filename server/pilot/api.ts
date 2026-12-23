@@ -42,7 +42,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   }).withTypeProvider<TypeBoxTypeProvider>();
   // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
   api.addHook('onRoute', ({ method, url }) => {
-    if (method === 'GET' || method === 'POST') host?.routes.add(`${method} ${url}`);
+    if (method === 'GET' || method === 'POST' || method === 'PUT') host?.routes.add(`${method} ${url}`);
   });
   api.addHook('onRequest', async ({ raw }, reply) => {
     const incoming = host?.requests.get(raw);

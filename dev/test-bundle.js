@@ -188,6 +188,8 @@ async function verifyListeners(context, headers) {
     assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/qb/config', 'POST'), 404);
+    assert.strictEqual(await request(host, '/api/qb/test', 'PUT'), 404);
     assert.deepStrictEqual(seen, [
       [prefixed, false, '/gateway/', false],
       ['/api/logs', true, '/gateway/', true],
@@ -243,6 +245,29 @@ async function verifyCli(auth, checkRevoked) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+async function verifyQbConfig(base, headers, csrfToken, saves) {
+  const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
+  const put = (credentials, body) => fetch(`${base}/api/qb/config`, {
+    method: 'PUT', headers: credentials, body,
+  });
+  for (const [credentials, status, code] of [
+    [{}, 401, 'AUTH_REQUIRED'],
+    [headers, 403, 'CSRF_FAILED'],
+    [{ ...valid, Origin: 'https://other.example.test' }, 403, 'INVALID_ORIGIN'],
+    [valid, 400, 'BAD_BODY'],
+  ]) {
+    const res = await put(credentials, '{');
+    assert.strictEqual(res.status, status);
+    assert.strictEqual((await res.json()).code, code);
+  }
+  assert.deepStrictEqual(saves, []);
+  const input = { username: 'demo', password: '', clearPassword: true, skipTlsVerify: false };
+  const res = await put(valid, JSON.stringify(input));
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(await res.json(), { ok: true, qb: { hasPassword: false, passwordCleared: false } });
+  assert.deepStrictEqual(saves, [input]);
 }
 
 async function verifyQbJson(base, headers, csrfToken, inputs, qbFailures) {
@@ -327,9 +352,14 @@ async function verifySessions() {
   let releaseCalls = 0;
   const failures = [];
   const inputs = [];
+  const saves = [];
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    saveQb(input) {
+      saves.push(input);
+      return { hasPassword: false, passwordCleared: false };
+    },
     logQbFailure: (message) => qbFailures.push(message),
     async testQb(input) {
       if (input.status) {
@@ -382,6 +412,7 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    await verifyQbConfig(base, headers, record.csrfToken, saves);
     await verifyQbJson(base, headers, record.csrfToken, inputs, qbFailures);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);
     const state = (extra) => fetch(`${base}/api/state`, { headers: { ...headers, ...extra } });
