@@ -1,7 +1,7 @@
 import net = require('net');
+import util = require('./util');
 
-// util 仍由 CommonJS 提供，仅声明本模块使用的接口。
-const { badRequest }: { badRequest(message: string, code: string): Error } = require('./util');
+const { badRequest } = util;
 
 export interface CidrEntry {
   raw: string;

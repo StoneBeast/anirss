@@ -6,8 +6,8 @@ exports.parseCidrEntry = parseCidrEntry;
 exports.parseIpList = parseIpList;
 exports.ipMatchesParsed = ipMatchesParsed;
 const net = require('net');
-// util 仍由 CommonJS 提供，仅声明本模块使用的接口。
-const { badRequest } = require('./util');
+const util = require('./util');
+const { badRequest } = util;
 function normalizeIp(raw) {
   let s = String(raw || '').trim();
   if (!s) {return '';}

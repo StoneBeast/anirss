@@ -43,6 +43,28 @@ async function testAsync(name, fn) {
   }
 }
 
+test('公共工具：正式版身份、正则错误详情与缓存淘汰', () => {
+  const { APP_NAME, APP_VERSION, UA, ByteLruCache } = require('../app/server/util');
+  assert.strictEqual(APP_NAME, 'anirss');
+  assert.strictEqual(APP_VERSION, require('../package.json').version);
+  assert.ok(UA.endsWith(`anirss/${APP_VERSION}`));
+  assert.throws(() => compileFilters('ok\n[\n(', ''), (error) => {
+    assert.strictEqual(error.status, 400);
+    assert.strictEqual(error.code, 'BAD_REGEX');
+    assert.deepStrictEqual(error.details.map((item) => item.line), [2, 3]);
+    return true;
+  });
+  const cache = new ByteLruCache(5, 2);
+  cache.set('a', 1, 2);
+  cache.set('b', 2, 2);
+  assert.strictEqual(cache.get('a'), 1);
+  cache.set('c', 3, 1);
+  assert.deepStrictEqual([...cache.keys()], ['a', 'c']);
+  cache.set('c', 4, 5);
+  assert.deepStrictEqual([...cache.keys()], ['c']);
+  assert.strictEqual(cache.bytes, 5);
+});
+
 test('媒体库路径：保留空布局，区分媒体库和下载变量，兼容远端目录格式', () => {
   const {
     normalizeLibraryPath, previewLibraryPaths, resolveDownloadDirectory, resolveExtraDownloadDirectory,

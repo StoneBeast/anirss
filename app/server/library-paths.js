@@ -12,7 +12,8 @@ exports.resolveDownloadDirectory = resolveDownloadDirectory;
 exports.resolveExtraDownloadDirectory = resolveExtraDownloadDirectory;
 exports.previewLibraryPaths = previewLibraryPaths;
 const path = require('node:path');
-const { badRequest } = require('./util');
+const util = require('./util');
+const { badRequest } = util;
 const DEFAULT_LIBRARY_LAYOUT = '${series}/Season ${season}';
 const variable = /\$\{(name|series|season|downloadFolder)\}/g;
 function libraryText(value) {

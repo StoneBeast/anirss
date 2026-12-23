@@ -1,6 +1,7 @@
 import path = require('node:path');
+import util = require('./util');
 
-const { badRequest }: { badRequest(message: string, code?: string): Error } = require('./util');
+const { badRequest } = util;
 
 export interface LibraryPath {
   root: string;
