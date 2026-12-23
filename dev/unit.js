@@ -43,6 +43,22 @@ async function testAsync(name, fn) {
   }
 }
 
+test('媒体库路径：保留空布局，区分媒体库和下载变量，兼容远端目录格式', () => {
+  const {
+    normalizeLibraryPath, previewLibraryPaths, resolveDownloadDirectory, resolveExtraDownloadDirectory,
+  } = require('../app/server/library-paths');
+  const root = path.resolve('media');
+  const library = { root, layout: '${series}/S${season}' };
+  assert.deepStrictEqual(normalizeLibraryPath({ layout: '' }, library), { root, layout: '' });
+  assert.throws(() => normalizeLibraryPath({ root, layout: '../outside' }), { status: 400 });
+  assert.throws(() => normalizeLibraryPath({ root, layout: '${downloadFolder}' }), { status: 400 });
+  assert.match(previewLibraryPaths(library, { name: 'Demo', season: 0 }).import.error, /季号/);
+  const context = { seriesName: 'Series', downloadFolder: 'Release', season: 2 };
+  assert.strictEqual(resolveDownloadDirectory('/data/${series}/${downloadFolder}', context), '/data/Series/Release');
+  assert.strictEqual(resolveExtraDownloadDirectory('/data', 'a/b'), '/data/a_b');
+  assert.strictEqual(resolveExtraDownloadDirectory('C:\\data', 'Demo'), 'C:\\data\\Demo');
+});
+
 test('媒体库迁移：保留预设身份和已有任务的下载位置', () => {
   const { Store } = require('../app/server/store');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-library-migration-'));
