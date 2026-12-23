@@ -212,7 +212,7 @@ git switch -c release/1.13.3
 | --- | --- |
 | `manifest` | `version`，并在 `changelog` 前面插入这一版的说明 |
 | `package.json` | `version` |
-| `app/server/util.js` | `APP_VERSION` |
+| `app/server/util.js`（1.x）或 `server/src/util.ts`（已迁移分支） | 更新 `APP_VERSION`。有 TS 源码时在根目录执行 `npm run build:server`，一并提交生成的 JS |
 | `app/www/index.html` | 侧栏版本号 `v1.13.3` |
 | `README.md` | badge 版本、`anirss-1.13.3.fpk` 文件名 |
 | `docs/` 里的示例文件名与示例输出 | 同上 |

@@ -86,7 +86,10 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] TS-004 · `64d6161` 迁移 IP/CIDR 解析，覆盖地址族隔离、前缀边界、映射地址去重和严格模式错误码。786 个前缀样例与旧版结果一致，`npm run test:ui -- --only ui-auth-check` 通过。
 - [x] TS-005 · `9b3bea5` 迁移媒体库路径，覆盖空布局、非法相对路径、模板变量和跨平台下载目录。234 个迁移与预览样例和旧版结果一致。
 - TS-003～005 在 Windows / Node 24.24.0 验证。根目录 `npm run typecheck:server`、`npm run lint`、`npm test`（54 项单测及烟测、性能检查）和 `npm run test:deploy`（4/4）通过。未实跑 Docker 或 POSIX 生命周期脚本。在 `web` 运行 `npm run build:next -- --version 2.0.24 --upgrade-from ../dist/anirss-next-2.0.23.fpk`，解包升级和 Chrome 测试通过。
-- [ ] TS-006 · 迁移 `util.js`，核对 `dev/build-next.py` 对应用名和版本号的替换，验证正式版与 Next 身份隔离。
+- [x] TS-006 · `2b70287` 迁移公共工具，验证正则错误详情、缓存淘汰与应用身份。Next 2.0.24 到 2.0.25 的解包升级与 Chrome 测试通过。直接读取正式版及 Next 2.0.25 解包后的模块，分别得到 `anirss` 1.16.2 和 `anirss-next` 2.0.0。根目录 `npm run test:deploy` 通过 4 组，未启动真实 Docker 容器，Windows 跳过 POSIX 生命周期脚本。
+- [x] TS-007 · `ef4ebea` 迁移 RSS/Atom 解析，补测 GB2312、未知编码回退、磁力链接优先级、空源和网页错误。`server/src/http.d.ts` 仅声明现有 HTTP 接口的调用范围，HTTP 实现仍为 JS。
+- [x] TS-008 · `31563f4` 迁移番组元数据解析，验证同集多版本去重、特别篇计数和无标题时按行数回退。
+- TS-006～008 在 Windows / Node 24.24.0 验证。各模块分别通过根目录 `npm run lint` 和 `npm test`，最终 57 项单测、烟测和性能检查通过，另通过 `npm run typecheck:server`。与 `5ca72c8` 比对 180 组输入，忽略抓取时间后结果一致。在 `web` 运行 `npm run build:next -- --version 2.0.26 --upgrade-from ../dist/anirss-next-2.0.25.fpk`，解包升级与 Chrome 测试通过。
 - [ ] 后续按模块补充迁移和验证记录，优先基础模块，再处理 API 数据结构及核心业务。
 
 ## 验证入口
