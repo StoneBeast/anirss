@@ -1,12 +1,12 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.34**。本地 `next` 已验证至 `5d70773`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.35**。本地 `next` 已验证至 `95ca246`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
-**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、3 个 POST 和 2 个 PUT 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.34` 是 FPK 升级序号。
+**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、4 个 POST 和 2 个 PUT 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.35` 是 FPK 升级序号。
 
-**下一批**：以 2.0.34 作对照包，迁移 `POST /api/bases`。保留内置站点默认拒绝写入的 403 `BASES_BUILTIN`，仅在隔离开发环境验证允许自定义站点时的地址校验和持久化。独立 TS 任务下一候选为 `proxy.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
+**下一批**：以 2.0.35 作对照包，迁移 `PUT /api/bases/:id`。先核对动态路径分发与单次解码，保留默认禁写、站点不存在时的 404 及关联追番地址更新。独立 TS 任务下一候选为 `proxy.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
 
 1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
 2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
@@ -78,7 +78,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.34 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.35 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -86,6 +86,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 | `GET /api/state` | 登录 | 先认证，再校验 ETag。命中直接返回 304，未命中按 Accept-Encoding 选择快照，保留 Vary |
 | `GET /api/logs` | 登录 | 返回最近最多 200 条日志，轮询不延长空闲期 |
 | `GET /api/bases` | 登录 | 返回 `{ bases }`，沿用 Engine 的站点列表 |
+| `POST /api/bases` | 登录、来源、CSRF 和自定义站点开关 | [新增站点](../server/pilot/bases.ts)默认在解析正文前返回 403 `BASES_BUILTIN`。开发模式复用宿主校验、保存和日志，成功返回 201 `{ ok, base }` |
 | `GET /api/paths` | 登录 | 返回 `{ paths }`，沿用媒体库预设 |
 | `GET /api/downloads` | 登录 | [下载查询](../server/pilot/downloads.ts)保留 limit 默认值 200、范围 1～1000、gzip 和 Vary |
 | `GET /api/qb/status` | 登录 | 仅单个 `force=1` 或 `force=true` 强制刷新，沿用下载器状态缓存 |
@@ -174,7 +175,7 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 | 2 · BE-020～028 | 环境、身份、Cookie、旧数据开关、上下文、启动和关闭 | 已隔离身份并接入共享上下文。待拆分配置和验证完整关闭流程 |
 | 3 · BE-030～039 | 工厂、类型提供器、错误处理、认证、CSRF、解析器、双路由、inject 测试 | 已接入认证插件、写请求 CSRF、错误处理和双路由。下载器连接测试和配置保存已使用共享 JSON 解析器，inject 测试待补 |
 | 4 · BE-040～047 | 健康、日志、更新、站点查询、路径查询、下载记录查询、下载器状态、状态缓存 | Next 已接管 7 个 GET 和更新检查 POST，正式版仍保留原入口 |
-| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器与代理的连接测试和配置保存，下一步迁移站点新增 |
+| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器与代理的连接测试、配置保存及站点新增，下一步迁移站点修改 |
 | 6 · BE-060～069 | 补番、种子、字幕、硬链接、媒体库、重命名、备份、认证及会话管理接口 | 待迁移。覆盖上传边界、文件冲突、密码恢复和会话 |
 | 7 · BE-070～077 | 移除旧分发，收尾双监听、网关、静态资源、CLI、重置 Socket 和关闭 | 待收尾。双入口、重启及升级通过后再移除旧分发 |
 | 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～011，剩余 17 个手写模块 |
@@ -201,6 +202,10 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.35 · `00f0f98` 接管 `POST /api/bases`，`95ca246` 验证默认禁写先于 JSON 解析、开发模式地址校验、201 响应、重启持久化和 Fastify 分发。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.35 --upgrade-from ../dist/anirss-next-2.0.34.fpk`，升级、重启和 Chrome 回归通过。两包另对照 9 组开发模式请求，覆盖空正文、非法 JSON、名称和地址校验、备注截断与创建。核对动态 ID 和时间戳后，其余响应字段、状态码及关键响应头一致。
+- 本地包 `dist/anirss-next-2.0.35.fpk` 为 854793 字节，SHA-256 为 `952B68B6AEA4413CF5C3103D5B2F770475D5ECEF85AC9574551D078ADD039D40`。
 
 - 2.0.34 · `3608b50` 接管 `POST /api/proxy/test`，`5d70773` 在浏览器中验证 HTTP、SOCKS5、认证失败、响应脱敏和 Fastify 分发。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.34 --upgrade-from ../dist/anirss-next-2.0.33.fpk`，升级、重启和 Chrome 回归通过。另用本地模拟代理对照两包，成功和 20 秒超时响应去除 `at`、`durationMs` 后一致。
