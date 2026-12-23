@@ -79,6 +79,61 @@ async function verify() {
   }
 }
 
+async function verifySessions() {
+  const { createApp } = require('./api.bundle.js');
+  const { AuthManager, COOKIE_SESSION } = require('./server/auth');
+  const { Store } = require('./server/store');
+  const { APP_NAME, APP_VERSION } = require('./server/util');
+  const store = new Store(path.join(__dirname, 'data', 'config.json'), { secret: { env: {} } });
+  const auth = new AuthManager(store, { envTrustedProxies: '', externalOrigin: '' });
+  let reads = 0;
+  const api = createApp({
+    app: APP_NAME, version: APP_VERSION, socket: false, port: null,
+    auth,
+    resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
+    readLogs() {
+      reads++;
+      return store.data.logs;
+    },
+  });
+  try {
+    const base = await api.listen({ host: '127.0.0.1', port: 0 });
+    const logs = (headers) => fetch(`${base}/api/logs`, { headers });
+    async function denied(headers, code = 'AUTH_REQUIRED') {
+      const before = reads;
+      const res = await logs(headers);
+      assert.strictEqual(res.status, 401);
+      assert.strictEqual((await res.json()).code, code);
+      assert.strictEqual(reads, before);
+    }
+    await denied({}, 'AUTH_SETUP_REQUIRED');
+    const password = require('node:crypto').randomBytes(24).toString('hex');
+    const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
+    await denied({});
+    const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    record.lastActiveAt -= 60000;
+    const previous = record.lastActiveAt;
+    const poll = await logs({ ...headers, 'x-anirss-poll': '1' });
+    assert.strictEqual(poll.status, 200);
+    assert.deepStrictEqual(await poll.json(), { logs: store.data.logs });
+    assert.strictEqual(record.lastActiveAt, previous);
+    assert.strictEqual((await logs(headers)).status, 200);
+    assert.ok(record.lastActiveAt > previous);
+    assert.strictEqual(reads, 2);
+    record.lastActiveAt = Date.now() - record.idleMs;
+    await denied(headers);
+    assert.ok(!auth.sessions.has(record.idHash));
+    const second = auth.createSession();
+    second.record.expiresAt = Date.now();
+    await denied({ Cookie: `${COOKIE_SESSION}=${second.rawToken}` });
+    assert.ok(!auth.sessions.has(second.record.idHash));
+  } finally {
+    await api.close();
+    auth.flushSessions();
+    store.flush();
+  }
+}
+
 function buildAndTest() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-pilot-'));
   try {
@@ -91,6 +146,7 @@ function buildAndTest() {
       format: 'cjs',
     });
     fs.writeFileSync(path.join(cwd, 'api.bundle.js'), result.outputFiles[0].contents);
+    fs.cpSync('app/server', path.join(cwd, 'server'), { recursive: true });
     fs.copyFileSync(__filename, path.join(cwd, 'verify.js'));
     execFileSync(process.execPath, ['--no-global-search-paths', 'verify.js', '--verify'], {
       cwd, stdio: 'inherit', env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' },
@@ -101,7 +157,7 @@ function buildAndTest() {
 }
 
 if (process.argv.includes('--verify')) {
-  verify().catch((error) => {
+  verify().then(verifySessions).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
