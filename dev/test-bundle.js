@@ -131,13 +131,16 @@ async function verify() {
   }
 }
 
-async function verifyListeners(context, headers) {
+async function verifyListeners(context, headers, csrfToken) {
   const http = require('node:http');
   const { once } = require('node:events');
   const { createDispatcher } = require('./api.bundle.js');
   const seen = [];
+  const ids = [];
   const dispatcher = await createDispatcher({
     ...context,
+    findBase(id) { ids.push(id); return { id }; },
+    updateBase(base) { return { ok: true, base, affected: 0 }; },
     resolveContext(req, source) {
       const ctx = context.auth.resolveContext(req, source);
       seen.push([req.url, ctx.isSocketGateway, ctx.cookiePath, ctx.trustedProxy]);
@@ -175,6 +178,16 @@ async function verifyListeners(context, headers) {
     await once(tcp.listen(0, '127.0.0.1'), 'listening');
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
+    const write = { ...headers, 'X-CSRF-Token': csrfToken, Origin: `http://127.0.0.1:${host.port}` };
+    for (const id of ['b_1', 'a%2Fb', 'a?#b', '站点', 'x'.repeat(120)]) {
+      assert.strictEqual(await request(host, `/gateway/api/bases/${encodeURIComponent(id)}?a=1`, 'PUT', write), 200);
+    }
+    assert.deepStrictEqual(ids, ['b_1', 'a%2Fb', 'a?#b', '站点', 'x'.repeat(120)]);
+    for (const path of ['/api/bases/', '/api/bases/a/', '/api/bases/a%2Fb']) {
+      assert.strictEqual(await request(host, path, 'PUT', write), 404);
+    }
+    assert.strictEqual(await request(host, '/api/bases/a', 'DELETE', write), 404);
+    seen.length = 0;
     const prefixed = '/gateway/api/logs?a=1&a=2';
     assert.strictEqual(await request(host, prefixed), 200);
     assert.strictEqual(await request({ socketPath }, '/api/logs'), 200);
@@ -522,7 +535,7 @@ async function verifySessions() {
     assert.strictEqual((await logs(headers)).status, 200);
     assert.ok(record.lastActiveAt > previous);
     assert.strictEqual(reads, 2);
-    await verifyListeners(context, headers);
+    await verifyListeners(context, headers, record.csrfToken);
     assert.strictEqual(reads, 7);
     record.lastActiveAt = Date.now() - record.idleMs;
     await denied(headers);

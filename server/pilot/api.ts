@@ -39,7 +39,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   const api = fastify({
     exposeHeadRoutes: false,
     // 与宿主 url.parse(url, true) 保持相同的重复参数和数量上限。
-    routerOptions: { querystringParser: parse },
+    routerOptions: { querystringParser: parse, maxParamLength: 16384 },
   }).withTypeProvider<TypeBoxTypeProvider>();
   // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
   api.addHook('onRoute', ({ method, url }) => {
@@ -102,11 +102,15 @@ export async function createDispatcher<C>(context: Context<C>) {
   await api.ready();
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
-      if (!host.routes.has(`${req.method} ${pathname}`)) return false;
+      let routePath = pathname;
+      if (req.method === 'PUT' && /^\/api\/bases\/[^/]+$/.test(pathname)) {
+        // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
+        routePath = '/api/bases/' + encodeURIComponent(pathname.slice('/api/bases/'.length));
+      } else if (!host.routes.has(`${req.method} ${pathname}`)) return false;
       const originalUrl = req.url ?? '/';
       host.requests.set(req, { source, originalUrl });
       const query = originalUrl.indexOf('?');
-      req.url = pathname + (query < 0 ? '' : originalUrl.slice(query));
+      req.url = routePath + (query < 0 ? '' : originalUrl.slice(query));
       api.routing(req, res);
       return true;
     },

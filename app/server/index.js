@@ -258,6 +258,35 @@ function createBase(body) {
   return item;
 }
 
+function findBase(id) {
+  const base = engine.data.bases.find((b) => b.id === id);
+  if (!base) throw httpError(404, '站点不存在', 'BASE_NOT_FOUND');
+  return base;
+}
+
+function updateBase(base, body) {
+  const id = base.id;
+  const norm = normalizeBaseBody(body, base);
+  const urlChanged = norm.url !== base.url;
+  Object.assign(base, norm);
+  let affected = 0;
+  if (urlChanged) {
+    for (const sub of engine.data.subs) {
+      if (sub.baseId === id && sub.path && !/^https?:\/\//i.test(sub.path)) {
+        sub.url = composeUrl(base.url, sub.path);
+        sub.needsSeed = true;
+        sub.lastCheck = null;
+        sub.updatedAt = nowMs();
+        engine.cache.delete(sub.id);
+        affected++;
+      }
+    }
+  }
+  store.save();
+  engine.log('info', `更新站点「${base.name}」${affected ? `，同步 ${affected} 个追番地址` : ''}`);
+  return { ok: true, base, affected };
+}
+
 function normalizePathBody(body, existing) {
   const src = body || {};
   const name = String(src.name !== undefined ? src.name : existing ? existing.name : '').trim();
@@ -602,29 +631,9 @@ async function handleApi(req, res, pathname, query, ctx) {
   const baseMatch = pathname.match(/^\/api\/bases\/([^/]+)$/);
   if (baseMatch) {
     const id = baseMatch[1];
-    const base = engine.data.bases.find((b) => b.id === id);
-    if (!base) throw httpError(404, '站点不存在', 'BASE_NOT_FOUND');
+    const base = findBase(id);
     if (method === 'PUT') {
-      const body = await readJson(req);
-      const norm = normalizeBaseBody(body, base);
-      const urlChanged = norm.url !== base.url;
-      Object.assign(base, norm);
-      let affected = 0;
-      if (urlChanged) {
-        for (const sub of engine.data.subs) {
-          if (sub.baseId === id && sub.path && !/^https?:\/\//i.test(sub.path)) {
-            sub.url = composeUrl(base.url, sub.path);
-            sub.needsSeed = true;
-            sub.lastCheck = null;
-            sub.updatedAt = nowMs();
-            engine.cache.delete(sub.id);
-            affected++;
-          }
-        }
-      }
-      store.save();
-      engine.log('info', `更新站点「${base.name}」${affected ? `，同步 ${affected} 个追番地址` : ''}`);
-      return sendJson(res, 200, { ok: true, base, affected });
+      return sendJson(res, 200, updateBase(base, await readJson(req)));
     }
     if (method === 'DELETE') {
       const used = engine.data.subs.filter((s) => s.baseId === id).length;
@@ -953,6 +962,8 @@ async function start() {
       readBases: () => engine.data.bases,
       requireCustomBases,
       createBase,
+      findBase,
+      updateBase,
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
