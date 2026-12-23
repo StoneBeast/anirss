@@ -9,6 +9,7 @@ const zlib = require('zlib');
 
 const { Store } = require('./store');
 const { Engine } = require('./engine');
+const { createStateCache } = require('./state-cache');
 const { AuthManager } = require('./auth');
 const { createUpdateChecker } = require('./updates');
 const { startResetServer } = require('./control');
@@ -133,34 +134,20 @@ function acceptsGzip(req) {
   return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
 }
 
-// /api/state 的构建结果按 ETag 缓存：轮询窗口内数据没变就复用
-// （字符串化 + gzip 只做一次），多标签页/多端同时轮询时共享
-let stateCache = { etag: '', json: null, gz: null };
+let readState;
 
-function stateCacheResponse(req, res, etag) {
-  if (req.headers['if-none-match'] === etag) {
+function stateCacheResponse(req, res) {
+  const gzip = acceptsGzip(req);
+  const { etag, body } = readState(req.headers['if-none-match'], gzip);
+  if (body === null) {
     res.writeHead(304, { ETag: etag, Vary: 'Accept-Encoding' });
     return res.end();
   }
-  if (stateCache.etag !== etag) {
-    const json = Buffer.from(JSON.stringify(engine.state()), 'utf8');
-    const gz = zlib.gzipSync(json, { level: 6 });
-    stateCache = { etag, json, gz };
-  }
-  const headers = {
-    'Content-Type': 'application/json; charset=utf-8',
+  return sendBuffer(res, 200, body, 'application/json; charset=utf-8', {
     ETag: etag,
     Vary: 'Accept-Encoding',
-  };
-  if (acceptsGzip(req)) {
-    headers['Content-Encoding'] = 'gzip';
-    headers['Content-Length'] = stateCache.gz.length;
-    res.writeHead(200, baseHeaders(headers));
-    return res.end(stateCache.gz);
-  }
-  headers['Content-Length'] = stateCache.json.length;
-  res.writeHead(200, baseHeaders(headers));
-  return res.end(stateCache.json);
+    ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+  });
 }
 
 /** 大 JSON 响应（/api/state 等）：客户端支持时 gzip 传输，体积降到 1/5 左右 */
@@ -465,7 +452,7 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   if (pathname === '/api/state' && method === 'GET') {
     // 前端每 12 秒轮询：内容没变时用 ETag 返回 304，跳过全量重建、序列化与传输
-    return stateCacheResponse(req, res, engine.stateEtag());
+    return stateCacheResponse(req, res);
   }
 
   if (pathname === '/api/updates/check' && method === 'POST') {
@@ -968,6 +955,7 @@ async function start() {
   migrateLegacyData(DATA_DIR);
   store = new Store(path.join(DATA_DIR, 'config.json'));
   engine = new Engine(store);
+  readState = createStateCache(engine);
   auth = new AuthManager(store, { logger: (level, msg) => engine.log(level, msg) });
   if (store.secretInfo && store.secretInfo.migratedFields.length) {
     const fieldText = store.secretInfo.migratedFields.join('、');

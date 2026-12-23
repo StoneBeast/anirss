@@ -43,6 +43,31 @@ async function testAsync(name, fn) {
   }
 }
 
+test('状态缓存：条件命中不构建，压缩与原文复用快照，版本变化后刷新', () => {
+  const { createStateCache } = require('../app/server/state-cache');
+  let revision = 1;
+  let builds = 0;
+  const read = createStateCache({
+    stateEtag: () => `"${revision}"`,
+    state: () => ({ revision, builds: ++builds }),
+  });
+  assert.deepStrictEqual(read('"1"', true), { etag: '"1"', body: null });
+  assert.strictEqual(builds, 0);
+  const plain = read(undefined, false);
+  const compressed = read(undefined, true);
+  assert.strictEqual(read(undefined, false).body, plain.body);
+  assert.strictEqual(read(undefined, true).body, compressed.body);
+  assert.deepStrictEqual(zlib.gunzipSync(compressed.body), plain.body);
+  assert.strictEqual(read(plain.etag, false).body, null);
+  assert.strictEqual(builds, 1);
+  revision++;
+  const changed = read(plain.etag, true);
+  assert.strictEqual(changed.etag, '"2"');
+  assert.deepStrictEqual(JSON.parse(zlib.gunzipSync(changed.body)), { revision: 2, builds: 2 });
+  assert.strictEqual(read(changed.etag, true).body, null);
+  assert.strictEqual(builds, 2);
+});
+
 test('公共工具：正式版身份、正则错误详情与缓存淘汰', () => {
   const { APP_NAME, APP_VERSION, UA, ByteLruCache } = require('../app/server/util');
   assert.strictEqual(APP_NAME, 'anirss');
