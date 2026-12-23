@@ -1,6 +1,8 @@
 # 共享后端
 
-修改 `app/server` 时须遵循 [根目录约定](../AGENTS.md) 与本指南。正式版和 Next 共用同一套后端，须始终保持 Node.js 18+ 兼容及零第三方运行时依赖的部署方式。
+修改 `app/server` 时须遵循 [根目录约定](../AGENTS.md) 与本指南。正式版和 Next 共用业务模块。正式版保持 Node.js 18+ 兼容，运行时不依赖第三方包。
+
+Next 组装包使用 Node.js 24。[打包脚本](../dev/build-next.py) 调用 [后端构建器](../dev/bundle-server.js) 将 [Fastify 路由](../server/pilot/api.ts) 和运行依赖打入临时目录，部署无需安装 npm 依赖。修改路由后运行根目录 `npm run test:bundle` 和 `web` 下的 `npm run build:next`。仅 `anirss-next` 加载该包，缺包时在监听前退出。原生入口负责网关解码和来源识别，已接管的请求不得重试旧处理器。
 
 ## TypeScript 渐进迁移
 

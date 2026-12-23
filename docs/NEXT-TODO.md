@@ -94,13 +94,17 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] TS-010 · `67d6228` 迁移字幕压缩包解析，保留 CommonJS 接口及 ZIP、TAR、gzip 处理。临时声明 `hardlink.d.ts` 在迁移 hardlink 时移除。
 - [x] TS-011 · `98fb973`、`d556f2d` 迁移出站地址校验。覆盖固定 DNS 回调、双栈地址、混合私网结果拒绝和解析错误传递。下一候选为 `proxy`。
 
-### 后端框架试点
+### 后端框架接入
 
-- 已确认 2.0 目标为 Node 24、Fastify 5、TypeBox、esbuild 自包含打包，过渡期保留生成 JS。当前仅在 [试点目录](../server/pilot/api.ts) 使用独立的 Node20 模块解析配置，运行目标为 Node 24。共享入口仍兼容 Node 18，未切换 CI、镜像和发布包。
+- [x] Next 首批路由 · `ab671bb`、`bc8c0f2` 让 FPK 和 Docker 构建目录共用独立 API 包及第三方许可。`21df0bb` 在监听前初始化 Fastify，接管 `GET /api/health` 和 `GET /api/logs`，复用原有认证和日志。其他接口、正式版和本地源码启动仍走原分发。
+- `a78066a` 在解包测试中通过 Fastify 事件确认直连健康检查 200、网关日志未初始化 401、创建账号后日志 200。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.27 --upgrade-from ../dist/anirss-next-2.0.26.fpk` 通过升级及 Chrome 回归。FPK 从 439898 增至 852241 字节，保留 2.0.26 供回滚。
+- 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。待补验实际容器、POSIX Unix Socket、飞牛真机和长时间运行指标。
+
+- 已确认 2.0 目标为 Node 24、Fastify 5、TypeBox、esbuild 自包含打包，过渡期保留生成 JS。当前仅在 [试点目录](../server/pilot/api.ts) 使用独立的 Node20 模块解析配置，运行目标为 Node 24。正式版保留 Node 18 兼容性，Next 组装包和对应 CI 使用 Node 24。
 - [ ] BE-001～007 · 从 `e0d9b4b` 开始。`3174fe3` 在[真实入口烟测](../dev/smoke.js)覆盖匿名健康检查、初始化前后及注销重启后的日志门禁、登录后的 HEAD 与尾斜杠。仍需补齐自然过期、完整接口清单及性能基线。
-- [ ] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。两个接口仍由旧入口处理。仍需验证发布包与正式入口分发。
-- `4c60ae1` 在独立包中加载真实 Store 与 AuthManager，通过调整测试会话时间戳验证空闲及绝对过期，确认轮询不续期。`29ae029` 让 TCP 和 Windows 命名管道共用分发器，验证并发匿名与登录访问、网关前缀、编码斜杠及来源隔离。路径预处理由测试宿主模拟，尚未验证 POSIX Unix Socket 或切换正式入口。
-- `5f8b43c`、`f047a64` 使用临时控制管道和独立 CLI 重置测试账号，验证重新登录前旧会话失效及新密码可登录。`5a8bdea` 验证独立正则 Worker 的替换、超时、并发限制及退出后名额复用。打包测试额外连续通过 3 次。CLI 和 Worker 仍单独配送，尚未将原型加入 FPK 或 Docker。
+- [ ] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。Next 组装包接入情况见下文，仍需验证真实容器与飞牛环境。
+- `4c60ae1` 在独立包中加载真实 Store 与 AuthManager，通过调整测试会话时间戳验证空闲及绝对过期，确认轮询不续期。`29ae029` 让 TCP 和 Windows 命名管道共用分发器，验证并发匿名与登录访问、网关前缀、编码斜杠及来源隔离。该测试由宿主模拟路径预处理，尚未验证 POSIX Unix Socket。
+- `5f8b43c`、`f047a64` 使用临时控制管道和独立 CLI 重置测试账号，验证重新登录前旧会话失效及新密码可登录。`5a8bdea` 验证独立正则 Worker 的替换、超时、并发限制及退出后名额复用。打包测试额外连续通过 3 次。CLI 和 Worker 仍单独配送。
 - Windows / Node 24.24.0 通过根目录 `npm run typecheck:server`、`npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:deploy`（现有部署矩阵 4/4）、`npm run test:ui`（6/6）和 `web` 下的 `npm test`。Windows 跳过 POSIX 生命周期，未启动真实 Docker 容器或在飞牛真机安装。
 
 ## 验证入口
