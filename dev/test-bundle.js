@@ -145,6 +145,8 @@ async function verifyListeners(context, headers) {
     assert.strictEqual(await request(host, '/api/%ZZ'), 400);
     assert.strictEqual(await request(host, '/api/logs/'), 404);
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
+    assert.strictEqual(await request(host, '/api/paths', 'POST'), 404);
+    assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
     assert.deepStrictEqual(seen, [
       [prefixed, false, '/gateway/', false],
       ['/api/logs', true, '/gateway/', true],
@@ -214,6 +216,8 @@ async function verifySessions() {
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
     resolveContext: (req) => auth.resolveContext(req, { isSocketGateway: false, gatewayPrefix: '' }),
+    readBases: () => store.data.bases,
+    readPaths: () => store.data.paths,
     readLogs() {
       reads++;
       return store.data.logs;
@@ -235,6 +239,13 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    for (const key of ['bases', 'paths']) {
+      const url = `${base}/api/${key}`;
+      assert.strictEqual((await fetch(url)).status, 401);
+      const response = await fetch(url, { headers });
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(await response.json(), { [key]: store.data[key] });
+    }
     record.lastActiveAt -= 60000;
     const previous = record.lastActiveAt;
     const poll = await logs({ ...headers, 'x-anirss-poll': '1' });

@@ -994,6 +994,8 @@ async function start() {
       auth,
       resolveContext: (req, source) => auth.resolveContext(req, source),
       readLogs: () => engine.data.logs,
+      readBases: () => engine.data.bases,
+      readPaths: () => engine.data.paths,
     });
   }
 
