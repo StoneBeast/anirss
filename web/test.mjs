@@ -175,7 +175,7 @@ try {
     await expect.poll(() => handled.slice()).toEqual([
       { route:'/api/health', status:200 }, { route:'/api/logs', status:401 }
     ])
-    for (const route of ['bases', 'paths', 'downloads', 'qb/status']) {
+    for (const route of ['bases', 'paths', 'downloads', 'qb/status', 'state']) {
       const response = await page.request.get(baseUrl + 'api/' + route)
       expect(response.status()).toBe(401)
       expect((await response.json()).code).toBe('AUTH_SETUP_REQUIRED')
@@ -650,8 +650,25 @@ try {
   const state = async () => (await page.request.get(api + 'state')).json()
   if (packaged) expect((await state()).app.version).toBe('2.0.0')
   const beforeReset = await state()
+  let stateTag
   if (packaged) {
     const start = handled.length
+    const snapshot = await page.request.get(api + 'state', { headers:{ 'Accept-Encoding':'gzip' } })
+    expect(snapshot.status()).toBe(200)
+    expect(snapshot.headers()['content-encoding']).toBe('gzip')
+    expect(snapshot.headers().vary).toBe('Accept-Encoding')
+    stateTag = snapshot.headers().etag
+    expect(stateTag).toBeTruthy()
+    const poll = await page.request.get(api + 'state', {
+      headers:{ 'If-None-Match':stateTag, 'X-AniRSS-Poll':'1', 'Accept-Encoding':'identity' }
+    })
+    expect(poll.status()).toBe(304)
+    expect(poll.headers().etag).toBe(stateTag)
+    expect(poll.headers().vary).toBe('Accept-Encoding')
+    expect((await poll.body()).length).toBe(0)
+    for (const status of [200, 304]) {
+      await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/state', status })
+    }
     for (const key of ['bases', 'paths']) {
       const response = await page.request.get(api + key)
       expect(response.status()).toBe(200)
@@ -683,6 +700,16 @@ try {
   await button('保存修改').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const afterReset = await state()
+  if (packaged) {
+    const refreshed = await page.request.get(api + 'state', {
+      headers:{ 'If-None-Match':stateTag, 'Accept-Encoding':'identity' }
+    })
+    expect(refreshed.status()).toBe(200)
+    expect(refreshed.headers().etag).toBeTruthy()
+    expect(refreshed.headers().etag).not.toBe(stateTag)
+    expect(refreshed.headers()['content-encoding']).toBeUndefined()
+    expect((await refreshed.json()).subs.find(s => s.id === target.id).seenCount).toBe(0)
+  }
   expect(afterReset.subs.find(s => s.id === target.id).seenCount).toBe(0)
   expect(afterReset.subs.find(s => s.id === other.id).seenCount).toBe(other.seenCount)
   expect(afterReset.downloads.length).toBe(beforeReset.downloads.length)
