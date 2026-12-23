@@ -82,7 +82,11 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 - [x] TS-001 · `2ede41f` 引入严格类型检查、生成文件一致性校验及原子文件写入模块。根目录 `npm run typecheck:server`、`npm run lint`、`npm test`、`npm run test:deploy` 通过。Windows 部署矩阵通过 4 组，跳过 POSIX 生命周期脚本，未启动真实 Docker 容器。
 - [x] TS-002 · `0214ccf` 迁移搜索限流器，验证高优先级、同级顺序、异常释放名额及队列统计。Node 18.20.8 和 24.24.0 均通过 51 项单测。Node 24 根目录 `npm test` 和 `npm run test:ui`（6/6）通过。两模块随 Next 2.0.23 从 2.0.22 解包升级，Chrome 交互通过。
-- [ ] TS-003 · 迁移种子解析模块 `bencode.js`，核验原始字节哈希、无效输入及磁力链接。
+- [x] TS-003 · `7d0800a` 迁移种子解析，覆盖二进制 info 原始字节哈希与偏移、截断输入和磁力链接。另用 432 个单字节变体与旧版比对，结果一致。
+- [x] TS-004 · `64d6161` 迁移 IP/CIDR 解析，覆盖地址族隔离、前缀边界、映射地址去重和严格模式错误码。786 个前缀样例与旧版结果一致，`npm run test:ui -- --only ui-auth-check` 通过。
+- [x] TS-005 · `9b3bea5` 迁移媒体库路径，覆盖空布局、非法相对路径、模板变量和跨平台下载目录。234 个迁移与预览样例和旧版结果一致。
+- TS-003～005 在 Windows / Node 24.24.0 验证。根目录 `npm run typecheck:server`、`npm run lint`、`npm test`（54 项单测及烟测、性能检查）和 `npm run test:deploy`（4/4）通过。未实跑 Docker 或 POSIX 生命周期脚本。在 `web` 运行 `npm run build:next -- --version 2.0.24 --upgrade-from ../dist/anirss-next-2.0.23.fpk`，解包升级和 Chrome 测试通过。
+- [ ] TS-006 · 迁移 `util.js`，核对 `dev/build-next.py` 对应用名和版本号的替换，验证正式版与 Next 身份隔离。
 - [ ] 后续按模块补充迁移和验证记录，优先基础模块，再处理 API 数据结构及核心业务。
 
 ## 验证入口
