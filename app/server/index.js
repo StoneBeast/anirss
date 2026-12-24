@@ -298,6 +298,15 @@ function updateBase(base, body) {
   return { ok: true, base, affected };
 }
 
+function createPath(body) {
+  const norm = normalizePathBody(body, null);
+  const item = { id: uid('p_'), ...norm, isDefault: false, createdAt: nowMs() };
+  engine.data.paths.push(item);
+  store.save();
+  engine.log('info', `新增媒体库预设「${item.name}」：${item.root}`);
+  return item;
+}
+
 function setDefaultDownload({ libraryId }) {
   if (typeof libraryId !== 'string') throw badRequest('请选择默认下载目录');
   if (libraryId) getLibrary(engine.data.paths, libraryId);
@@ -669,13 +678,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   }
 
   if (pathname === '/api/paths' && method === 'POST') {
-    const body = await readJson(req);
-    const norm = normalizePathBody(body, null);
-    const item = { id: uid('p_'), ...norm, isDefault: false, createdAt: nowMs() };
-    engine.data.paths.push(item);
-    store.save();
-    engine.log('info', `新增媒体库预设「${item.name}」：${item.root}`);
-    return sendJson(res, 201, { ok: true, path: item });
+    return sendJson(res, 201, { ok: true, path: createPath(await readJson(req)) });
   }
 
   const pathMatch = pathname.match(/^\/api\/paths\/([^/]+)$/);
@@ -973,6 +976,7 @@ async function start() {
       findBase,
       updateBase,
       deleteBase,
+      createPath,
       setDefaultDownload,
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),

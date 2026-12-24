@@ -204,7 +204,7 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/%ZZ'), 400);
     assert.strictEqual(await request(host, '/api/logs/'), 404);
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/paths', 'POST'), 404);
+    assert.strictEqual(await request(host, '/api/paths', 'PUT'), 404);
     assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
     assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
@@ -290,10 +290,10 @@ async function verifyProxyTest(base, headers, csrfToken, calls) {
   assert.deepStrictEqual(calls, [input]);
 }
 
-async function verifyPutAccess(base, headers, csrfToken, saves, path) {
+async function verifyWriteAccess(base, headers, csrfToken, saves, path, method = 'PUT') {
   const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
-  const put = (credentials, body) => fetch(`${base}${path}`, {
-    method: 'PUT', headers: credentials, body,
+  const write = (credentials, body) => fetch(`${base}${path}`, {
+    method, headers: credentials, body,
   });
   for (const [credentials, status, code] of [
     [{}, 401, 'AUTH_REQUIRED'],
@@ -301,16 +301,16 @@ async function verifyPutAccess(base, headers, csrfToken, saves, path) {
     [{ ...valid, Origin: 'https://other.example.test' }, 403, 'INVALID_ORIGIN'],
     [valid, 400, 'BAD_BODY'],
   ]) {
-    const res = await put(credentials, '{');
+    const res = await write(credentials, '{');
     assert.strictEqual(res.status, status);
     assert.strictEqual((await res.json()).code, code);
   }
   assert.deepStrictEqual(saves, []);
-  return (input) => put(valid, JSON.stringify(input));
+  return (input) => write(valid, JSON.stringify(input));
 }
 
 async function verifyConfig(base, headers, csrfToken, saves, path, key) {
-  const submit = await verifyPutAccess(base, headers, csrfToken, saves, path);
+  const submit = await verifyWriteAccess(base, headers, csrfToken, saves, path);
   const input = { username: 'demo', password: '', clearPassword: true, skipTlsVerify: false };
   const res = await submit(input);
   assert.strictEqual(res.status, 200);
@@ -400,6 +400,7 @@ async function verifySessions() {
   let releaseCalls = 0;
   const failures = [];
   const inputs = [];
+  const presets = [];
   const defaults = [];
   const saves = [];
   const proxySaves = [];
@@ -449,6 +450,10 @@ async function verifySessions() {
       return { ...input, id: 'b_test', createdAt: 1 };
     },
     readPaths: () => store.data.paths,
+    createPath(input) {
+      presets.push(input);
+      return { ...input, id: 'p_1', isDefault: false, createdAt: 1 };
+    },
     setDefaultDownload(input) {
       defaults.push(input);
       return { libraryId: input.libraryId };
@@ -484,7 +489,13 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
-    const selectDefault = await verifyPutAccess(base, headers, record.csrfToken, defaults, '/api/paths/default-download');
+    const addPath = await verifyWriteAccess(base, headers, record.csrfToken, presets, '/api/paths', 'POST');
+    const preset = { name: '动画', root: '/demo', layout: '' };
+    const added = await addPath(preset);
+    assert.strictEqual(added.status, 201);
+    assert.deepStrictEqual(await added.json(), { ok: true, path: { ...preset, id: 'p_1', isDefault: false, createdAt: 1 } });
+    assert.deepStrictEqual(presets, [preset]);
+    const selectDefault = await verifyWriteAccess(base, headers, record.csrfToken, defaults, '/api/paths/default-download');
     for (const libraryId of ['p_1', '']) {
       const result = await selectDefault({ libraryId });
       assert.strictEqual(result.status, 200);
