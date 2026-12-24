@@ -20,6 +20,9 @@ async function verify() {
   let failure;
   const limits = [];
   const forces = [];
+  const searches = [];
+  const searchFailures = [];
+  const partial = { query: '测试', baseId: 'a', phase: 'core', partial: true, totalEpisodes: 0, results: [] };
   const logs = Array.from({ length: 230 }, (_, i) => ({ message: String(i) }));
   const api = createApp({
     app: 'anirss-next', version: 'test', socket: false, port: 0,
@@ -39,6 +42,12 @@ async function verify() {
       if (failure) throw failure;
       return logs;
     },
+    async searchBangumi(input) {
+      searches.push(input);
+      if (failure) throw failure;
+      return partial;
+    },
+    logSearchFailure: (message) => searchFailures.push(message),
     readDownloads(limit) {
       limits.push(limit);
       return [{ title: '测试', episode: null }];
@@ -69,9 +78,10 @@ async function verify() {
       assert.strictEqual((await res.json()).code, code);
     }
     assert.strictEqual(reads, 0);
-    for (const route of ['downloads', 'qb/status']) {
+    for (const route of ['downloads', 'qb/status', 'search']) {
       assert.strictEqual((await fetch(`${base}/api/${route}`)).status, 401);
     }
+    assert.deepStrictEqual(searches, []);
     assert.deepStrictEqual(limits, []);
     assert.deepStrictEqual(forces, []);
     assert.strictEqual((await fetch(`${base}/api/logs/`)).status, 401);
@@ -107,6 +117,18 @@ async function verify() {
     const unavailable = await fetch(`${base}/api/qb/status`);
     assert.strictEqual(unavailable.status, 502);
     assert.deepStrictEqual(await unavailable.json(), { error: '服务器内部错误', code: 'NETWORK' });
+    failure = null;
+    const search = await fetch(`${base}/api/search?q=测试&q=b&baseId=a&limit=2&limit=3&phase=core&query=ignored`);
+    assert.strictEqual(search.status, 200);
+    assert.deepStrictEqual(await search.json(), { ok: true, ...partial });
+    assert.deepStrictEqual(searches, [{ q: ['测试', 'b'], baseId: 'a', limit: ['2', '3'], phase: 'core' }]);
+    for (const [status, code] of [[504, 'SEARCH_TIMEOUT'], [502, 'SEARCH_FAILED'], [502, 'NOT_A_FEED'], [502, 'NETWORK']]) {
+      failure = Object.assign(new Error(code), { status, code });
+      const result = await fetch(`${base}/api/search`);
+      assert.strictEqual(result.status, status);
+      assert.deepStrictEqual(await result.json(), { code, error: code === 'NETWORK' ? '服务器内部错误' : code });
+    }
+    assert.deepStrictEqual(searchFailures, ['SEARCH_TIMEOUT', 'SEARCH_FAILED', 'NOT_A_FEED']);
     failure = null;
     for (const query of ['1', 'true', 'TRUE', '0', '1&force=1']) {
       const response = await fetch(`${base}/api/qb/status?force=${query}`);

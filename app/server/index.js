@@ -996,6 +996,8 @@ async function start() {
       createPath,
       setDefaultDownload,
       readPaths: () => engine.data.paths,
+      searchBangumi: (input) => engine.searchBangumi(input),
+      logSearchFailure: (message) => engine.log('error', `GET /api/search -> ${message}`),
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
       readJson,
