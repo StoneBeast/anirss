@@ -1,6 +1,6 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.53**。本地 `next` 基于 `ca4d3ed` 验证。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.53**。已验证的后端提交为 `fa903b4`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
@@ -81,7 +81,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.47 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.53 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -222,6 +222,12 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.53 · `fa903b4` 接管逐条跳过与恢复。在 `web` 执行 `npm run build:next -- --version 2.0.53 --upgrade-from ../dist/anirss-next-2.0.52.fpk`，升级、重启和解包 Chrome 回归通过。测试包共 1224017 字节，SHA-256 为 `321D2DD923B1B95B4131A6E45FC20FAC596669032541F517C780F8A50A9FD47D`。
+- fnOS x86_64 / Node 24.15.0 隔离解包验证了带前缀的 Unix Socket 请求、跳过后缓存更新、两次重启后的会话和条目状态。使用模拟 RSS，未安装或替换应用。详见[迁移清单](NEXT-TODO.md)。
+- 2.0.52 · `ca4d3ed` 接管缓存读取。空缓存保持原响应结构，151 条模拟数据返回前 150 条，仍报告总数 151 和截断标记。
+- 2.0.51 · `8c0deb5` 接管已保存追番预览，验证过滤结果和缓存一致，保留已见状态。2.0.50 · `0684fc0` 接管重置，验证清空已见和解除去重后仍保留下载历史。
+- 2.0.49 · `e3474b3` 接管启停，2.0.48 · `8c0ffba` 接管订阅增删改。这两批升级演练分别以 `5e3ba68` 和 `b657869` 源码组装旧服务。2.0.50 至 2.0.53 均使用前一版 FPK 验证升级。
 
 - 2.0.47 · `baf26f6` 在 TS 代理模块统一处理范围，`f1c5703` 在手写 JS 引擎、字幕和更新检查中标明业务类别。`b1b06d0` 增加 Next 选项，`0369643` 验证保存回读、还原、RSS 直连与代理及地址绕过。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.47 --upgrade-from ../dist/anirss-next-2.0.46.fpk`，旧配置默认全选，部分选择重启后保留。使用本地模拟代理，未连接外部站点。

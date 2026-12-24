@@ -103,10 +103,10 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
-- [x] Next 逐条跳过与恢复 2.0.53 · SUB-013 的 `PUT /api/subs/:id/skip-item` 由 Fastify 处理。独立包覆盖 CSRF、缺失订阅优先于非法正文、网关 ID 和检查中 409。解包 Chrome 核对字符串布尔值被拒绝，跳过和恢复后缓存同步更新。
+- [x] Next 逐条跳过与恢复 2.0.53 · `fa903b4` · SUB-013 的 `PUT /api/subs/:id/skip-item` 由 Fastify 处理。独立包覆盖 CSRF、缺失订阅优先于非法正文、网关 ID 和检查中 409。解包 Chrome 核对字符串布尔值被拒绝，跳过和恢复后缓存同步更新。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.53 --upgrade-from ../dist/anirss-next-2.0.52.fpk`，含升级及重启演练。
 - fnOS x86_64 / Node 24.15.0 隔离解包 2.0.53，校验包摘要后使用独立数据、禁用的测试追番和回环模拟 RSS。通过临时 Unix Socket（0660）及网关前缀验证 401、403、非法 skipped、无种子链接、跳过与恢复。两次重启后会话和状态保留，未下载条目恢复后已见标记清除。测试目录已清理，未安装应用或接入真实下载器。
-- [x] Next 追番缓存读取 2.0.52 · Fastify 接管 `GET /api/subs/:id/items`。独立包覆盖匿名拒绝且不读缓存、路径与方法匹配、网关 ID、缺失订阅和空缓存。源码及解包 Chrome 直接请求接口，确认 151 条模拟 RSS 保留完整总数、标记截断，前 150 条与预览一致。
+- [x] Next 追番缓存读取 2.0.52 · `ca4d3ed` · Fastify 接管 `GET /api/subs/:id/items`。独立包覆盖匿名拒绝且不读缓存、路径与方法匹配、网关 ID、缺失订阅和空缓存。源码及解包 Chrome 直接请求接口，确认 151 条模拟 RSS 保留完整总数、标记截断，前 150 条与预览一致。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.52 --upgrade-from ../dist/anirss-next-2.0.51.fpk`。升级及重启演练覆盖首次预览前的空缓存和预览后未截断的缓存。未做真机安装。
 - [x] Next 已保存追番预览 2.0.51 · SUB-012 的 `POST /api/subs/:id/preview` 由 Fastify 处理。独立包覆盖 CSRF、网关 ID、忽略正文、缺失订阅和 502 脱敏。解包 Chrome 确认两条中仅一条匹配，仍可查看未匹配条目。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.51 --upgrade-from ../dist/anirss-next-2.0.50.fpk`。两版 FPK 解包复跑 `web/test-upgrade.mjs`，确认升级后首次预览填充缓存、已见记录保留、重启验证通过。使用模拟 RSS，未做真机安装。
@@ -168,7 +168,7 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - 在 `web` 执行 `npm run build:next -- --version 2.0.29 --upgrade-from ../dist/anirss-next-2.0.28.fpk`，升级、重启与 Chrome 回归通过。两个包各载入 1010 条模拟下载记录，对照匿名与登录、identity 与 gzip、无条件与 ETag 命中或失配共 12 组请求。状态码、关键响应头与响应体一致，已归一化时间、临时目录和监听端口，并分别核对各实例的 ETag。
 - `66e47ba` 在解包服务核对四条路由的认证拒绝、成功响应和 Fastify 匹配事件。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.28 --upgrade-from ../dist/anirss-next-2.0.27.fpk` 通过升级、重启和 Chrome 测试。另在两个包的独立临时目录各载入相同的 1010 条模拟下载记录，比较 60 组匿名及登录请求的状态码、关键响应头和 JSON，动态时间戳只核对类型，结果一致。
 - `a78066a` 在解包测试中通过 Fastify 事件确认直连健康检查 200、网关日志未初始化 401、创建账号后日志 200。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.27 --upgrade-from ../dist/anirss-next-2.0.26.fpk` 通过升级及 Chrome 回归。FPK 从 439898 增至 852241 字节，保留 2.0.26 供回滚。
-- 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。待补验实际容器、POSIX Unix Socket、飞牛真机和长时间运行指标。
+- 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。后续分别在 Ubuntu 临时容器（Next 2.0.45）和 fnOS 隔离解包服务（Next 2.0.53）验证了 Unix Socket。原 Dockerfile 构建、飞牛真机安装和长时间运行指标仍待验证。
 
 - 已确认 2.0 目标为 Node 24、Fastify 5、TypeBox、esbuild 自包含打包，过渡期保留生成 JS。当前仅在 [试点目录](../server/pilot/api.ts) 使用独立的 Node20 模块解析配置，运行目标为 Node 24。正式版保留 Node 18 兼容性，Next 组装包和对应 CI 使用 Node 24。
 - [ ] BE-001～007 · 从 `e0d9b4b` 开始。`3174fe3` 在[真实入口烟测](../dev/smoke.js)覆盖匿名健康检查、初始化前后及注销重启后的日志门禁、登录后的 HEAD 与尾斜杠。仍需补齐自然过期、完整接口清单及性能基线。

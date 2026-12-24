@@ -47,8 +47,8 @@
 | SUB-009 | 有断言 | collectSubForm | SubForm | 保存分类和标签，仅改名称时保留原有下载与入库字段 |
 | SUB-010 | 有断言 | delete-sub | Subscriptions、SubCard | 确认删除指定追番，取消时列表不变 |
 | SUB-011 | 有断言 | check-sub、check-all | AppHeader、SubCard | 分别立即检查单条和全部，显示成功、失败及新增数量 |
-| SUB-012 | 有断言 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
-| SUB-013 | 有断言 | renderDrawer、skip-item | SubPreview | 刷新条目，逐集跳过和恢复，重新打开核对状态 |
+| SUB-012 | 已验收 | preview-sub | SubPreview | 已保存 RSS 的两条样例中仅一条匹配，仍能查看未匹配标题 |
+| SUB-013 | 已验收 | renderDrawer、skip-item | SubPreview | 刷新条目，逐集跳过和恢复，重新打开核对状态 |
 | SUB-014 | 有断言 | download-item、download-existing | SubPreview、Subscriptions、SubCard | 区分单集提交和批量补下现有匹配，核对确认、去重及失败反馈 |
 | SUB-015 | 有断言 | collectSubForm、resetSeen | SubForm | 编辑时清空当前追番已见并解除下载去重，保留历史和其他追番 |
 
@@ -152,6 +152,8 @@
 - **DL-001、DL-002** · `mise exec -- npm test` 通过：核对空列表、条目时间、重复跳过、提交中空结果与恢复全部。
 - **SUB-015** · `mise exec -- npm test` 通过：验证取消、保存后已见归零、其他追番不变、历史条数保留及条目恢复下载入口。
 - **SUB-014** · `mise exec -- npm test` 通过：模拟 qBittorrent 验证单集提交、重下去重、批量取消与确认，合计仅收到一次添加请求。未验证真实下载器。
+- **SUB-012** · `8c0deb5`、`ca4d3ed` 在 `web` 执行 `npm test` 和 `npm run build:next -- --version 2.0.52 --upgrade-from ../dist/anirss-next-2.0.51.fpk` 通过。已保存追番按正则匹配两条中的一条，未匹配标题仍可查看。缓存截断后与预览的前 150 条一致。
+- **SUB-013** · `fa903b4` 在 `web` 执行 `npm test` 和 `npm run build:next -- --version 2.0.53 --upgrade-from ../dist/anirss-next-2.0.52.fpk` 通过。Chrome 验证跳过、重开和恢复后缓存同步。fnOS 隔离解包服务另验证重启后状态保留，未安装应用。
 - **SUB-013** · `mise exec -- npm test` 通过：本地 RSS 验证跳过、重开、恢复与重新预览，保留无种子样例。
 - **SUB-011** · `mise exec -- npm test` 通过：验证无启用追番、单条零匹配及窄屏顶栏。未验证真实下载器与队列并发。
 - **SUB-010** · `mise exec -- npm test` 通过：验证取消、确认删除及刷新后其他追番保留。
