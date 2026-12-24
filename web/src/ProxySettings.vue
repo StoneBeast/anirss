@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
 import { fmtBytes, icon } from '../../app/www/ui.mjs'
-import { useSession, type Snapshot, type ProxyInput } from './session'
+import { proxyScopes, type ProxyScope, useSession, type Snapshot, type ProxyInput } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
@@ -30,10 +30,16 @@ async function test() {
   }
 }
 
+const scopeKeys = Object.keys(proxyScopes) as ProxyScope[]
+function toggleScopes() {
+  form.value.scopes = form.value.scopes.length === scopeKeys.length ? [] : [...scopeKeys]
+  message.value = error.value = ''
+}
 function draft() {
   const { enabled, type, host, port, username, noProxy, skipTlsVerify } = props.data.proxy
   return {
     enabled, type, host, port: port || '', username, noProxy, skipTlsVerify,
+    scopes: [...(props.data.proxy.scopes ?? scopeKeys)],
     password: '', clearPassword: false
   }
 }
@@ -62,7 +68,7 @@ async function save() {
     <div class="card-head">
       <div>
         <div class="card-title">网络代理</div>
-        <div class="card-sub">RSS、种子、封面等应用出站请求走代理；qBittorrent 连接不受影响</div>
+        <div class="card-sub">选择需要通过代理访问的服务，qBittorrent 始终直连</div>
       </div>
       <span class="status-pill" style="height:28px;font-size:10.5px">
         <span class="dot" :class="data.proxy.enabled && data.proxy.configured ? 'green' : 'amber'"></span>
@@ -74,7 +80,7 @@ async function save() {
         <fieldset :disabled="session.busy || testing" style="min-width:0;margin:0;padding:0;border:0">
           <label class="check">
             <input type="checkbox" id="proxy-enabled" v-model="form.enabled">
-            <span><strong>启用网络代理</strong><span class="check-hint">支持 HTTP / HTTPS / SOCKS5；qBittorrent WebAPI 请求不经过代理</span></span>
+            <span><strong>启用网络代理</strong><span class="check-hint">支持 HTTP / HTTPS / SOCKS5</span></span>
           </label>
           <div class="form-grid" style="margin-top:12px">
             <div class="field">
@@ -104,6 +110,24 @@ async function save() {
               <input class="input" id="proxy-pass" type="password" v-model="form.password"
                 :placeholder="data.proxy.hasPassword ? '已保存，留空不修改' : '没有密码可留空'"
                 :disabled="form.clearPassword" autocomplete="new-password" maxlength="500">
+            </div>
+            <div class="field full">
+              <div class="scope-box" role="group" aria-labelledby="scope-title">
+                <div class="field-label">
+                  <span id="scope-title">代理作用范围</span>
+                  <span class="tip">{{ form.scopes.length }} / {{ scopeKeys.length }}</span>
+                  <button type="button" class="scope-toggle" @click="toggleScopes">
+                    {{ form.scopes.length === scopeKeys.length ? '取消全选' : '全选' }}
+                  </button>
+                </div>
+                <div class="scope-grid">
+                  <label v-for="(label, key) in proxyScopes" :key="key" class="check">
+                    <input type="checkbox" :value="key" v-model="form.scopes">
+                    <span>{{ label }}</span>
+                  </label>
+                </div>
+                <div class="field-hint">{{ form.scopes.length ? '未勾选的服务直连，直连地址优先。' : '所有服务均直连，仍可测试代理连接。' }}</div>
+              </div>
             </div>
             <div class="field full">
               <label class="field-label" for="proxy-noproxy">直连地址 <span class="tip">逗号或换行分隔，不走代理</span></label>
@@ -148,3 +172,32 @@ async function save() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.scope-box {
+  padding: 10px 13px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 11px;
+  container-type: inline-size;
+}
+.scope-toggle {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  padding: 4px 0 4px 8px;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.scope-toggle:hover { text-decoration: underline; }
+.scope-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin: 6px 0 8px;
+}
+.scope-grid .check { align-items: center; min-height: 26px; }
+@container (max-width: 390px) {
+  .scope-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

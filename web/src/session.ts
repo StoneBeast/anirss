@@ -67,7 +67,13 @@ interface QbConfig {
   lastTest?: { ok: boolean; version?: string; webapi?: string; defaultSavePath?: string; error?: string; at?: number } | null
 }
 export type QbInput = Omit<QbConfig, 'hasPassword' | 'verifiedAt' | 'lastTest'> & { password: string; clearPassword: boolean }
+export const proxyScopes = {
+  rss: 'RSS 订阅', search: '番剧搜索', metadata: '番剧信息', images: '图片资源',
+  torrents: '种子下载', subtitles: '字幕下载', updates: '软件更新'
+} as const
+export type ProxyScope = keyof typeof proxyScopes
 interface ProxyConfig {
+  scopes?: ProxyScope[]
   enabled: boolean
   type: 'http' | 'https' | 'socks5'
   host: string
