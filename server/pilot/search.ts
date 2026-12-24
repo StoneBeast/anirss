@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { errorStatus } from './errors';
 import type { ParsedUrlQuery } from 'node:querystring';
 
 interface SearchResult {
@@ -27,6 +28,11 @@ export function registerSearch(routes: FastifyInstance, context: SearchQueries) 
            (error.status === 502 && (error.code === 'SEARCH_FAILED' || error.code === 'NOT_A_FEED')))) {
         context.logSearchFailure(error.message);
         return reply.code(error.status).send({ error: error.message, code: error.code });
+      }
+      const status = errorStatus(error) ?? 500;
+      if (status >= 500) {
+        // 上游错误可能包含响应正文、代理地址等信息。
+        context.logSearchFailure(`搜索失败（HTTP ${status}）`);
       }
       throw error;
     }

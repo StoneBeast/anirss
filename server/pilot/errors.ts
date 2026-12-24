@@ -5,9 +5,17 @@ interface ApiError extends FastifyError {
   retryAfter?: number;
 }
 
+export function errorStatus(error: unknown) {
+  if (!error || typeof error !== 'object') return 500;
+  const status = ('status' in error ? error.status : undefined) ??
+    ('statusCode' in error ? error.statusCode : undefined) ?? 500;
+  return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
+    ? status : undefined;
+}
+
 export function sendError(error: ApiError, _request: FastifyRequest, reply: FastifyReply) {
-  const status = error.status ?? error.statusCode ?? 500;
-  if (!Number.isInteger(status) || status < 400 || status > 599) {
+  const status = errorStatus(error);
+  if (status === undefined) {
     return reply.code(500).send({ error: '服务器内部错误', code: 'INTERNAL' });
   }
   const body = status >= 500

@@ -128,7 +128,13 @@ async function verify() {
       assert.strictEqual(result.status, status);
       assert.deepStrictEqual(await result.json(), { code, error: code === 'NETWORK' ? '服务器内部错误' : code });
     }
-    assert.deepStrictEqual(searchFailures, ['SEARCH_TIMEOUT', 'SEARCH_FAILED', 'NOT_A_FEED']);
+    for (const statusCode of [404, 503]) {
+      failure = Object.assign(new Error('internal detail'), { statusCode });
+      assert.strictEqual((await fetch(`${base}/api/search`)).status, statusCode);
+    }
+    assert.deepStrictEqual(searchFailures, [
+      'SEARCH_TIMEOUT', 'SEARCH_FAILED', 'NOT_A_FEED', '搜索失败（HTTP 502）', '搜索失败（HTTP 503）',
+    ]);
     failure = null;
     for (const query of ['1', 'true', 'TRUE', '0', '1&force=1']) {
       const response = await fetch(`${base}/api/qb/status?force=${query}`);
