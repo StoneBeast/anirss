@@ -155,7 +155,7 @@ const packaged = process.env.NEXT_PACKAGED_SERVER
 const backend = spawn(process.execPath, packaged
   ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
   : ['../app/server/index.js'], {
-  env: { ...process.env, ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
+  env: { ...process.env, ANIRSS_NEXT_DEV: packaged ? '' : '1', ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
   stdio: packaged ? ['ignore','pipe','inherit','ipc'] : ['ignore','pipe','inherit']
 })

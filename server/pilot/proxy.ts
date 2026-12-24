@@ -6,6 +6,7 @@ type JsonObject = Record<string, unknown>;
 interface PublicProxy {
   enabled: boolean; type: string; host: string; port: number; username: string;
   hasPassword: boolean; noProxy: string; skipTlsVerify: boolean;
+  scopes: readonly string[];
   configured: boolean; label: string;
 }
 

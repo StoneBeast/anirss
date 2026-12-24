@@ -382,6 +382,12 @@ test('解析 Mikan 搜索页：多部作品、去重、排除导航链接', () =
   assert.strictEqual(works[0].homeUrl, 'https://mikanime.tv/Home/Bangumi/4032');
 });
 
+test('正式版忽略 Next 代理作用范围', () => {
+  const proxy = normalizeProxy({ scopes: [], enabled: true, host: 'localhost:7890' });
+  assert.strictEqual(Object.hasOwn(proxy, 'scopes'), false);
+  assert.strictEqual(Object.hasOwn(publicProxy(proxy), 'scopes'), false);
+});
+
 test('代理配置规范化与 noProxy', () => {
   const http = normalizeProxy({ enabled: true, host: 'http://127.0.0.1:7890', username: 'u', password: 'p' });
   assert.strictEqual(http.type, 'http');

@@ -258,6 +258,9 @@ try {
         assert.equal(previousProxy[key], value, 'proxy.' + key)
       }
       assert.equal(previousProxy.hasPassword, true)
+      assert.deepEqual(previousProxy.scopes, ['rss', 'search', 'metadata', 'images', 'torrents', 'subtitles', 'updates'])
+      assert.deepEqual((await saveProxy({ scopes: [] })).scopes, [])
+      assert.deepEqual((await saveProxy({ scopes: ['images', 'rss', 'rss', 'unknown'] })).scopes, ['rss', 'images'])
       const retainedProxy = await saveProxy({ password: '', noProxy: 'localhost' })
       assert.equal(retainedProxy.hasPassword, true)
       assert.equal(retainedProxy.passwordCleared, false)
@@ -296,6 +299,7 @@ try {
       assert.equal(proxy.port, proxyTarget.port)
       assert.equal(proxy.hasPassword, true)
       assert.equal(proxy.noProxy, 'localhost')
+      assert.deepEqual(proxy.scopes, ['rss', 'images'])
       assert(!Object.hasOwn(proxy, 'password'))
       assert.equal(qb.baseUrl, qbTarget.baseUrl)
       assert.equal(qb.username, qbTarget.username)
