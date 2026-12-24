@@ -92,12 +92,14 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - TS-006～008 在 Windows / Node 24.24.0 验证。各模块分别通过根目录 `npm run lint` 和 `npm test`，最终 57 项单测、烟测和性能检查通过，另通过 `npm run typecheck:server`。与 `5ca72c8` 比对 180 组输入，忽略抓取时间后结果一致。在 `web` 运行 `npm run build:next -- --version 2.0.26 --upgrade-from ../dist/anirss-next-2.0.25.fpk`，解包升级与 Chrome 测试通过。
 - [x] TS-009 · `3f797a7` 迁移出站连接池，保留协议、TLS 策略、公网访问与已验证地址集合的隔离。源码与生成 JS 同步提交。
 - [x] TS-010 · `67d6228` 迁移字幕压缩包解析，保留 CommonJS 接口及 ZIP、TAR、gzip 处理。临时声明 `hardlink.d.ts` 在迁移 hardlink 时移除。
-- [x] TS-011 · `98fb973`、`d556f2d` 迁移出站地址校验。覆盖固定 DNS 回调、双栈地址、混合私网结果拒绝和解析错误传递。下一候选为 `proxy`。
+- [x] TS-011 · `98fb973`、`d556f2d` 迁移出站地址校验。覆盖固定 DNS 回调、双栈地址、混合私网结果拒绝和解析错误传递。
+- [x] TS-012 · `4acf279` 补充代理配置和请求分流基线，`0a5f59b` 将 `proxy.js` 迁移到 TypeScript 并保留生成 JS。与旧版对照 432 组配置，规范化、公开字段、绕过规则及适用的 HTTP 代理请求方案一致，保留 13 个导出名称。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.41 --upgrade-from ../dist/anirss-next-2.0.40.fpk`，升级、重启与 Chrome 模拟 HTTP、SOCKS5 代理回归通过。下一候选为 `http.js`。
 
 ### 后端框架接入
 
 - [x] Next 修改和删除媒体库预设 · `bc9feee` 接管 `PUT /api/paths/:id` 和 `DELETE /api/paths/:id`，沿用原有预设校验与删除保护。`a826a29` 验证 Fastify 实际分发、查找先于解析、关联追番、重复删除和重启持久化。
-- 在 `web` 执行 `npm run build:next -- --version 2.0.40 --upgrade-from ../dist/anirss-next-2.0.39.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 13 组请求，覆盖 CSRF、编码路径、长 ID、默认目录、非法输入、修改及删除。归一化生成的 ID 和时间戳后，状态码、Content-Type、Cache-Control、JSON 及每次操作后的预设状态一致。下一步将 `proxy.js` 迁移到 TypeScript。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.40 --upgrade-from ../dist/anirss-next-2.0.39.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 13 组请求，覆盖 CSRF、编码路径、长 ID、默认目录、非法输入、修改及删除。归一化生成的 ID 和时间戳后，状态码、Content-Type、Cache-Control、JSON 及每次操作后的预设状态一致。下一步迁移 `GET /api/search`。
 
 - [x] Next 新增媒体库预设 · `9acd8f1` 接管 `POST /api/paths`，沿用共享入口的校验和保存逻辑。`f0d76d7` 验证 Fastify 返回 201、无效输入不写入、新预设不改变默认目录及重启持久化。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.39 --upgrade-from ../dist/anirss-next-2.0.38.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 12 组请求，覆盖 CSRF、名称长度、根目录、布局及旧版模板。分别验证生成的 ID、时间戳和回读内容后，排除 ID 和时间戳，状态码、Content-Type、Cache-Control 及 JSON 一致。

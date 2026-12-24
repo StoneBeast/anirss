@@ -1,12 +1,12 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.40**。本地 `next` 已验证至 `a826a29`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.41**。本地 `next` 已验证至 `0a5f59b`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
-**已交付**：TS-001～011 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、5 个 POST、5 个 PUT 和 2 个 DELETE 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.40` 是 FPK 升级序号。
+**已交付**：TS-001～012 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 7 个 GET、5 个 POST、5 个 PUT 和 2 个 DELETE 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.41` 是 FPK 升级序号。
 
-**下一批**：优先将 `proxy.js` 迁移到 TypeScript，保留生成 JS，验证 HTTP 和 SOCKS5 模拟代理。后续以 2.0.40 为对照包推进搜索和预览接口。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
+**下一批**：以 2.0.41 为对照包迁移 `GET /api/search`，使用模拟站点核对搜索结果、缓存和部分失败。下一项独立 TS 任务为 `http.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
 
 1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
 2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
@@ -24,7 +24,7 @@
 
 ## 2. TS 迁移如何接续
 
-[app/server](../app/server) 有 30 个 JS 文件，其中 13 个由 [server/src](../server/src) 生成，17 个仍为手写 JS。`http.d.ts` 和 `hardlink.d.ts` 是临时声明。已迁移模块只改 TS，执行 `npm run build:server` 后检查并同步提交生成 JS。[Fastify 模块](../server/pilot) 单独打包，不计入这 30 个文件。
+[app/server](../app/server) 有 30 个 JS 文件，其中 14 个由 [server/src](../server/src) 生成，16 个仍为手写 JS。`http.d.ts` 和 `hardlink.d.ts` 是临时声明。已迁移模块只改 TS，执行 `npm run build:server` 后检查并同步提交生成 JS。[Fastify 模块](../server/pilot) 单独打包，不计入这 30 个文件。
 
 | 已完成编号 | 源码 | 接续方式 |
 |---|---|---|
@@ -34,14 +34,15 @@
 | TS-009 | [连接池](../server/src/agents.ts) · `3f797a7` | 保留协议、TLS 策略、公网访问和已验证地址集合的隔离 |
 | TS-010 | [字幕解压](../server/src/archive.ts) · `67d6228` | 保留 ZIP、TAR 和 gzip 行为。迁移 hardlink 时移除[路径临时声明](../server/src/hardlink.d.ts) |
 | TS-011 | [出站校验](../server/src/outbound.ts) · `98fb973`、`d556f2d` | 保留固定 DNS 回调、双栈地址校验、混合私网地址拒绝及错误原因 |
+| TS-012 | [出站代理](../server/src/proxy.ts) · `0a5f59b` | 保留 CommonJS 导出、配置合并、绕过规则、连接隧道及取消信号 |
 | 状态轮询 | [状态缓存](../server/src/state-cache.ts) · `7515395` | 从共享入口拆出，按每个 Engine 的 ETag 复用原文和压缩结果，不占用后续整文件迁移编号 |
 | 临时声明 | [出站 HTTP 类型](../server/src/http.d.ts) | 迁移 `http.js` 时由实现导出 `FetchOptions` 和返回类型，同步移除声明并验证两个调用方 |
 
-以下顺序覆盖剩余 17 个手写模块。编号只作排期参考，接手时按最新清单分配，避免与后续 TS 工作冲突。
+以下顺序覆盖剩余 16 个手写模块。编号只作排期参考，接手时按最新清单分配，避免与后续 TS 工作冲突。
 
 | 建议顺序 | 模块名（省略 .js） | 迁移与验收重点 |
 |---|---|---|
-| TS-012～015 | `proxy`、`http`、`qb`、`updates` | 可独立推进。保留连接复用、地址限制、超时、代理、错误语义和下载器接口 |
+| TS-013～015 | `http`、`qb`、`updates` | 可独立推进。保留连接复用、地址限制、超时、代理、错误语义和下载器接口 |
 | TS-016～019 | `media-rename-regex`、`secret`、`store` | Worker 单独测试。先定义存储模型，再迁移读写。验证旧配置、密钥兼容和重启持久化 |
 | TS-020～025 | `hardlink`、`media-library`、`media-tools`、`auth`、`extras`、`engine` | 按业务行为分批，小步迁移。路径授权、冲突检查、会话和调度保留专项测试 |
 | 独立小任务 | `password-input` | 可提前迁移，验证终端交互及取消，不记录密码 |
@@ -78,7 +79,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.40 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.41 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -184,7 +185,7 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 | 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器与代理的连接测试、配置保存、站点增删改、默认下载目录设置及媒体库预设增删改，后续迁移搜索和预览 |
 | 6 · BE-060～069 | 补番、种子、字幕、硬链接、媒体库、重命名、备份、认证及会话管理接口 | 待迁移。覆盖上传边界、文件冲突、密码恢复和会话 |
 | 7 · BE-070～077 | 移除旧分发，收尾双监听、网关、静态资源、CLI、重置 Socket 和关闭 | 待收尾。双入口、重启及升级通过后再移除旧分发 |
-| 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～011，剩余 17 个手写模块 |
+| 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～012，剩余 16 个手写模块 |
 | 9 · BE-090～096 | 补齐响应模型，离线生成 OpenAPI 和前端类型，检查类型漂移，更新文档 | 待开展。前端编译可发现不兼容变化，生产环境不暴露文档 |
 
 阶段 8 的独立业务模块可并行推进。阶段 9 可单独发布。后续排期按剩余接口复杂度、打包和测试缺口重新估算。
@@ -208,6 +209,10 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.41 · `4acf279` 补充代理配置和请求分流基线，`0a5f59b` 将 `proxy.js` 迁移到 TypeScript 并保留生成 JS。与旧版对照 432 组配置，规范化、公开字段、绕过规则及适用的 HTTP 代理请求方案一致，保留 13 个导出名称。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.41 --upgrade-from ../dist/anirss-next-2.0.40.fpk`，升级、重启与 Chrome 模拟 HTTP、SOCKS5 代理回归通过。
+- 本地包 `dist/anirss-next-2.0.41.fpk` 为 855419 字节，SHA-256 为 `BD6D08DEC1B013582555697436737E3FF18150EB090488EED31233FA05737144`。保留 2.0.40 用于回滚。
 
 - 2.0.40 · `bc9feee` 接管 `PUT /api/paths/:id` 和 `DELETE /api/paths/:id`，沿用原有预设校验与删除保护。`a826a29` 验证 Fastify 实际分发、查找先于解析、关联追番、重复删除和重启持久化。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.40 --upgrade-from ../dist/anirss-next-2.0.39.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 13 组请求，覆盖 CSRF、编码路径、长 ID、默认目录、非法输入、修改及删除。归一化生成的 ID 和时间戳后，状态码、Content-Type、Cache-Control、JSON 及每次操作后的预设状态一致。
