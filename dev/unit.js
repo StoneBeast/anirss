@@ -1715,6 +1715,42 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.throws(() => decompress(rawDef, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
   });
 
+  await testAsync('出站：逐跳校验、重定向上限和流式字节边界', async () => {
+    const { fetchBuffer, isHtmlResponse } = require('../app/server/http');
+    const { once } = require('events');
+    const hits = [];
+    const server = require('http').createServer((req, res) => {
+      hits.push(req.url);
+      if (req.url === '/start') return res.writeHead(302, { Location: '/end' }).end();
+      res.writeHead(200, { 'Content-Type': 'text/html', 'X-Fixture': 'ok' });
+      res.write('123');
+      res.end('4');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const url = `${origin}/start`;
+      const opts = { allowLocal: true, proxy: normalizeProxy({ enabled: false }), maxBytes: 4 };
+      const checked = [];
+      const result = await fetchBuffer(url, { ...opts, validateUrl(u) { checked.push(u.pathname); } });
+      assert.deepStrictEqual(checked, ['/start', '/end']);
+      assert.strictEqual(result.status, 200);
+      assert.strictEqual(result.url, `${origin}/end`);
+      assert.strictEqual(result.headers['x-fixture'], 'ok');
+      assert.strictEqual(isHtmlResponse(result), true);
+      assert.strictEqual(result.buffer.toString(), '1234');
+      await assert.rejects(fetchBuffer(url, { ...opts, validateUrl: (u) => u.pathname !== '/end' }),
+        { status: 403, code: 'OUTBOUND_DENIED' });
+      await assert.rejects(fetchBuffer(url, { ...opts, maxRedirects: 0 }), { code: 'TOO_MANY_REDIRECTS' });
+      assert.deepStrictEqual(hits, ['/start', '/end', '/start', '/start']);
+      await assert.rejects(fetchBuffer(url, { ...opts, maxBytes: 3 }), { status: 413, code: 'TOO_LARGE' });
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   await testAsync('出站：超时后停止解析结果和代理握手的后续操作', async () => {
     const http = require('http');
     const net = require('net');
