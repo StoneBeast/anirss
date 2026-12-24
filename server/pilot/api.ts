@@ -1,6 +1,7 @@
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
+import { registerPaths, type PathQueries } from './paths';
 import { registerBases, type BaseQueries } from './bases';
 import { registerDownloads, type DownloadQueries } from './downloads';
 import { registerProxy, type ProxyQueries } from './proxy';
@@ -11,14 +12,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, ProxyQueries, QbQueries, UpdateQueries {
+interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, PathQueries, ProxyQueries, QbQueries, UpdateQueries {
   app: string;
   version: string;
   socket: boolean;
   port: number | null;
   readState(ifNoneMatch: string | undefined, gzip: boolean): { etag: string; body: Buffer | null };
   readLogs(): readonly unknown[];
-  readPaths(): readonly unknown[];
 }
 
 const health = Type.Object({
@@ -86,7 +86,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     });
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     registerBases(routes, context);
-    routes.get('/api/paths', async () => ({ paths: context.readPaths() }));
+    registerPaths(routes, context);
     registerDownloads(routes, context);
     registerProxy(routes, context);
     registerQb(routes, context);

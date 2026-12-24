@@ -290,7 +290,7 @@ async function verifyProxyTest(base, headers, csrfToken, calls) {
   assert.deepStrictEqual(calls, [input]);
 }
 
-async function verifyConfig(base, headers, csrfToken, saves, path, key) {
+async function verifyPutAccess(base, headers, csrfToken, saves, path) {
   const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
   const put = (credentials, body) => fetch(`${base}${path}`, {
     method: 'PUT', headers: credentials, body,
@@ -306,8 +306,13 @@ async function verifyConfig(base, headers, csrfToken, saves, path, key) {
     assert.strictEqual((await res.json()).code, code);
   }
   assert.deepStrictEqual(saves, []);
+  return (input) => put(valid, JSON.stringify(input));
+}
+
+async function verifyConfig(base, headers, csrfToken, saves, path, key) {
+  const submit = await verifyPutAccess(base, headers, csrfToken, saves, path);
   const input = { username: 'demo', password: '', clearPassword: true, skipTlsVerify: false };
-  const res = await put(valid, JSON.stringify(input));
+  const res = await submit(input);
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(await res.json(), { ok: true, [key]: { hasPassword: false, passwordCleared: false } });
   assert.deepStrictEqual(saves, [input]);
@@ -395,6 +400,7 @@ async function verifySessions() {
   let releaseCalls = 0;
   const failures = [];
   const inputs = [];
+  const defaults = [];
   const saves = [];
   const proxySaves = [];
   const proxyTests = [];
@@ -443,6 +449,10 @@ async function verifySessions() {
       return { ...input, id: 'b_test', createdAt: 1 };
     },
     readPaths: () => store.data.paths,
+    setDefaultDownload(input) {
+      defaults.push(input);
+      return { libraryId: input.libraryId };
+    },
     readState: createStateCache({
       stateEtag() {
         checks++;
@@ -474,6 +484,13 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    const selectDefault = await verifyPutAccess(base, headers, record.csrfToken, defaults, '/api/paths/default-download');
+    for (const libraryId of ['p_1', '']) {
+      const result = await selectDefault({ libraryId });
+      assert.strictEqual(result.status, 200);
+      assert.deepStrictEqual(await result.json(), { libraryId });
+    }
+    assert.deepStrictEqual(defaults, [{ libraryId: 'p_1' }, { libraryId: '' }]);
     await verifyConfig(base, headers, record.csrfToken, saves, '/api/qb/config', 'qb');
     await verifyConfig(base, headers, record.csrfToken, proxySaves, '/api/proxy', 'proxy');
     const create = (credentials, body) => fetch(`${base}/api/bases`, { method: 'POST', headers: credentials, body });

@@ -298,6 +298,14 @@ function updateBase(base, body) {
   return { ok: true, base, affected };
 }
 
+function setDefaultDownload({ libraryId }) {
+  if (typeof libraryId !== 'string') throw badRequest('请选择默认下载目录');
+  if (libraryId) getLibrary(engine.data.paths, libraryId);
+  for (const preset of engine.data.paths) preset.isDefault = preset.id === libraryId;
+  store.save();
+  return { libraryId };
+}
+
 function normalizePathBody(body, existing) {
   const src = body || {};
   const name = String(src.name !== undefined ? src.name : existing ? existing.name : '').trim();
@@ -657,12 +665,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   }
 
   if (pathname === '/api/paths/default-download' && method === 'PUT') {
-    const { libraryId } = (await readJson(req)) || {};
-    if (typeof libraryId !== 'string') throw badRequest('请选择默认下载目录');
-    if (libraryId) getLibrary(engine.data.paths, libraryId);
-    for (const preset of engine.data.paths) preset.isDefault = preset.id === libraryId;
-    store.save();
-    return sendJson(res, 200, { libraryId });
+    return sendJson(res, 200, setDefaultDownload(await readJson(req)));
   }
 
   if (pathname === '/api/paths' && method === 'POST') {
@@ -970,6 +973,7 @@ async function start() {
       findBase,
       updateBase,
       deleteBase,
+      setDefaultDownload,
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),
