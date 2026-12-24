@@ -771,6 +771,16 @@ try {
   const state = async () => (await page.request.get(api + 'state')).json()
   if (packaged) expect((await state()).app.version).toBe('2.0.0')
   const beforeReset = await state()
+  const listed = await page.request.get(api + 'subs?limit=1')
+  expect(listed.status()).toBe(200)
+  expect(listed.headers()['cache-control']).toBe('no-store')
+  expect(beforeReset.subs.length).toBeGreaterThan(1)
+  const publicFields = ({ now, ...sub }) => {
+    expect(now).toEqual(expect.any(Number))
+    expect(sub).not.toHaveProperty('seen')
+    return sub
+  }
+  expect((await listed.json()).subs.map(publicFields)).toEqual(beforeReset.subs.map(publicFields))
   let stateTag
   if (packaged) {
     const start = handled.length

@@ -177,9 +177,19 @@ try {
     const config = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
     return Object.keys(config.subs.find(item => item.id === subId)?.seen ?? {}).sort()
   }
+  async function publicSubs() {
+    const { subs } = await api('subs')
+    return subs.map(({ now, ...sub }) => {
+      assert(Number.isFinite(now))
+      assert(!Object.hasOwn(sub, 'seen'))
+      return sub
+    })
+  }
+  let baselineSubs
   await run(previous, async () => {
     assert.equal((await api('auth/status')).initialized, false)
     await api('auth/setup', credentials)
+    if (!rollback) assert.deepEqual(await api('subs'), { subs: [] })
     previousVersion = (await api('state')).app.version
     const { path } = await api('paths', { name: '升级预设', root: dir, layout: '' })
     pathId = path.id
@@ -192,6 +202,7 @@ try {
     // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
     await expect.poll(seenKeys).toHaveLength(1)
     originalKeys = await seenKeys()
+    if (!rollback) baselineSubs = await publicSubs()
     if (!rollback) await checkBuiltinBases()
     if (!rollback) {
       assert.equal((await saveProxy({ ...proxyTarget, password: proxyPassword })).hasPassword, true)
@@ -229,6 +240,7 @@ try {
       assert.equal((await api('auth/status')).authenticated, false)
       await api('auth/login', credentials)
     }
+    if (!rollback) assert.deepEqual(await publicSubs(), baselineSubs)
     await verify()
     await api('auth/logout', {})
     assert.equal((await api('auth/status')).authenticated, false)
