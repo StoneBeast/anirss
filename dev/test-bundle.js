@@ -183,7 +183,12 @@ async function verifyListeners(context, headers, csrfToken) {
     findSub(id) {
       if (id === 'missing') throw Object.assign(new Error('追番不存在'), { statusCode: 404, status: 404, code: 'SUB_NOT_FOUND' });
       ids.push(id);
-      return { enabled: id !== 'paused' };
+      return { id, enabled: id !== 'paused' };
+    },
+    async setSubItemSkipped(sub, key, skipped) {
+      if (sub.id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
+      assert.strictEqual(sub.id, 'a%2Fb?');
+      return { key, skipped, seen: false };
     },
     async previewSub(id) {
       if (id === 'html') throw Object.assign(new Error('不是 RSS'), { status: 502, code: 'NOT_A_FEED' });
@@ -267,6 +272,22 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/subs', 'POST', headers), 403);
     assert.strictEqual(await request(host, '/api/subs', 'POST', write), 201);
     const subsUrl = `${write.Origin}/api/subs`;
+    assert.strictEqual(await request(host, '/api/subs/missing/skip-item', 'PUT', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs/a/skip-item', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/skip-item', 'PUT', write), 404);
+    const skip = (id, body) => fetch(`${write.Origin}/gateway/api/subs/${id}/skip-item`, {
+      method: 'PUT', headers: write, body,
+    });
+    assert.strictEqual((await skip('missing', '{')).status, 404);
+    assert.strictEqual((await skip('a', '{')).status, 400);
+    const busy = await skip('busy', '{"key":"one","skipped":true}');
+    assert.strictEqual(busy.status, 409);
+    assert.strictEqual((await busy.json()).code, 'ALREADY_CHECKING');
+    for (const skipped of [true, false]) {
+      const response = await skip('a%252Fb%3F', JSON.stringify({ key: 'one', skipped }));
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(await response.json(), { item: { key: 'one', skipped, seen: false } });
+    }
     assert.strictEqual(await request(host, '/api/subs/a/items', 'GET', {}), 401);
     for (const method of ['HEAD', 'POST']) {
       assert.strictEqual(await request(host, '/api/subs/a/items', method, write), 404);

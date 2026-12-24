@@ -103,6 +103,9 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 逐条跳过与恢复 2.0.53 · SUB-013 的 `PUT /api/subs/:id/skip-item` 由 Fastify 处理。独立包覆盖 CSRF、缺失订阅优先于非法正文、网关 ID 和检查中 409。解包 Chrome 核对字符串布尔值被拒绝，跳过和恢复后缓存同步更新。
+- Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.53 --upgrade-from ../dist/anirss-next-2.0.52.fpk`，含升级及重启演练。
+- fnOS x86_64 / Node 24.15.0 隔离解包 2.0.53，校验包摘要后使用独立数据、禁用的测试追番和回环模拟 RSS。通过临时 Unix Socket（0660）及网关前缀验证 401、403、非法 skipped、无种子链接、跳过与恢复。两次重启后会话和状态保留，未下载条目恢复后已见标记清除。测试目录已清理，未安装应用或接入真实下载器。
 - [x] Next 追番缓存读取 2.0.52 · Fastify 接管 `GET /api/subs/:id/items`。独立包覆盖匿名拒绝且不读缓存、路径与方法匹配、网关 ID、缺失订阅和空缓存。源码及解包 Chrome 直接请求接口，确认 151 条模拟 RSS 保留完整总数、标记截断，前 150 条与预览一致。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.52 --upgrade-from ../dist/anirss-next-2.0.51.fpk`。升级及重启演练覆盖首次预览前的空缓存和预览后未截断的缓存。未做真机安装。
 - [x] Next 已保存追番预览 2.0.51 · SUB-012 的 `POST /api/subs/:id/preview` 由 Fastify 处理。独立包覆盖 CSRF、网关 ID、忽略正文、缺失订阅和 502 脱敏。解包 Chrome 确认两条中仅一条匹配，仍可查看未匹配条目。

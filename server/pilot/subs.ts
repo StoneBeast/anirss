@@ -4,6 +4,7 @@ import { sendPreviewError, type PreviewResult } from './preview';
 
 type JsonObject = Record<string, unknown>;
 type SubParams = { id: string };
+type SubRef = { id: string; enabled?: boolean };
 interface PublicSub {
   id: string; name: string; enabled: boolean; seenCount: number; now: number;
 }
@@ -15,7 +16,8 @@ export interface SubQueries {
     | { cached: true; at: number; feedTitle: string; items: readonly unknown[]; total: number; truncated: boolean };
   readJson(stream: Readable): Promise<JsonObject>;
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
-  findSub(id: string): { enabled?: boolean };
+  findSub(id: string): SubRef;
+  setSubItemSkipped(sub: SubRef, key: unknown, skipped: unknown): Promise<{ key: string; skipped: boolean; seen: boolean }>;
   previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
   logSubPreviewFailure(message: string): void;
   resetSub(id: string): PublicSub & { clearedRecords: number };
@@ -34,10 +36,19 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       const result = await context.createSub(request.body ?? {});
       return reply.code(201).send(result);
     });
-    const pending = new WeakMap<FastifyRequest, ReturnType<SubQueries['findSub']>>();
+    const pending = new WeakMap<FastifyRequest, SubRef>();
+    // 旧入口在读取正文前查找订阅，后续操作沿用同一引用。
+    const loadSub = async (request: FastifyRequest<{ Params: SubParams }>) => {
+      pending.set(request, context.findSub(request.params.id));
+    };
+    writes.put<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/skip-item', {
+      onRequest: loadSub,
+    }, async (request) => {
+      const { key, skipped } = request.body ?? {};
+      return { item: await context.setSubItemSkipped(pending.get(request)!, key, skipped) };
+    });
     writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/toggle', {
-      // 保留旧入口在读正文前找到的订阅引用，省略 enabled 时读取最新状态。
-      onRequest: async (request) => { pending.set(request, context.findSub(request.params.id)); },
+      onRequest: loadSub,
     }, async (request) => {
       const value = request.body?.enabled;
       const enabled = value === undefined ? pending.get(request)!.enabled === false : !!value;

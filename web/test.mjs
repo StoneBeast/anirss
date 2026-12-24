@@ -540,12 +540,24 @@ try {
   if (packaged) await expect.poll(() => handled.slice(subPreviewStart)).toContainEqual({ route:'/api/subs/:id/preview', status:200 })
   await expect(page.getByText('共 2 条，匹配 1 条')).toBeVisible()
   const episode = page.locator('.feed-item').filter({hasText:'Demo 1080p'})
+  const skipStart = handled.length
+  const skipPath = api + 'subs/' + savedPreview.sub.id
+  const skipKey = savedPreview.items.find(item => item.matched).key
+  const invalidSkip = await page.request.put(skipPath + '/skip-item', {
+    headers:{ 'X-CSRF-Token':csrfToken }, data:{ key:skipKey, skipped:'false' }
+  })
+  expect(invalidSkip.status()).toBe(400)
+  const cachedEpisode = async () => (await (await page.request.get(skipPath + '/items')).json()).items.find(item => item.key === skipKey)
   await episode.getByRole('button',{name:'跳过此条'}).click()
   await expect(episode).toContainText('已跳过')
+  expect((await cachedEpisode()).skipped).toBe(true)
   await button('关闭').click()
   await button('预览').click()
   await episode.getByRole('button',{name:'恢复下载'}).click()
   await expect(episode).not.toContainText('已跳过')
+  expect(await cachedEpisode()).toMatchObject({ skipped:false, seen:false })
+  if (packaged) await expect.poll(() => handled.slice(skipStart).filter(item => item.route === '/api/subs/:id/skip-item')
+    .map(item => item.status)).toEqual([400, 200, 200])
   await button('重新预览').click()
   await expect(episode.getByRole('button',{name:'跳过此条'})).toBeEnabled()
   await expect(page.getByText('Demo 720p')).toBeVisible()

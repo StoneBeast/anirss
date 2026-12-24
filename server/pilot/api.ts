@@ -115,6 +115,7 @@ export async function createDispatcher<C>(context: Context<C>) {
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
       } else if (
         (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset|preview)$/.test(pathname)) ||
+        (req.method === 'PUT' && /^\/api\/subs\/[^/]+\/skip-item$/.test(pathname)) ||
         (req.method === 'GET' && /^\/api\/subs\/[^/]+\/items$/.test(pathname))
       ) {
         const end = pathname.lastIndexOf('/');
