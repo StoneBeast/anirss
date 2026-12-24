@@ -98,6 +98,16 @@ let searchFeedCalls = 0
 let searchPageCalls = 0
 const rss = createServer((_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
+  if (url.pathname === '/preview-many') {
+    const items = Array.from({ length:151 }, (_, i) =>
+      `<item><title>Demo ${i}</title><link>https://example.invalid/${i}.torrent</link></item>`)
+    res.setHeader('Content-Type', 'application/rss+xml')
+    return res.end(`<rss version="2.0"><channel><title>Many</title>${items.join('')}</channel></rss>`)
+  }
+  if (url.pathname === '/preview-html') {
+    res.setHeader('Content-Type', 'text/html')
+    return res.end('<html><body>upstream detail</body></html>')
+  }
   if (url.pathname === '/RSS/Search') {
     searchFeedCalls++
     if (url.searchParams.get('searchStr') === 'partial-test') return _req.socket.destroy()
@@ -340,9 +350,32 @@ try {
   await expect(page.getByText(/第 1 行正则无效/)).toBeVisible()
   await page.getByLabel('包含正则').fill('')
   await page.getByRole('button', {name:'1080p'}).click()
+  const previewStart = handled.length
   await page.getByRole('button', {name:'预览匹配'}).click()
   await expect(page.locator('.preview-box .preview-head')).toContainText('2 条 · 匹配 1 条')
   await expect(page.locator('.preview-box .preview-row')).toHaveCount(2)
+  if (packaged) {
+    const post = data => page.request.post(api + 'preview', { headers:{ 'X-CSRF-Token':csrfToken }, data })
+    for (const [data, code] of [
+      [{}, 'EMPTY_URL'], [{ url:'ftp://example.invalid' }, 'BAD_URL'],
+      [{ baseId:'missing', path:'feed' }, 'BASE_NOT_FOUND'], [{ baseId:base.id }, 'EMPTY_PATH'],
+      [{ url:base.url + '/feed', include:'[' }, 'BAD_REGEX']
+    ]) {
+      const rejected = await post(data)
+      expect(rejected.status()).toBe(400)
+      expect((await rejected.json()).code).toBe(code)
+    }
+    const html = await post({ baseId:base.id, path:'preview-html' })
+    expect(html.status()).toBe(502)
+    expect((await html.json()).code).toBe('NOT_A_FEED')
+    const many = await post({ url:base.url + '/preview-many', include:'Demo', exclude:'^Demo 0$', ignoreCase:false })
+    expect(many.status()).toBe(200)
+    const body = await many.json()
+    expect(body).toMatchObject({ feedTitle:'Many', total:151, matched:150, truncated:true })
+    expect(body.items).toHaveLength(150)
+    await expect.poll(() => handled.slice(previewStart).filter(item => item.route === '/api/preview')
+      .map(item => item.status)).toEqual([200, 400, 400, 400, 400, 400, 502, 200])
+  }
   await page.getByLabel('包含正则').fill('')
   await expect(page.locator('.preview-box .preview-row')).toHaveCount(0)
   await page.getByLabel('启用自动检查').uncheck()
