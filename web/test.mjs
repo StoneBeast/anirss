@@ -916,6 +916,7 @@ try {
   await expect(second).toHaveCount(0)
   await expect(paths.filter({hasText:'one'})).toHaveCount(1)
   const qbPath = paths.filter({hasText:'qB 默认'})
+  const defaultStart = handled.length
   await qbPath.getByTitle('设为默认下载目录').click()
   await expect(qbPath).toContainText('默认下载')
   const firstPath = paths.filter({hasText:'one'})
@@ -930,6 +931,10 @@ try {
   await expect(firstPath).not.toContainText('默认下载')
   await firstPath.getByTitle('设为默认下载目录').click()
   await expect(firstPath).toContainText('默认下载')
+  if (packaged) {
+    await expect.poll(() => handled.slice(defaultStart).filter(item => item.route === '/api/paths/default-download')
+      .map(item => item.status)).toEqual([200, 200, 200, 200])
+  }
   const siteRow = name => page.getByRole('article').filter({has:page.getByRole('heading', {name, exact:true})})
   await expect(siteRow('蜜柑计划')).toContainText('https://mikanime.tv')
   await expect(siteRow('蜜柑计划(境外)')).toContainText('境外线路')

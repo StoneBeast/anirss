@@ -82,6 +82,21 @@ try {
     assert(!JSON.stringify(result).includes(qbPassword))
     return result.qb
   }
+  const defaultRoute = 'paths/default-download'
+  const selectedPaths = async () => (await api('paths')).paths.filter(p => p.isDefault).map(p => p.id)
+  async function checkDefaultDownload() {
+    const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+    assert.deepEqual(await api(defaultRoute, { libraryId: pathId }, 'PUT'), { libraryId: pathId })
+    for (const [data, code] of [
+      [{}, 'BAD_REQUEST'], [{ libraryId: null }, 'BAD_REQUEST'], [{ libraryId: 0 }, 'BAD_REQUEST'],
+      [{ libraryId: 'missing' }, 'MEDIA_LIBRARY_NOT_FOUND']
+    ]) {
+      const response = await client.put(defaultRoute, { headers, data })
+      assert.equal(response.status(), 400)
+      assert.equal((await response.json()).code, code)
+      assert.deepEqual(await selectedPaths(), [pathId])
+    }
+  }
   async function checkBuiltinBases() {
     const before = await api('bases')
     const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
@@ -161,6 +176,7 @@ try {
     await verify()
     if (!rollback) {
       await checkBuiltinBases()
+      await checkDefaultDownload()
       const previousProxy = (await api('state')).proxy
       for (const [key, value] of Object.entries(proxyTarget)) {
         assert.equal(previousProxy[key], value, 'proxy.' + key)
@@ -192,6 +208,9 @@ try {
   await run(current, async () => {
     await verify()
     if (!rollback) {
+      assert.deepEqual(await selectedPaths(), [pathId])
+      assert.deepEqual(await api(defaultRoute, { libraryId: '' }, 'PUT'), { libraryId: '' })
+      assert.deepEqual(await selectedPaths(), [])
       const { qb, proxy } = await api('state')
       assert.equal(proxy.enabled, false)
       assert.equal(proxy.host, proxyTarget.host)
@@ -214,6 +233,7 @@ try {
     let created, linkedId, removedId
     await run(current, async () => {
       const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+      assert.deepEqual(await selectedPaths(), [])
       const before = await api('bases')
       for (const [data, code] of [
         [{ name: '', url }, 'EMPTY_BASE_NAME'],
