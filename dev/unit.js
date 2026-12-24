@@ -640,6 +640,27 @@ test('硬链接：正片/字幕识别与规划', () => {
   assert.deepStrictEqual(bothShifted.files.filter((f) => f.kind === 'sub').map((f) => f.dest),
     ['某番剧 - 13.ass']);
 
+  const pairs = Array.from({ length: 12 }, (_, i) => {
+    const stem = `[Haruhana] Gimai Seikatsu - ${String(i + 1).padStart(2, '0')}`;
+    return { video: `${stem} [HEVC-10bit 1080p][CHI_JPN].mkv`, sub: `${stem}.chs_jpn.ass` };
+  });
+  const paired = planSeason({ files: [
+    ...pairs.map(({ video }) => ({ name: video, size: 1 })),
+    ...pairs.map(({ sub }) => ({ name: sub, size: 1, subtitleLabel: '' })).reverse(),
+  ] });
+  assert.strictEqual(paired.stats.subtitleUnmatched, 0);
+  for (const { video, sub } of pairs) {
+    const item = paired.files.find((f) => f.src === sub);
+    assert.strictEqual(item.pairedVideo, video);
+    assert.strictEqual(item.dest, `${video.slice(0, -4)}.ass`);
+  }
+
+  const fractional = planSeason({ files: [
+    { name: 'Show - 12.mkv', size: 1 },
+    { name: 'Show - 12.5.chs_jpn.ass', size: 1 },
+  ] });
+  assert.strictEqual(fractional.stats.subtitleUnmatched, 1);
+
   const manual = planSeason({
     files: [
       { name: '01.mkv', size: 1 },

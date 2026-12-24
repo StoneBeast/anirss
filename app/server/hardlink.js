@@ -188,6 +188,14 @@ function subtitleName(rel) {
   return { stem: stem.slice(0, suffix.index), tag };
 }
 
+function fileEpisode(base) {
+  const guess = guessEpisode(base);
+  if (guess) return guess;
+  // 只在入库配对时忽略集号后的编码块或点分字幕后缀，避免 10bit 干扰集号。
+  const match = /\s+-\s+(\d{1,3})(?:v\d+)?(?!\.\d)(?:\s*\[[^\]]+\])*\.(?:[\p{L}\d_-]+\.)*[a-z0-9]+$/iu.exec(base);
+  return match ? guessEpisode(match[1]) : null;
+}
+
 /**
  * 季目录模式：挑正片和字幕，平铺到目标目录。
  * 返回 { files: [{src,dest,size,kind}], mains, subs, fonts, stats, ... }
@@ -250,7 +258,7 @@ function planSeason(input) {
       continue;
     }
     const base = baseOf(rel);
-    const guess = guessEpisode(base);
+    const guess = fileEpisode(base);
     if (guess && guess.kind === 'special') {
       stats.special++;
       continue;
@@ -335,7 +343,7 @@ function planSeason(input) {
         || videoByUniqueStem.get(originalStem)
         || videoByUniqueStem.get(normalizedStem);
       if (!target) {
-        const guess = guessEpisode(base) || guessEpisode(name.stem);
+        const guess = fileEpisode(base) || guessEpisode(name.stem);
         if (guess && guess.kind === 'single') {
           // 先按目标集数配对：视频 01 + 偏移 12 = 字幕 13 + 偏移 0
           const wanted = Math.max(0, guess.episode + subOffset);

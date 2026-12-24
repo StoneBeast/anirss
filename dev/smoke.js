@@ -1810,6 +1810,9 @@ async function main() {
     assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.简繁组.ass')));
     const labeled = (await api('/api/state')).extras.find((x) => x.id === hlRec.id).subs;
     assert.ok(labeled.some((s) => s.label === '甲组.修订版'));
+    await uploadLabel('', 'Show - 99.chs_jpn.ass');
+    const unmatched = (await api('/api/state')).extras.find((x) => x.id === hlRec.id);
+    assert.match(unmatched.hardlink.error, /字幕未匹配到视频/);
     const rmAll = await api(`/api/extras/${hlRec.id}/subs?all=1`, { method: 'DELETE' });
     assert.strictEqual(rmAll.ok, true, JSON.stringify(rmAll));
     const stateAfterAll = await api('/api/extras/status', { method: 'POST', body: {} });

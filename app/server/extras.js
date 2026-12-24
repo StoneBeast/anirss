@@ -845,6 +845,9 @@ class ExtrasService {
       hl.skipped = result.skipped || 0;
       hl.bytes = result.bytes || 0;
       hl.error = result.ok ? '' : (result.error || '硬链接失败');
+      if (result.ok && result.stats?.subtitleUnmatched) {
+        hl.error = `${result.stats.subtitleUnmatched} 个字幕未匹配到视频，请检查文件名和集数偏移后重新入库`;
+      }
       // 没有匹配扩展名的文件时重试也没意义，照样标记完成并留下提示
       hl.done = !!result.ok || !!result.empty;
       if (result.ok && (result.linked || result.copied || result.existed)) hl.lastDest = result.destRoot;
