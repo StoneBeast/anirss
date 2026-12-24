@@ -499,6 +499,7 @@ async function verifySessions() {
     },
     async previewInput(input) {
       previews.push(input);
+      if (input.html) return require('./server/rss').parseFeed(input.html, previewResult.url);
       if (input.fail) throw Object.assign(new Error('upstream detail'), { status: 502, code: 'HTTP_STATUS' });
       return previewResult;
     },
@@ -547,7 +548,11 @@ async function verifySessions() {
     const failedPreview = await preview({ fail: true });
     assert.strictEqual(failedPreview.status, 502);
     assert.deepStrictEqual(await failedPreview.json(), { code: 'HTTP_STATUS', error: '服务器内部错误' });
-    assert.deepStrictEqual(previewFailures, ['预览失败（HTTP 502）']);
+    const html = await preview({ html: '<html><body>upstream detail</body></html>' });
+    const message = '该地址返回的是网页而不是 RSS/Atom，请检查追番地址';
+    assert.strictEqual(html.status, 502);
+    assert.deepStrictEqual(await html.json(), { code: 'NOT_A_FEED', error: message });
+    assert.deepStrictEqual(previewFailures, ['预览失败（HTTP 502）', message]);
     const addPath = await verifyWriteAccess(base, headers, record.csrfToken, presets, '/api/paths', 'POST');
     const preset = { name: '动画', root: '/demo', layout: '' };
     const added = await addPath(preset);
