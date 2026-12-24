@@ -439,6 +439,11 @@ async function verifySessions() {
   const failures = [];
   const inputs = [];
   const presets = [];
+  const previews = [];
+  const previewFailures = [];
+  const previewResult = {
+    url: 'https://example.invalid/feed', feedTitle: 'Demo', fetchedAt: 1, total: 0, matched: 0, truncated: false, items: [],
+  };
   const defaults = [];
   const saves = [];
   const proxySaves = [];
@@ -492,6 +497,12 @@ async function verifySessions() {
       presets.push(input);
       return { ...input, id: 'p_1', isDefault: false, createdAt: 1 };
     },
+    async previewInput(input) {
+      previews.push(input);
+      if (input.fail) throw Object.assign(new Error('upstream detail'), { status: 502, code: 'HTTP_STATUS' });
+      return previewResult;
+    },
+    logPreviewFailure: (message) => previewFailures.push(message),
     setDefaultDownload(input) {
       defaults.push(input);
       return { libraryId: input.libraryId };
@@ -527,6 +538,16 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    const preview = await verifyWriteAccess(base, headers, record.csrfToken, previews, '/api/preview', 'POST');
+    const filters = { baseId: 'b_1', path: 'feed', include: 'Demo', exclude: '', ignoreCase: false };
+    const previewed = await preview(filters);
+    assert.strictEqual(previewed.status, 200);
+    assert.deepStrictEqual(await previewed.json(), previewResult);
+    assert.deepStrictEqual(previews, [filters]);
+    const failedPreview = await preview({ fail: true });
+    assert.strictEqual(failedPreview.status, 502);
+    assert.deepStrictEqual(await failedPreview.json(), { code: 'HTTP_STATUS', error: '服务器内部错误' });
+    assert.deepStrictEqual(previewFailures, ['预览失败（HTTP 502）']);
     const addPath = await verifyWriteAccess(base, headers, record.csrfToken, presets, '/api/paths', 'POST');
     const preset = { name: '动画', root: '/demo', layout: '' };
     const added = await addPath(preset);

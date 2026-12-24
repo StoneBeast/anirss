@@ -996,6 +996,8 @@ async function start() {
       createPath,
       setDefaultDownload,
       readPaths: () => engine.data.paths,
+      previewInput: (input) => engine.previewInput(input),
+      logPreviewFailure: (message) => engine.log('error', `POST /api/preview -> ${message}`),
       searchBangumi: (input) => engine.searchBangumi(input),
       logSearchFailure: (message) => engine.log('error', `GET /api/search -> ${message}`),
       readDownloads: (limit) => engine.downloadsPublic(limit),
