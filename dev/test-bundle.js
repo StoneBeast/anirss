@@ -37,6 +37,10 @@ async function verify() {
         return { ok: true, session: state === 'active' ? {} : null };
       },
     },
+    readPublicSubs() {
+      reads++;
+      return [];
+    },
     readLogs() {
       reads++;
       if (failure) throw failure;
@@ -72,6 +76,10 @@ async function verify() {
       ['anonymous', 401, 'AUTH_REQUIRED'],
     ]) {
       state = mode;
+      const subs = await fetch(`${base}/api/subs`);
+      assert.strictEqual(subs.status, status);
+      checkHeaders(subs);
+      assert.strictEqual((await subs.json()).code, code);
       const res = await fetch(`${base}/api/logs`);
       assert.strictEqual(res.status, status);
       checkHeaders(res);
@@ -240,6 +248,9 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request({ socketPath }, '/gateway/api/health'), 200);
     assert.strictEqual(await request(host, '/api%252Flogs'), 404);
     assert.strictEqual(await request(host, '/api/%ZZ'), 400);
+    assert.strictEqual(await request(host, '/api/subs/'), 404);
+    assert.strictEqual(await request(host, '/api/subs', 'HEAD'), 404);
+    assert.strictEqual(await request(host, '/api/subs', 'POST', write), 404);
     assert.strictEqual(await request(host, '/api/logs/'), 404);
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/paths', 'PUT'), 404);

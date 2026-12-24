@@ -20,6 +20,7 @@ interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, PathQuerie
   socket: boolean;
   port: number | null;
   readState(ifNoneMatch: string | undefined, gzip: boolean): { etag: string; body: Buffer | null };
+  readPublicSubs(): readonly { id: string; name: string; enabled: boolean; seenCount: number; now: number }[];
   readLogs(): readonly unknown[];
 }
 
@@ -86,6 +87,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
       if (gzip) reply.header('Content-Encoding', 'gzip');
       return reply.type('application/json; charset=utf-8').send(body);
     });
+    routes.get('/api/subs', async () => ({ subs: context.readPublicSubs() }));
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     registerBases(routes, context);
     registerPaths(routes, context);

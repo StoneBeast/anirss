@@ -196,7 +196,7 @@ try {
     await expect.poll(() => handled.slice()).toEqual([
       { route:'/api/health', status:200 }, { route:'/api/logs', status:401 }
     ])
-    for (const route of ['bases', 'paths', 'downloads', 'qb/status', 'state', 'search']) {
+    for (const route of ['bases', 'paths', 'downloads', 'qb/status', 'state', 'search', 'subs']) {
       const response = await page.request.get(baseUrl + 'api/' + route)
       expect(response.status()).toBe(401)
       expect((await response.json()).code).toBe('AUTH_SETUP_REQUIRED')
@@ -217,6 +217,10 @@ try {
   await page.getByText('创建管理员').click()
   await expect(page.getByRole('dialog')).toContainText('建议生成并保存一次性恢复码')
   if (packaged) {
+    const empty = await page.request.get(baseUrl + 'api/subs')
+    expect(empty.status()).toBe(200)
+    expect(await empty.json()).toEqual({ subs:[] })
+    await expect.poll(() => handled.slice()).toContainEqual({ route:'/api/subs', status:200 })
     const logs = await page.request.get(baseUrl + 'api/logs?probe=1')
     expect(logs.status()).toBe(200)
     expect(logs.headers()['cache-control']).toBe('no-store')

@@ -359,6 +359,10 @@ function normalizePathBody(body, existing) {
   return { name, ...directory };
 }
 
+function readPublicSubs() {
+  return engine.data.subs.map((sub) => engine.publicSub(sub));
+}
+
 async function handleApi(req, res, pathname, query, ctx) {
   const method = req.method || 'GET';
   const isWrite = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method);
@@ -728,7 +732,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   }
 
   if (pathname === '/api/subs' && method === 'GET') {
-    return sendJson(res, 200, { subs: engine.data.subs.map((s) => engine.publicSub(s)) });
+    return sendJson(res, 200, { subs: readPublicSubs() });
   }
 
   if (pathname === '/api/subs' && method === 'POST') {
@@ -983,6 +987,7 @@ async function start() {
       auth,
       resolveContext: (req, source) => auth.resolveContext(req, source),
       readState,
+      readPublicSubs,
       readLogs: () => engine.data.logs,
       readBases: () => engine.data.bases,
       requireCustomBases,
