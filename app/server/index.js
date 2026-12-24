@@ -990,6 +990,7 @@ async function start() {
       readPublicSubs,
       createSub: (body) => engine.createSub(body),
       findSub: (id) => engine.findSub(id),
+      toggleSub: (id, enabled) => engine.toggleSub(id, enabled),
       updateSub: (id, body) => engine.updateSub(id, body),
       deleteSub: (id) => engine.deleteSub(id),
       readLogs: () => engine.data.logs,

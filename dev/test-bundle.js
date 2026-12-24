@@ -180,7 +180,9 @@ async function verifyListeners(context, headers, csrfToken) {
     findSub(id) {
       if (id === 'missing') throw Object.assign(new Error('追番不存在'), { statusCode: 404, status: 404, code: 'SUB_NOT_FOUND' });
       ids.push(id);
+      return { enabled: id !== 'paused' };
     },
+    toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
     deleteSub(id) { deleted.push(id); },
     findPath(id) { return { id }; },
@@ -256,6 +258,19 @@ async function verifyListeners(context, headers, csrfToken) {
     const missing = await fetch(`${subsUrl}/missing`, { method: 'PUT', headers: write, body: '{' });
     assert.strictEqual(missing.status, 404);
     assert.strictEqual((await missing.json()).code, 'SUB_NOT_FOUND');
+    assert.strictEqual(await request(host, '/api/subs/a/toggle', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs/a/toggle', 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/toggle', 'POST', write), 404);
+    const toggle = (id, body) => fetch(`${subsUrl}/${id}/toggle`, { method: 'POST', headers: write, body });
+    assert.strictEqual((await toggle('missing', '{')).status, 404);
+    assert.strictEqual((await toggle('a', '{')).status, 400);
+    for (const [id, body, enabled] of [['a', '', false], ['paused', '{}', true], ['paused', '{"enabled":false}', false], ['a', '{"enabled":"false"}', true]]) {
+      const response = await toggle(id, body);
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(await response.json(), { ok: true, sub: { id, enabled } });
+    }
+    assert.strictEqual(await request(host, '/gateway/api/subs/a%252Fb%3F/toggle', 'POST', write), 200);
+    assert.strictEqual(ids.at(-1), 'a%2Fb?');
     ids.length = 0;
     for (const method of ['PUT', 'DELETE']) {
       assert.strictEqual(await request(host, '/api/subs/a', method, headers), 403);

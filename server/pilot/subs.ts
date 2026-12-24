@@ -11,7 +11,8 @@ export interface SubQueries {
   readPublicSubs(): readonly PublicSub[];
   readJson(stream: Readable): Promise<JsonObject>;
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
-  findSub(id: string): void;
+  findSub(id: string): { enabled?: boolean };
+  toggleSub(id: string, enabled: boolean): PublicSub;
   updateSub(id: string, input: JsonObject): PublicSub;
   deleteSub(id: string): void;
 }
@@ -24,6 +25,15 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
     writes.post<{ Body: JsonObject }>('/api/subs', async (request, reply) => {
       const result = await context.createSub(request.body ?? {});
       return reply.code(201).send(result);
+    });
+    const pending = new WeakMap<FastifyRequest, ReturnType<SubQueries['findSub']>>();
+    writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/toggle', {
+      // 保留旧入口在读正文前找到的订阅引用，省略 enabled 时读取最新状态。
+      onRequest: async (request) => { pending.set(request, context.findSub(request.params.id)); },
+    }, async (request) => {
+      const value = request.body?.enabled;
+      const enabled = value === undefined ? pending.get(request)!.enabled === false : !!value;
+      return { ok: true, sub: context.toggleSub(request.params.id, enabled) };
     });
     writes.put<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id', {
       // 与旧入口一致，订阅不存在时先报错，再考虑正文解析。

@@ -474,6 +474,7 @@ try {
   await expect(button('预览')).toBeFocused()
   await page.getByRole('button', {name:'已暂停'}).click()
   await page.locator('.sub-tile').hover()
+  const toggleStart = handled.length
   await button('启用').click()
   await expect(page.locator('article')).toHaveCount(0)
   await button('列表视图').click()
@@ -481,6 +482,7 @@ try {
   await expect(button('暂停')).toBeVisible()
   await button('暂停').click()
   await expect(button('启用')).toBeVisible()
+  if (packaged) await expect.poll(() => handled.slice(toggleStart).filter(e => e.route === '/api/subs/:id/toggle' && e.status === 200).length).toBe(2)
   await page.reload()
   await expect(button('启用')).toBeVisible()
   await button('编辑').click()
