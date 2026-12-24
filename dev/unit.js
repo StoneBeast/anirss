@@ -934,6 +934,41 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('qBittorrent 会话过期只重登一次并复用连接', async () => {
+    const { QBClient } = require('../app/server/qb');
+    const { once } = require('events');
+    const calls = [];
+    const sockets = new Set();
+    let logins = 0;
+    const server = require('http').createServer((req, res) => {
+      req.resume();
+      sockets.add(req.socket);
+      calls.push([req.url, req.headers.cookie]);
+      if (req.url === '/api/v2/auth/login') {
+        res.setHeader('Set-Cookie', `SID=test${++logins}; HttpOnly`);
+        return res.end('Ok.');
+      }
+      if (req.url === '/api/v2/app/version' && logins === 2) return res.end('v5.0');
+      res.writeHead(403).end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const client = new QBClient({ baseUrl: `http://127.0.0.1:${server.address().port}` });
+      assert.strictEqual(await client.ping(), 'v5.0');
+      assert.strictEqual(await client.ping(), 'v5.0');
+      await assert.rejects(client.getText('/denied'), { code: 'QB_HTTP' });
+      assert.strictEqual(logins, 3);
+      assert.strictEqual(sockets.size, 1);
+      assert.deepStrictEqual(calls.map(([, cookie]) => cookie), [
+        undefined, 'SID=test1', undefined, 'SID=test2', 'SID=test2', 'SID=test2', undefined, 'SID=test3',
+      ]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   await testAsync('qBittorrent 添加种子：兼容文本和 JSON 结果', async () => {
     const { QBClient } = require('../app/server/qb');
     const client = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
