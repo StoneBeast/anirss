@@ -1,15 +1,12 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
 const net = require('net');
 const tls = require('tls');
 const http = require('http');
 const https = require('https');
-const { httpError } = require('./util');
-
-const PROXY_TYPES = ['http', 'https', 'socks5', 'socks5h'];
-
+const util = require('./util');
+const { httpError } = util;
 let currentProxy = defaultProxy();
-
 function defaultProxy() {
   return {
     enabled: false,
@@ -22,10 +19,9 @@ function defaultProxy() {
     skipTlsVerify: false,
   };
 }
-
 function parseHostPort(raw, fallbackType) {
   const input = String(raw == null ? '' : raw).trim();
-  if (!input) return { host: '', port: 0, type: '' };
+  if (!input) {return { host: '', port: 0, type: '' };}
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) {
     try {
       const u = new URL(input);
@@ -36,29 +32,24 @@ function parseHostPort(raw, fallbackType) {
     }
   }
   const m = /^\[?([^\]]+?)\]?(?::(\d{1,5}))?$/.exec(input);
-  if (!m) return { host: input, port: 0, type: fallbackType || '' };
+  if (!m) {return { host: input, port: 0, type: fallbackType || '' };}
   return { host: m[1], port: m[2] ? Number(m[2]) : 0, type: fallbackType || '' };
 }
-
 function normalizeProxy(input, current) {
   const base = Object.assign(defaultProxy(), current || {});
   const src = Object.assign({}, base, input || {});
-
-  let type = String(src.type || base.type || 'http').toLowerCase();
-  if (type === 'socks5h') type = 'socks5';
-  if (!PROXY_TYPES.includes(type)) type = 'http';
-
+  const rawType = String(src.type || base.type || 'http').toLowerCase();
+  let type = rawType === 'socks5' || rawType === 'socks5h' ? 'socks5' : rawType === 'https' ? 'https' : 'http';
   let host = String(src.host || '').trim();
   let port = Number(src.port) || 0;
   const parsed = parseHostPort(host, type);
   if (parsed.host) {
     host = parsed.host;
-    if (!port && parsed.port) port = parsed.port;
-    if (parsed.type) type = parsed.type === 'socks5' ? 'socks5' : parsed.type;
+    if (!port && parsed.port) {port = parsed.port;}
+    if (parsed.type) {type = parsed.type;}
   }
-  if (!port && type === 'https') port = 443;
-  if (port && (port < 1 || port > 65535)) port = 0;
-
+  if (!port && type === 'https') {port = 443;}
+  if (port && (port < 1 || port > 65535)) {port = 0;}
   return {
     enabled: !!src.enabled,
     type,
@@ -70,48 +61,42 @@ function normalizeProxy(input, current) {
     skipTlsVerify: !!src.skipTlsVerify,
   };
 }
-
 function isProxyEnabled(proxy) {
   const p = proxy || currentProxy;
   return !!(p && p.enabled && p.host && p.port);
 }
-
 function splitNoProxy(text) {
   return String(text || '')
     .split(/[\s,;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
-
 function matchNoProxyEntry(hostname, entry) {
   const host = String(hostname || '').toLowerCase();
   let e = String(entry || '').toLowerCase();
-  if (!e) return false;
-  if (e === '*') return true;
+  if (!e) {return false;}
+  if (e === '*') {return true;}
   const withPort = e.includes(':') && !e.startsWith('[');
   if (withPort) {
     const idx = e.lastIndexOf(':');
     const port = e.slice(idx + 1);
-    if (/^\d+$/.test(port)) e = e.slice(0, idx);
+    if (/^\d+$/.test(port)) {e = e.slice(0, idx);}
   }
-  if (e.startsWith('.')) return host.endsWith(e);
-  if (e.startsWith('*.')) return host.endsWith(e.slice(1));
-  if (host === e) return true;
+  if (e.startsWith('.')) {return host.endsWith(e);}
+  if (e.startsWith('*.')) {return host.endsWith(e.slice(1));}
+  if (host === e) {return true;}
   return host.endsWith(`.${e}`);
 }
-
 function isNoProxy(proxy, hostname) {
   const list = splitNoProxy(proxy && proxy.noProxy);
-  if (!list.length) return false;
+  if (!list.length) {return false;}
   return list.some((entry) => matchNoProxyEntry(hostname, entry));
 }
-
 function proxyLabel(proxy) {
   const p = proxy || currentProxy;
-  if (!p || !p.host) return '未配置';
+  if (!p || !p.host) {return '未配置';}
   return `${p.type}://${p.host}:${p.port || ''}`;
 }
-
 function publicProxy(proxy) {
   const p = normalizeProxy(proxy || currentProxy, currentProxy);
   return {
@@ -127,18 +112,14 @@ function publicProxy(proxy) {
     label: proxyLabel(p),
   };
 }
-
 function setProxy(proxy) {
   currentProxy = normalizeProxy(proxy || {}, currentProxy);
   return currentProxy;
 }
-
 function getProxy() {
   return currentProxy;
 }
-
 // ---------- 底层 socket ----------
-
 function readExact(socket, size, timeout, onDone) {
   let buf = Buffer.alloc(0);
   let timer = null;
@@ -146,18 +127,18 @@ function readExact(socket, size, timeout, onDone) {
     socket.removeListener('data', onData);
     socket.removeListener('error', onError);
     socket.removeListener('close', onClose);
-    if (timer) clearTimeout(timer);
+    if (timer) {clearTimeout(timer);}
   };
   const fail = (err) => {
     cleanup();
-    onDone(err);
+    onDone(err, undefined);
   };
   const onData = (chunk) => {
     buf = Buffer.concat([buf, chunk]);
     if (buf.length >= size) {
       cleanup();
       const rest = buf.slice(size);
-      if (rest.length) socket.unshift(rest);
+      if (rest.length) {socket.unshift(rest);}
       onDone(null, buf.slice(0, size));
     }
   };
@@ -172,7 +153,6 @@ function readExact(socket, size, timeout, onDone) {
     timer = null;
   }
 }
-
 function connectTcp(host, port, timeout, signal) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port, signal });
@@ -191,7 +171,6 @@ function connectTcp(host, port, timeout, signal) {
     });
   });
 }
-
 function tlsToProxy(socket, proxy, timeout) {
   return new Promise((resolve, reject) => {
     const t = tls.connect({ socket, servername: proxy.host, rejectUnauthorized: !proxy.skipTlsVerify });
@@ -213,13 +192,11 @@ function tlsToProxy(socket, proxy, timeout) {
     });
   });
 }
-
 function proxyAuthHeader(proxy) {
-  if (!proxy.username && !proxy.password) return '';
+  if (!proxy.username && !proxy.password) {return '';}
   const token = Buffer.from(`${proxy.username}:${proxy.password}`, 'utf8').toString('base64');
   return `Proxy-Authorization: Basic ${token}\r\n`;
 }
-
 function connectHttpProxy(socket, proxy, target, timeout) {
   return new Promise((resolve, reject) => {
     const hostHeader = `${target.host}:${target.port}`;
@@ -230,7 +207,7 @@ function connectHttpProxy(socket, proxy, target, timeout) {
       socket.removeListener('data', onData);
       socket.removeListener('error', onError);
       socket.removeListener('close', onClose);
-      if (timer) clearTimeout(timer);
+      if (timer) {clearTimeout(timer);}
     };
     const fail = (err) => {
       cleanup();
@@ -240,7 +217,7 @@ function connectHttpProxy(socket, proxy, target, timeout) {
       buf = Buffer.concat([buf, chunk]);
       const idx = buf.indexOf('\r\n\r\n');
       if (idx < 0) {
-        if (buf.length > 32 * 1024) fail(new Error('代理响应头过大'));
+        if (buf.length > 32 * 1024) {fail(new Error('代理响应头过大'));}
         return;
       }
       cleanup();
@@ -251,7 +228,7 @@ function connectHttpProxy(socket, proxy, target, timeout) {
         return reject(new Error(`代理 CONNECT 失败：${line}`));
       }
       const rest = buf.slice(idx + 4);
-      if (rest.length) socket.unshift(rest);
+      if (rest.length) {socket.unshift(rest);}
       resolve(socket);
     };
     const onError = (err) => fail(err);
@@ -263,7 +240,6 @@ function connectHttpProxy(socket, proxy, target, timeout) {
     socket.write(req, 'latin1');
   });
 }
-
 function socksAuth(socket, proxy, timeout, done) {
   const user = Buffer.from(proxy.username, 'utf8');
   const pass = Buffer.from(proxy.password, 'utf8');
@@ -272,20 +248,19 @@ function socksAuth(socket, proxy, timeout, done) {
     Buffer.from([pass.length]), pass,
   ]);
   readExact(socket, 2, timeout, (err, head) => {
-    if (err) return done(err);
-    if (head[0] !== 0x01 || head[1] !== 0x00) return done(new Error('SOCKS5 用户名/密码认证失败'));
+    if (err) {return done(err);}
+    if (head[0] !== 0x01 || head[1] !== 0x00) {return done(new Error('SOCKS5 用户名/密码认证失败'));}
     done(null);
   });
   socket.write(packet);
 }
-
 function socksConnect(socket, proxy, target, timeout, done) {
   const methods = proxy.username || proxy.password ? [0x00, 0x02] : [0x00];
   const greeting = Buffer.from([0x05, methods.length, ...methods]);
   readExact(socket, 2, timeout, (err, head) => {
-    if (err) return done(err);
-    if (head[0] !== 0x05) return done(new Error('SOCKS5 代理响应无效'));
-    if (head[1] === 0xff) return done(new Error('SOCKS5 代理不接受任何认证方式'));
+    if (err) {return done(err);}
+    if (head[0] !== 0x05) {return done(new Error('SOCKS5 代理响应无效'));}
+    if (head[1] === 0xff) {return done(new Error('SOCKS5 代理不接受任何认证方式'));}
     const needAuth = head[1] === 0x02;
     const afterAuth = () => {
       const hostBuf = Buffer.from(String(target.host), 'utf8');
@@ -296,26 +271,24 @@ function socksConnect(socket, proxy, target, timeout, done) {
         : Buffer.concat([Buffer.from([hostBuf.length]), hostBuf]);
       const portBuf = Buffer.from([(target.port >> 8) & 0xff, target.port & 0xff]);
       readExact(socket, 4, timeout, (err2, resp) => {
-        if (err2) return done(err2);
-        if (resp[1] !== 0x00) return done(new Error(`SOCKS5 连接目标失败（code ${resp[1]}）`));
+        if (err2) {return done(err2);}
+        if (resp[1] !== 0x00) {return done(new Error(`SOCKS5 连接目标失败（code ${resp[1]}）`));}
         const remaining = resp[3] === 0x01 ? 4 : (resp[3] === 0x04 ? 16 : 1);
-        readExact(socket, remaining + 2, timeout, (err3) => done(err3 || null));
+        readExact(socket, remaining + 2, timeout, (err3, _rest) => done(err3));
       });
       socket.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, atyp]), addr, portBuf]));
     };
-    if (needAuth) socksAuth(socket, proxy, timeout, (err2) => (err2 ? done(err2) : afterAuth()));
-    else afterAuth();
+    if (needAuth) {socksAuth(socket, proxy, timeout, (err2) => (err2 ? done(err2) : afterAuth()));} else {afterAuth();}
   });
   socket.write(greeting);
 }
-
 async function createProxySocket(proxy, target, timeout, signal) {
   const ms = Math.max(3000, Number(timeout) || 15000);
   const socket = await connectTcp(proxy.host, proxy.port, ms, signal);
   let transport = socket;
   try {
     signal?.throwIfAborted();
-    if (proxy.type === 'https') transport = await tlsToProxy(socket, proxy, ms);
+    if (proxy.type === 'https') {transport = await tlsToProxy(socket, proxy, ms);}
     signal?.throwIfAborted();
     if (proxy.type === 'socks5') {
       await new Promise((resolve, reject) => {
@@ -332,17 +305,17 @@ async function createProxySocket(proxy, target, timeout, signal) {
     throw err;
   }
 }
-
 class TunnelAgent extends http.Agent {
   constructor(socket) {
     super({ keepAlive: false, maxSockets: 1 });
     this.tunnelSocket = socket;
   }
-  createConnection(options, cb) {
+  createConnection(_options, cb) {
+    if (!cb) {return this.tunnelSocket;}
     cb(null, this.tunnelSocket);
+    return undefined;
   }
 }
-
 class TlsTunnelAgent extends https.Agent {
   constructor(socket, servername, rejectUnauthorized) {
     super({ keepAlive: false, maxSockets: 1 });
@@ -350,16 +323,17 @@ class TlsTunnelAgent extends https.Agent {
     this.tunnelServername = servername;
     this.tunnelRejectUnauthorized = rejectUnauthorized !== false;
   }
-  createConnection(options, cb) {
+  createConnection(_options, cb) {
     const t = tls.connect({
       socket: this.tunnelSocket,
       servername: this.tunnelServername,
       rejectUnauthorized: this.tunnelRejectUnauthorized,
-    }, () => cb(null, t));
-    t.once('error', (e) => cb(e));
+    }, () => cb?.(null, t));
+    if (!cb) {return t;}
+    t.once('error', (e) => cb(e, t));
+    return undefined;
   }
 }
-
 /**
  * 根据代理类型生成请求方案：
  * - HTTP 目标的 http/https 代理：直接向代理发 absolute-form 请求；
@@ -370,12 +344,10 @@ async function prepareProxyRequest(proxy, url, opts) {
   const u = url instanceof URL ? url : new URL(String(url));
   const port = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
   const timeout = options.timeout || 15000;
-  if (!isProxyEnabled(proxy) || isNoProxy(proxy, u.hostname)) return null;
-
+  if (!isProxyEnabled(proxy) || isNoProxy(proxy, u.hostname)) {return null;}
   const auth = proxy.username || proxy.password
     ? { 'Proxy-Authorization': `Basic ${Buffer.from(`${proxy.username}:${proxy.password}`, 'utf8').toString('base64')}` }
     : {};
-
   if (u.protocol === 'http:' && (proxy.type === 'http' || proxy.type === 'https')) {
     const isHttpsProxy = proxy.type === 'https';
     return {
@@ -390,7 +362,6 @@ async function prepareProxyRequest(proxy, url, opts) {
       agent: undefined,
     };
   }
-
   const socket = await createProxySocket(proxy, { host: u.hostname, port }, timeout, options.signal);
   if (u.protocol === 'https:') {
     return {
@@ -407,13 +378,11 @@ async function prepareProxyRequest(proxy, url, opts) {
     agent: new TunnelAgent(socket),
   };
 }
-
 /** 直连情况下的明确错误包装 */
 function proxyError(err) {
-  const msg = err && err.message ? err.message : String(err);
+  const msg = err && typeof err === 'object' && 'message' in err && err.message ? err.message : String(err);
   return httpError(502, `代理连接失败：${msg}`, 'PROXY_ERROR');
 }
-
 module.exports = {
   defaultProxy,
   normalizeProxy,
