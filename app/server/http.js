@@ -109,7 +109,7 @@ function fetchBuffer(inputUrl, opts) {
         return fail(httpError(400, '仅支持 http / https 地址', 'BAD_URL'));
       }
 
-      const proxy = options.proxy === undefined ? getProxy() : options.proxy;
+      const proxy = options.proxy ?? getProxy();
       const viaProxy = isProxyEnabled(proxy) && !isNoProxy(proxy, u.hostname);
 
       // 首跳及每次重定向在建连前执行出站目标策略校验（直连验证 DNS 解析 IP，经代理验证字面主机名）

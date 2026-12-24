@@ -1751,6 +1751,28 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('出站：空代理选项沿用全局代理和绕过列表', async () => {
+    const { getProxy, setProxy } = require('../app/server/proxy');
+    const { fetchBuffer } = require('../app/server/http');
+    const { once } = require('events');
+    const previous = getProxy();
+    const server = require('http').createServer((req, res) => res.end(req.url));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const port = server.address().port;
+      setProxy(normalizeProxy({ enabled: true, host: '127.0.0.1', port, noProxy: '127.0.0.1' }));
+      const opts = { proxy: null, allowLocal: true };
+      const url = 'http://remote.invalid/feed';
+      assert.strictEqual((await fetchBuffer(url, opts)).buffer.toString(), url);
+      assert.strictEqual((await fetchBuffer(`http://127.0.0.1:${port}/local`, opts)).buffer.toString(), '/local');
+    } finally {
+      setProxy(previous);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   await testAsync('出站：超时后停止解析结果和代理握手的后续操作', async () => {
     const http = require('http');
     const net = require('net');
