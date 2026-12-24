@@ -959,6 +959,11 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.strictEqual(await client.ping(), 'v5.0');
       await assert.rejects(client.getText('/denied'), { code: 'QB_HTTP' });
       assert.strictEqual(logins, 3);
+      const login = '/api/v2/auth/login';
+      const version = '/api/v2/app/version';
+      assert.deepStrictEqual(calls.map(([url]) => url), [
+        login, version, login, version, version, '/denied', login, '/denied',
+      ]);
       assert.strictEqual(sockets.size, 1);
       assert.deepStrictEqual(calls.map(([, cookie]) => cookie), [
         undefined, 'SID=test1', undefined, 'SID=test2', 'SID=test2', 'SID=test2', undefined, 'SID=test3',
