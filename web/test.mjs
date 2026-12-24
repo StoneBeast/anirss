@@ -94,9 +94,20 @@ for (const fixture of [httpProxy, socks]) {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
 }
+let searchFeedCalls = 0
+let searchPageCalls = 0
 const rss = createServer((_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
+  if (url.pathname === '/RSS/Search') {
+    searchFeedCalls++
+    if (url.searchParams.get('searchStr') === 'partial-test') return _req.socket.destroy()
+    if (url.searchParams.get('searchStr') === 'error-test') {
+      res.writeHead(503)
+      return res.end('upstream detail')
+    }
+  }
   if (url.pathname === '/Home/Search') {
+    searchPageCalls++
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     return res.end('<div class="list"><a href="/Home/Bangumi/4059"><div class="an-text" title="星空纪行">星空纪行</div></a></div>')
   }
@@ -175,7 +186,7 @@ try {
     await expect.poll(() => handled.slice()).toEqual([
       { route:'/api/health', status:200 }, { route:'/api/logs', status:401 }
     ])
-    for (const route of ['bases', 'paths', 'downloads', 'qb/status', 'state']) {
+    for (const route of ['bases', 'paths', 'downloads', 'qb/status', 'state', 'search']) {
       const response = await page.request.get(baseUrl + 'api/' + route)
       expect(response.status()).toBe(401)
       expect((await response.json()).code).toBe('AUTH_SETUP_REQUIRED')
@@ -549,6 +560,29 @@ try {
   await expect(subgroupBtn).toContainText('全 12 集')
   await expect(subgroupBtn).toContainText('单集 400 MB–600 MB · 合集 5.0 GB')
   await expect(subgroupBtn).toHaveAttribute('title', /含合集/)
+  if (packaged) {
+    const start = handled.length
+    const searchApi = (q, phase = 'core') => page.request.get(api + 'search', { params:{ baseId:base.id, q, phase } })
+    for (const [q, code] of [[' ', 'EMPTY_QUERY'], ['x'.repeat(61), 'QUERY_TOO_LONG']]) {
+      const response = await searchApi(q)
+      expect(response.status()).toBe(400)
+      expect((await response.json()).code).toBe(code)
+    }
+    const counts = [searchFeedCalls, searchPageCalls]
+    const core = await (await searchApi('cache-test')).json()
+    const full = await (await searchApi('cache-test', 'full')).json()
+    expect(core).toMatchObject({ ok:true, phase:'core', query:'cache-test', baseId:base.id })
+    expect(full).toMatchObject({ ok:true, phase:'full', searchedAt:core.searchedAt, pending:false })
+    expect([searchFeedCalls, searchPageCalls]).toEqual(counts.map(n => n + 1))
+    const partial = await (await searchApi('partial-test')).json()
+    expect(partial).toMatchObject({ ok:true, partial:true })
+    expect(partial.results.length).toBeGreaterThan(0)
+    const failed = await searchApi('error-test')
+    expect(failed.status()).toBe(502)
+    expect(await failed.json()).toEqual({ code:'HTTP_STATUS', error:'服务器内部错误' })
+    await expect.poll(() => handled.slice(start).filter(item => item.route === '/api/search')
+      .map(item => item.status)).toEqual([400, 400, 200, 200, 200, 502])
+  }
   await subgroupBtn.click()
   await expect(page.getByLabel('追番名称')).toHaveValue('星空纪行')
   await expect(page.getByLabel('订阅来源')).toHaveValue(base.id)
