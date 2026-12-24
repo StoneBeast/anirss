@@ -115,6 +115,35 @@ try {
     }
     assert.deepEqual(await selectedPaths(), [pathId])
   }
+  async function checkPathChanges() {
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+    const malformed = { headers, data: Buffer.from('{') }
+    const missing = await client.put('paths/missing', malformed)
+    assert.equal(missing.status(), 404)
+    assert.equal((await missing.json()).code, 'PATH_NOT_FOUND')
+    const linked = 'paths/' + pathId
+    const blocked = await client.delete(linked, malformed)
+    assert.equal(blocked.status(), 409)
+    assert.equal((await blocked.json()).code, 'MEDIA_LIBRARY_IN_USE')
+    const changed = await api(linked, { layout: '${name}' }, 'PUT')
+    assert.equal(changed.path.layout, '${series}')
+    assert.equal(changed.path.isDefault, true)
+    const [edited, removed] = addedPaths
+    const route = 'paths/' + edited.id
+    const invalid = await client.put(route, { headers, data: { root: 'relative' } })
+    assert.equal(invalid.status(), 400)
+    assert.equal((await invalid.json()).code, 'BAD_REQUEST')
+    const result = await api(route, { name: ' Edited ', layout: '' }, 'PUT')
+    assert.deepEqual(result, { ok: true, path: { ...edited, name: 'Edited', layout: '' } })
+    addedPaths[0] = result.path
+    const remove = () => client.delete('paths/' + removed.id, malformed)
+    const response = await remove()
+    assert.equal(response.status(), 200)
+    assert.deepEqual(await response.json(), { ok: true })
+    const repeated = await remove()
+    assert.equal(repeated.status(), 404)
+    assert.equal((await repeated.json()).code, 'PATH_NOT_FOUND')
+  }
   async function checkDefaultDownload() {
     const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
     assert.deepEqual(await api(defaultRoute, { libraryId: pathId }, 'PUT'), { libraryId: pathId })
@@ -243,6 +272,7 @@ try {
       const persisted = (await api('paths')).paths
       for (const added of addedPaths) assert.deepEqual(persisted.find(p => p.id === added.id), added)
       assert.deepEqual(await selectedPaths(), [pathId])
+      await checkPathChanges()
       assert.deepEqual(await api(defaultRoute, { libraryId: '' }, 'PUT'), { libraryId: '' })
       assert.deepEqual(await selectedPaths(), [])
       const { qb, proxy } = await api('state')
@@ -268,6 +298,10 @@ try {
     await run(current, async () => {
       const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
       assert.deepEqual(await selectedPaths(), [])
+      const presets = (await api('paths')).paths
+      assert.deepEqual(presets.find(p => p.id === addedPaths[0].id), addedPaths[0])
+      assert(!presets.some(p => p.id === addedPaths[1].id))
+      assert.equal(presets.find(p => p.id === pathId).layout, '${series}')
       const before = await api('bases')
       for (const [data, code] of [
         [{ name: '', url }, 'EMPTY_BASE_NAME'],

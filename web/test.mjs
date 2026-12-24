@@ -898,6 +898,7 @@ try {
     await expect.poll(() => handled.slice(addPathStart).filter(item => item.route === '/api/paths' && item.status === 201))
       .toHaveLength(2)
   }
+  const editPathStart = handled.length
   const second = paths.filter({hasText:/two|动画二/})
   await second.getByTitle('编辑').click()
   await page.locator('#path-name').fill('动画二')
@@ -919,6 +920,10 @@ try {
   await second.getByTitle('删除').click()
   await button('删除预设').click()
   await expect(second).toHaveCount(0)
+  if (packaged) {
+    await expect.poll(() => handled.slice(editPathStart).filter(item => item.route === '/api/paths/:id')
+      .map(item => item.status)).toEqual([200, 200])
+  }
   await expect(paths.filter({hasText:'one'})).toHaveCount(1)
   const qbPath = paths.filter({hasText:'qB 默认'})
   const defaultStart = handled.length
