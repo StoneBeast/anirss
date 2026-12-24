@@ -209,9 +209,9 @@ async function linkNow(x: ExtraItem) {
         <div class="extra-title-row">
           <h3 class="extra-name">{{ x.name }}</h3>
           <span v-if="x.episodeLabel" class="extra-episode">{{ x.episodeLabel }}</span>
-          <span class="badge" :class="extraDisplay(x).badgeColor">{{ extraDisplay(x).badgeText }}</span>
         </div>
         <div class="extra-status">
+          <span class="badge" :class="extraDisplay(x).badgeColor">{{ extraDisplay(x).badgeText }}</span>
           <div v-if="x.ok && x.qb && extraDisplay(x).pct < 100" class="extra-progress">
             <div class="progress" role="progressbar" aria-label="下载进度" :aria-valuenow="extraDisplay(x).pct">
               <span :style="{ width: extraDisplay(x).pct + '%' }"></span>
@@ -227,7 +227,7 @@ async function linkNow(x: ExtraItem) {
         <details :open="session.expandedExtras.has(x.id)"
           @toggle="rememberDetails(x.id, $event)"
           class="extra-disclosure extra-card-details" :id="'extra-details-' + x.id">
-          <summary :aria-label="x.name + '的详情和操作'">详情 <span v-html="icon('chevron-down', 14)"></span></summary>
+          <summary :aria-label="x.name + '的详情和操作'"><span class="detail-label">详情</span><span class="detail-chevron" v-html="icon('chevron-down', 14)"></span></summary>
           <div class="extra-disclosure-body">
             <dl class="extra-facts">
               <div v-for="[label, value] in extraFacts(x)" :key="label">
@@ -237,7 +237,7 @@ async function linkNow(x: ExtraItem) {
             <div class="extra-actions">
               <button class="btn btn-sm" type="button" :disabled="session.busy" @click="managingSubsId = x.id">
                 <span v-html="icon('upload', 14)"></span>字幕管理
-                <span v-if="x.subs?.length" class="chip">{{ x.subs.length }} 个外挂字幕</span>
+                <span v-if="x.subs?.length" class="subtitle-count" :aria-label="x.subs.length + ' 个外挂字幕'">{{ x.subs.length }}</span>
               </button>
               <button v-if="x.ok" class="btn btn-sm" type="button" :disabled="session.busy" @click="editingHardlink = x">
                 <span v-html="icon('edit', 14)"></span>入库设置
@@ -295,3 +295,44 @@ async function linkNow(x: ExtraItem) {
     </div>
   </dialog>
 </template>
+
+<style scoped>
+.extra-records .extra-card {
+  padding: 16px;
+  box-shadow: none;
+  border-radius: 14px;
+}
+.extra-card:has(details[open]) { border-color: var(--surface-edge); }
+.extra-card .extra-title-row { gap: 6px 10px; padding-inline-end: 76px; min-height: 26px; }
+.extra-name { min-width: 0; font-size: 15px; line-height: 1.5; }
+.extra-episode { font-variant-numeric: tabular-nums; }
+.extra-card .extra-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px;
+}
+.extra-status .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 20px; padding: 4px 9px; }
+.extra-status .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.extra-progress { flex: 1 1 200px; min-width: 0; font-size: 12px; }
+.extra-progress .progress { height: 6px; max-width: 280px; background: var(--panel-2); }
+.extra-hl > span:first-child, .detail-chevron { display: inline-flex; }
+.extra-status .sub-error { width: 100%; margin: 0; overflow-wrap: anywhere; }
+.extra-card-details > summary { inset: 12px 12px auto auto; gap: 4px; min-height: 32px; border-radius: 8px; }
+.extra-card-details[open] > summary { color: var(--accent); background: var(--accent-soft); }
+.extra-card-details[open] .detail-chevron { transform: rotate(180deg); }
+.extra-card-details .extra-facts {
+  background: color-mix(in srgb, var(--panel-2) 60%, var(--panel));
+  padding: 12px 14px; border-radius: 10px; gap: 12px 18px;
+}
+.extra-facts dd { margin-top: 3px; line-height: 1.5; }
+.extra-actions .btn { min-height: 34px; border-radius: 9px; }
+.subtitle-count { font-variant-numeric: tabular-nums; color: var(--accent); }
+.extra-danger-actions { justify-content: flex-end; border-top: 1px solid var(--line-soft); padding-top: 10px; margin-top: 12px; }
+.extra-danger-actions .btn-danger { background: transparent; color: var(--red); border-color: transparent; }
+.extra-danger-actions .btn-danger:hover { background: color-mix(in srgb, var(--red) 10%, transparent); }
+@media (max-width: 640px) {
+  .extra-records .extra-card { padding: 12px; }
+  .extra-card-details > summary { inset: 9px 7px auto auto; }
+  .extra-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); }
+  .extra-actions .btn { min-height: 40px; justify-content: center; }
+  .extra-status .extra-progress { flex-basis: 100%; order: 1; }
+}
+</style>

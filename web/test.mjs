@@ -1301,6 +1301,16 @@ try {
   const details = page.locator('.extra-card-details').first()
   await details.locator('summary').first().click()
   await expect(details).toHaveJSProperty('open', true)
+  const cardViewport = page.viewportSize()
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => page.locator('.extra-card').evaluateAll(cards =>
+      cards.every(card => card.scrollWidth <= card.clientWidth &&
+        card.querySelector('h3').getBoundingClientRect().right <= card.querySelector('summary').getBoundingClientRect().left)
+    )).toBe(true)
+    if (process.env.EXTRA_SCREENSHOTS) await page.locator('.extra-records').screenshot({path: join(process.env.EXTRA_SCREENSHOTS, 'cards-' + width + '.png')})
+  }
+  await page.setViewportSize(cardViewport)
   await revisitExtras()
   await expect(details).toHaveJSProperty('open', true)
   await details.locator('summary').first().click()
