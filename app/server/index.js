@@ -298,6 +298,39 @@ function updateBase(base, body) {
   return { ok: true, base, affected };
 }
 
+function findPath(id) {
+  const item = engine.data.paths.find((p) => p.id === id);
+  if (!item) throw httpError(404, '媒体库预设不存在', 'PATH_NOT_FOUND');
+  return item;
+}
+
+function updatePath(item, body) {
+  const { id } = item;
+  const norm = normalizePathBody(body, item);
+  if (norm.layout !== item.layout || norm.root !== item.root) {
+    for (const sub of engine.data.subs.filter((s) => s.libraryId === id && !s.savePath)) {
+      try {
+        resolveSubscriptionDownload(norm, sub);
+      } catch (error) {
+        throw badRequest(`追番「${sub.name}」无法使用修改后的下载目录。${error.message}`);
+      }
+    }
+  }
+  Object.assign(item, norm);
+  delete item.path;
+  store.save();
+  return item;
+}
+
+function deletePath(item) {
+  const { id } = item;
+  if (item.root && engine.data.subs.some((sub) => sub.libraryId === id)) {
+    throw httpError(409, '还有追番正在使用这个媒体库，请先调整相关追番的设置', 'MEDIA_LIBRARY_IN_USE');
+  }
+  engine.data.paths = engine.data.paths.filter((p) => p.id !== id);
+  store.save();
+}
+
 function createPath(body) {
   const norm = normalizePathBody(body, null);
   const item = { id: uid('p_'), ...norm, isDefault: false, createdAt: nowMs() };
@@ -684,31 +717,12 @@ async function handleApi(req, res, pathname, query, ctx) {
   const pathMatch = pathname.match(/^\/api\/paths\/([^/]+)$/);
   if (pathMatch) {
     const id = pathMatch[1];
-    const item = engine.data.paths.find((p) => p.id === id);
-    if (!item) throw httpError(404, '媒体库预设不存在', 'PATH_NOT_FOUND');
+    const item = findPath(id);
     if (method === 'PUT') {
-      const body = await readJson(req);
-      const norm = normalizePathBody(body, item);
-      if (norm.layout !== item.layout || norm.root !== item.root) {
-        for (const sub of engine.data.subs.filter((s) => s.libraryId === id && !s.savePath)) {
-          try {
-            resolveSubscriptionDownload(norm, sub);
-          } catch (error) {
-            throw badRequest(`追番「${sub.name}」无法使用修改后的下载目录。${error.message}`);
-          }
-        }
-      }
-      Object.assign(item, norm);
-      delete item.path;
-      store.save();
-      return sendJson(res, 200, { ok: true, path: item });
+      return sendJson(res, 200, { ok: true, path: updatePath(item, await readJson(req)) });
     }
     if (method === 'DELETE') {
-      if (item.root && engine.data.subs.some((sub) => sub.libraryId === id)) {
-        throw httpError(409, '还有追番正在使用这个媒体库，请先调整相关追番的设置', 'MEDIA_LIBRARY_IN_USE');
-      }
-      engine.data.paths = engine.data.paths.filter((p) => p.id !== id);
-      store.save();
+      deletePath(item);
       return sendJson(res, 200, { ok: true });
     }
   }
@@ -976,6 +990,9 @@ async function start() {
       findBase,
       updateBase,
       deleteBase,
+      findPath,
+      updatePath,
+      deletePath,
       createPath,
       setDefaultDownload,
       readPaths: () => engine.data.paths,

@@ -103,9 +103,10 @@ export async function createDispatcher<C>(context: Context<C>) {
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
-      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/bases\/[^/]+$/.test(pathname)) {
+      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths)\/[^/]+$/.test(pathname)) {
         // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
-        routePath = '/api/bases/' + encodeURIComponent(pathname.slice('/api/bases/'.length));
+        const start = pathname.lastIndexOf('/') + 1;
+        routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
       } else if (!host.routes.has(`${req.method} ${pathname}`)) return false;
       const originalUrl = req.url ?? '/';
       host.requests.set(req, { source, originalUrl });

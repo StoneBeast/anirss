@@ -140,6 +140,9 @@ async function verifyListeners(context, headers, csrfToken) {
   const ids = [];
   const dispatcher = await createDispatcher({
     ...context,
+    findPath(id) { return { id }; },
+    updatePath(item) { ids.push(item.id); return item; },
+    deletePath(item) { deleted.push(item.id); },
     findBase(id) { ids.push(id); return { id }; },
     deleteBase(base) { deleted.push(base.id); },
     updateBase(base) { return { ok: true, base, affected: 0 }; },
@@ -194,6 +197,13 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.deepStrictEqual(deleted, []);
     assert.strictEqual(await request(host, '/gateway/api/bases/a%252Fb', 'DELETE', write), 200);
     assert.deepStrictEqual(deleted, ['a%2Fb']);
+    for (const method of ['PUT', 'DELETE']) {
+      assert.strictEqual(await request(host, '/api/paths/a', method, headers), 403);
+      assert.strictEqual(await request(host, '/api/paths/a%2Fb', method, write), 404);
+      assert.strictEqual(await request(host, '/gateway/api/paths/a%252Fb%3F', method, write), 200);
+    }
+    assert.strictEqual(ids.at(-1), 'a%2Fb?');
+    assert.deepStrictEqual(deleted, ['a%2Fb', 'a%2Fb?']);
     seen.length = 0;
     const prefixed = '/gateway/api/logs?a=1&a=2';
     assert.strictEqual(await request(host, prefixed), 200);
