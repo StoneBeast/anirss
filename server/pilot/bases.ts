@@ -11,11 +11,22 @@ export interface BaseQueries {
   readJson(stream: Readable): Promise<JsonObject>;
   createBase(input: JsonObject): Base;
   findBase(id: string): Base;
+  deleteBase(base: Base): void;
   updateBase(base: Base, input: JsonObject): { ok: true; base: Base; affected: number };
 }
 
 export function registerBases(routes: FastifyInstance, context: BaseQueries) {
   routes.get('/api/bases', async () => ({ bases: context.readBases() }));
+  routes.register(async (deletes) => {
+    // 删除不读取正文，避免无效 JSON 改变旧接口的结果。
+    deletes.removeAllContentTypeParsers();
+    deletes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
+    deletes.delete<{ Params: { id: string } }>('/api/bases/:id', async ({ params }) => {
+      context.requireCustomBases();
+      context.deleteBase(context.findBase(params.id));
+      return { ok: true };
+    });
+  });
   routes.register(async (writes) => {
     writes.removeAllContentTypeParsers();
     writes.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));

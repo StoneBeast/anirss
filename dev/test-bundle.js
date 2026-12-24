@@ -136,10 +136,12 @@ async function verifyListeners(context, headers, csrfToken) {
   const { once } = require('node:events');
   const { createDispatcher } = require('./api.bundle.js');
   const seen = [];
+  const deleted = [];
   const ids = [];
   const dispatcher = await createDispatcher({
     ...context,
     findBase(id) { ids.push(id); return { id }; },
+    deleteBase(base) { deleted.push(base.id); },
     updateBase(base) { return { ok: true, base, affected: 0 }; },
     resolveContext(req, source) {
       const ctx = context.auth.resolveContext(req, source);
@@ -185,8 +187,13 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.deepStrictEqual(ids, ['b_1', 'a%2Fb', 'a?#b', '站点', 'x'.repeat(120)]);
     for (const path of ['/api/bases/', '/api/bases/a/', '/api/bases/a%2Fb']) {
       assert.strictEqual(await request(host, path, 'PUT', write), 404);
+      assert.strictEqual(await request(host, path, 'DELETE', write), 404);
     }
-    assert.strictEqual(await request(host, '/api/bases/a', 'DELETE', write), 404);
+    assert.strictEqual(await request(host, '/api/bases/a', 'PATCH', write), 404);
+    assert.strictEqual(await request(host, '/api/bases/a', 'DELETE', headers), 403);
+    assert.deepStrictEqual(deleted, []);
+    assert.strictEqual(await request(host, '/gateway/api/bases/a%252Fb', 'DELETE', write), 200);
+    assert.deepStrictEqual(deleted, ['a%2Fb']);
     seen.length = 0;
     const prefixed = '/gateway/api/logs?a=1&a=2';
     assert.strictEqual(await request(host, prefixed), 200);

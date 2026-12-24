@@ -264,6 +264,17 @@ function findBase(id) {
   return base;
 }
 
+function deleteBase(base) {
+  const { id } = base;
+  const used = engine.data.subs.filter((s) => s.baseId === id).length;
+  if (used > 0) {
+    throw httpError(409, `有 ${used} 个追番正在使用该站点，请先修改或删除这些追番`, 'BASE_IN_USE');
+  }
+  engine.data.bases = engine.data.bases.filter((b) => b.id !== id);
+  store.save();
+  engine.log('info', `删除站点「${base.name}」`);
+}
+
 function updateBase(base, body) {
   const id = base.id;
   const norm = normalizeBaseBody(body, base);
@@ -636,13 +647,7 @@ async function handleApi(req, res, pathname, query, ctx) {
       return sendJson(res, 200, updateBase(base, await readJson(req)));
     }
     if (method === 'DELETE') {
-      const used = engine.data.subs.filter((s) => s.baseId === id).length;
-      if (used > 0) {
-        throw httpError(409, `有 ${used} 个追番正在使用该站点，请先修改或删除这些追番`, 'BASE_IN_USE');
-      }
-      engine.data.bases = engine.data.bases.filter((b) => b.id !== id);
-      store.save();
-      engine.log('info', `删除站点「${base.name}」`);
+      deleteBase(base);
       return sendJson(res, 200, { ok: true });
     }
   }
@@ -964,6 +969,7 @@ async function start() {
       createBase,
       findBase,
       updateBase,
+      deleteBase,
       readPaths: () => engine.data.paths,
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),

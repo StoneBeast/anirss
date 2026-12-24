@@ -43,7 +43,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   }).withTypeProvider<TypeBoxTypeProvider>();
   // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
   api.addHook('onRoute', ({ method, url }) => {
-    if (method === 'GET' || method === 'POST' || method === 'PUT') host?.routes.add(`${method} ${url}`);
+    if (method === 'GET' || method === 'POST' || method === 'PUT' || method === 'DELETE') host?.routes.add(`${method} ${url}`);
   });
   api.addHook('onRequest', async ({ raw }, reply) => {
     const incoming = host?.requests.get(raw);
@@ -103,7 +103,7 @@ export async function createDispatcher<C>(context: Context<C>) {
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
-      if (req.method === 'PUT' && /^\/api\/bases\/[^/]+$/.test(pathname)) {
+      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/bases\/[^/]+$/.test(pathname)) {
         // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
         routePath = '/api/bases/' + encodeURIComponent(pathname.slice('/api/bases/'.length));
       } else if (!host.routes.has(`${req.method} ${pathname}`)) return false;
