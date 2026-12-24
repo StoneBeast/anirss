@@ -175,6 +175,7 @@ async function verifyListeners(context, headers, csrfToken) {
   const deleted = [];
   const ids = [];
   const subPreviewErrors = [];
+  const cacheReads = [];
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
@@ -190,6 +191,11 @@ async function verifyListeners(context, headers, csrfToken) {
       return { ...subPreview, sub: { id } };
     },
     logSubPreviewFailure: (message) => subPreviewErrors.push(message),
+    getCachedItems(id) {
+      cacheReads.push(id);
+      this.findSub(id);
+      return { cached: false, at: 0, feedTitle: '', items: [] };
+    },
     resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
     toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
@@ -261,6 +267,20 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/subs', 'POST', headers), 403);
     assert.strictEqual(await request(host, '/api/subs', 'POST', write), 201);
     const subsUrl = `${write.Origin}/api/subs`;
+    assert.strictEqual(await request(host, '/api/subs/a/items', 'GET', {}), 401);
+    for (const method of ['HEAD', 'POST']) {
+      assert.strictEqual(await request(host, '/api/subs/a/items', method, write), 404);
+    }
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/items'), 404);
+    assert.strictEqual(await request(host, '/api/subs/a/items/'), 404);
+    assert.deepStrictEqual(cacheReads, []);
+    const emptyCache = await fetch(`${write.Origin}/gateway/api/subs/a%252Fb%3F/items?limit=1`, { headers });
+    assert.strictEqual(emptyCache.status, 200);
+    assert.deepStrictEqual(await emptyCache.json(), { cached: false, at: 0, feedTitle: '', items: [] });
+    assert.deepStrictEqual(cacheReads, ['a%2Fb?']);
+    const missingCache = await fetch(`${subsUrl}/missing/items`, { headers });
+    assert.strictEqual(missingCache.status, 404);
+    assert.strictEqual((await missingCache.json()).code, 'SUB_NOT_FOUND');
     const created = await fetch(subsUrl, { method: 'POST', headers: write, body: '{"enabled":false}' });
     assert.strictEqual(created.status, 201);
     assert.deepStrictEqual(await created.json(), { sub: { enabled: false }, check: null, warning: '首次检查失败' });

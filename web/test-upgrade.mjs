@@ -246,13 +246,17 @@ try {
     if (!rollback) {
       assert.deepEqual(await publicSubs(), baselineSubs)
       const path = 'subs/' + subId
-      assert.equal((await api(path + '/items')).cached, false)
+      assert.deepEqual(await api(path + '/items'), { cached:false, at:0, feedTitle:'', items:[] })
       const preview = await api(path + '/preview', {})
       assert.equal(preview.sub.id, subId)
       assert.equal(preview.newCount, 0)
       assert.equal(preview.items[0].seen, true)
       const cached = await api(path + '/items')
       assert.equal(cached.cached, true)
+      assert.equal(cached.total, 1)
+      assert.equal(cached.truncated, false)
+      assert.equal(cached.feedTitle, preview.feedTitle)
+      assert(cached.at > 0)
       assert.deepEqual(cached.items, preview.items)
       assert.deepEqual(await seenKeys(), originalKeys)
     }

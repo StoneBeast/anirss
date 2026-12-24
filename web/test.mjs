@@ -388,6 +388,25 @@ try {
   await expect(page.locator('.preview-box .preview-row')).toHaveCount(0)
   await page.getByLabel('启用自动检查').uncheck()
   {
+    const headers = { 'X-CSRF-Token':csrfToken }
+    const created = await page.request.post(api + 'subs', {
+      headers, data:{ name:'缓存截断测试', url:base.url + '/preview-many', enabled:false, fetchMeta:false }
+    })
+    expect(created.status()).toBe(201)
+    const path = api + 'subs/' + (await created.json()).sub.id
+    const preview = await page.request.post(path + '/preview', { headers })
+    expect(preview.status()).toBe(200)
+    const start = handled.length
+    const response = await page.request.get(path + '/items?limit=1')
+    expect(response.status()).toBe(200)
+    const cached = await response.json()
+    expect(cached).toMatchObject({ cached:true, feedTitle:'Many', total:151, truncated:true })
+    expect(cached.items).toHaveLength(150)
+    expect(cached.items).toEqual((await preview.json()).items)
+    if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id/items', status:200 })
+    expect((await page.request.delete(path, { headers })).status()).toBe(200)
+  }
+  {
     const start = handled.length
     await page.getByText('创建追番').click()
     if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs', status:201 })

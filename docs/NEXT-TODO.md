@@ -103,6 +103,8 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 追番缓存读取 2.0.52 · Fastify 接管 `GET /api/subs/:id/items`。独立包覆盖匿名拒绝且不读缓存、路径与方法匹配、网关 ID、缺失订阅和空缓存。源码及解包 Chrome 直接请求接口，确认 151 条模拟 RSS 保留完整总数、标记截断，前 150 条与预览一致。
+- Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.52 --upgrade-from ../dist/anirss-next-2.0.51.fpk`。升级及重启演练覆盖首次预览前的空缓存和预览后未截断的缓存。未做真机安装。
 - [x] Next 已保存追番预览 2.0.51 · SUB-012 的 `POST /api/subs/:id/preview` 由 Fastify 处理。独立包覆盖 CSRF、网关 ID、忽略正文、缺失订阅和 502 脱敏。解包 Chrome 确认两条中仅一条匹配，仍可查看未匹配条目。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.51 --upgrade-from ../dist/anirss-next-2.0.50.fpk`。两版 FPK 解包复跑 `web/test-upgrade.mjs`，确认升级后首次预览填充缓存、已见记录保留、重启验证通过。使用模拟 RSS，未做真机安装。
 - [x] Next 追番重置 2.0.50 · Fastify 接管 `POST /api/subs/:id/reset`。独立包验证 CSRF、订阅不存在、忽略非法正文和网关 ID。SUB-015 编辑表单仍使用 resetSeen，另对独立接口验证清空已见、解除去重、保留下载历史和其他追番的已见数量。

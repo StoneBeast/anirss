@@ -10,6 +10,9 @@ interface PublicSub {
 
 export interface SubQueries {
   readPublicSubs(): readonly PublicSub[];
+  getCachedItems(id: string):
+    | { cached: false; at: 0; feedTitle: ''; items: [] }
+    | { cached: true; at: number; feedTitle: string; items: readonly unknown[]; total: number; truncated: boolean };
   readJson(stream: Readable): Promise<JsonObject>;
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
   findSub(id: string): { enabled?: boolean };
@@ -23,6 +26,7 @@ export interface SubQueries {
 
 export function registerSubs(routes: FastifyInstance, context: SubQueries) {
   routes.get('/api/subs', async () => ({ subs: context.readPublicSubs() }));
+  routes.get<{ Params: SubParams }>('/api/subs/:id/items', async ({ params }) => context.getCachedItems(params.id));
   routes.register(async (writes) => {
     writes.removeAllContentTypeParsers();
     writes.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
