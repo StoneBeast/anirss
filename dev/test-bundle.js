@@ -182,6 +182,7 @@ async function verifyListeners(context, headers, csrfToken) {
       ids.push(id);
       return { enabled: id !== 'paused' };
     },
+    resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
     toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
     deleteSub(id) { deleted.push(id); },
@@ -261,6 +262,18 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/subs/a/toggle', 'POST', headers), 403);
     assert.strictEqual(await request(host, '/api/subs/a/toggle', 'GET', headers), 404);
     assert.strictEqual(await request(host, '/api/subs/a%2Fb/toggle', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/subs/missing/reset', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs/a/reset', 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/reset', 'POST', write), 404);
+    const reset = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/reset`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    const absent = await reset('missing');
+    assert.strictEqual(absent.status, 404);
+    assert.strictEqual((await absent.json()).code, 'SUB_NOT_FOUND');
+    const cleared = await reset('a%252Fb%3F');
+    assert.strictEqual(cleared.status, 200);
+    assert.deepStrictEqual(await cleared.json(), { ok: true, sub: { id: 'a%2Fb?', seenCount: 0, clearedRecords: 2 } });
     const toggle = (id, body) => fetch(`${subsUrl}/${id}/toggle`, { method: 'POST', headers: write, body });
     assert.strictEqual((await toggle('missing', '{')).status, 404);
     assert.strictEqual((await toggle('a', '{')).status, 400);

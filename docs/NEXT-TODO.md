@@ -103,6 +103,8 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 追番重置 2.0.50 · Fastify 接管 `POST /api/subs/:id/reset`。独立包验证 CSRF、订阅不存在、忽略非法正文和网关 ID。SUB-015 编辑表单仍使用 resetSeen，另对独立接口验证清空已见、解除去重、保留下载历史和其他追番的已见数量。
+- Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:ui`（6/6）和 web 下 `npm test`、`npm run build:next -- --version 2.0.50 --upgrade-from ../dist/anirss-next-2.0.49.fpk`。解包 Chrome 确认新路由命中。两版 FPK 解包后复跑 `web/test-upgrade.mjs`，确认升级保留已见记录，重置后落盘且重启仍为空。未做真机安装。
 - [x] Next 追番启停 2.0.49 · SUB-001 的 `POST /api/subs/:id/toggle` 由 Fastify 处理。独立包覆盖 CSRF、查找优先于解析、非法 JSON、显式启停、默认反转和网关 ID。解包 Chrome 确认两次启停均经过新路由，刷新后状态保留。
 - Windows / Node 24.22.2 通过根目录 `npm run lint`、`npm test`、`npm run test:ui`（6/6）、`npm run test:bundle` 和 web 下 `npm test`、`npm run build:next -- --version 2.0.49`。以 `5e3ba68` 源码组装的后端和新包解包服务运行 `web/test-upgrade.mjs`，升级、重启后会话、媒体库、追番和已读记录保留。未使用历史 2.0.48 FPK，未做真机安装。
 - [x] Next 订阅增删改 2.0.48 · [订阅路由](../server/pilot/subs.ts) 复用引擎和 JSON 解析器。独立包测试覆盖 CSRF、网关 ID、模拟首次检查警告和不存在的订阅优先于非法正文报错。

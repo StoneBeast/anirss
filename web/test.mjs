@@ -892,6 +892,25 @@ try {
   await expect(page.getByText(/检查完成，新增 .*提交 1 条/)).toBeVisible()
   expect(submitted).toHaveLength(3)
   await button('关闭检查提示').click()
+  // 编辑表单使用 resetSeen，单独验证独立 reset 接口。
+  {
+    const start = handled.length
+    const before = await state()
+    expect(before.subs.find(s => s.id === target.id).seenCount).toBeGreaterThan(0)
+    const token = (await (await page.request.get(api + 'auth/status')).json()).csrfToken
+    const response = await page.request.post(api + 'subs/' + target.id + '/reset', {
+      headers:{ 'X-CSRF-Token':token, 'Content-Type':'application/json' }, data:'{'
+    })
+    expect(response.status()).toBe(200)
+    const result = await response.json()
+    expect(result).toMatchObject({ ok:true, sub:{ id:target.id, seenCount:0 } })
+    expect(result.sub.clearedRecords).toBeGreaterThan(0)
+    const after = await state()
+    expect(after.subs.find(s => s.id === target.id).seenCount).toBe(0)
+    expect(after.subs.find(s => s.id === other.id).seenCount).toBe(before.subs.find(s => s.id === other.id).seenCount)
+    expect(after.downloads.map(d => d.id)).toEqual(before.downloads.map(d => d.id))
+    if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id/reset', status:200 })
+  }
   await page.getByRole('link', {name:'设置'}).click()
   const failureStart = handled.length
   await connForm.getByLabel('清除已保存密码').check()

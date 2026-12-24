@@ -374,6 +374,11 @@ try {
       const repeated = await remove()
       assert.equal(repeated.status(), 404)
       assert.equal((await repeated.json()).code, 'BASE_NOT_FOUND')
+      assert.deepEqual(await seenKeys(), originalKeys)
+      const reset = await api('subs/' + subId + '/reset', {})
+      assert.equal(reset.ok, true)
+      assert.equal(reset.sub.seenCount, 0)
+      await expect.poll(seenKeys).toEqual([])
     })
     await run(current, async () => {
       assert.equal((await api('bases')).bases.some(base => base.id === removedId), false)
@@ -384,6 +389,7 @@ try {
       assert.equal(linked.needsSeed, true)
       assert.equal(linked.lastCheck, null)
       assert.equal(subs.find(item => item.id === subId).url, url)
+      assert.equal((await api('subs')).subs.find(item => item.id === subId).seenCount, 0)
     })
   }
   if (rollback) {

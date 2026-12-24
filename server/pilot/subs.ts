@@ -12,6 +12,7 @@ export interface SubQueries {
   readJson(stream: Readable): Promise<JsonObject>;
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
   findSub(id: string): { enabled?: boolean };
+  resetSub(id: string): PublicSub & { clearedRecords: number };
   toggleSub(id: string, enabled: boolean): PublicSub;
   updateSub(id: string, input: JsonObject): PublicSub;
   deleteSub(id: string): void;
@@ -40,10 +41,14 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       onRequest: async (request) => { context.findSub(request.params.id); },
     }, async (request) => ({ ok: true, sub: context.updateSub(request.params.id, request.body ?? {}) }));
   });
-  routes.register(async (deletes) => {
-    deletes.removeAllContentTypeParsers();
-    deletes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    deletes.delete<{ Params: SubParams }>('/api/subs/:id', async ({ params }) => {
+  routes.register(async (withoutBody) => {
+    withoutBody.removeAllContentTypeParsers();
+    withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
+    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/reset', async ({ params }) => {
+      context.findSub(params.id);
+      return { ok: true, sub: context.resetSub(params.id) };
+    });
+    withoutBody.delete<{ Params: SubParams }>('/api/subs/:id', async ({ params }) => {
       context.findSub(params.id);
       context.deleteSub(params.id);
       return { ok: true };
