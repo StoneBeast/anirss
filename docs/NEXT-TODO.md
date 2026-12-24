@@ -96,8 +96,11 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 站点删除 · `b80be11` 接管 `DELETE /api/bases/:id`，沿用原有删除逻辑和单段 ID 解码规则。`982b193` 验证 Fastify 实际分发、默认禁写、引用冲突、忽略无效正文、重复删除与重启持久化。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.37 --upgrade-from ../dist/anirss-next-2.0.36.fpk`，升级、重启和 Chrome 回归通过。对照包从 `cc24338` 重建。9 组请求覆盖 CSRF、编码路径、长 ID、删除及重复删除，状态码、Content-Type、Cache-Control 和 JSON 一致。下一步迁移 `PUT /api/paths/default-download`。
+
 - [x] Next 站点修改 · `7aaf793` 接管 `PUT /api/bases/:id`，宿主只转发单段 ID 并重新编码参数，避免二次解码。`4e69a84` 验证禁写和站点查找先于正文解析、改名不影响追番、改地址后相对路径同步与重启持久化。
-- 在 `web` 执行 `npm run build:next -- --version 2.0.36 --upgrade-from ../dist/anirss-next-2.0.35.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 11 组开发模式请求，覆盖编码斜杠、长 ID、非法输入和更新，状态码、Content-Type、Cache-Control 及 JSON 一致。下一步迁移 `DELETE /api/bases/:id`。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.36 --upgrade-from ../dist/anirss-next-2.0.35.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 11 组开发模式请求，覆盖编码斜杠、长 ID、非法输入和更新，状态码、Content-Type、Cache-Control 及 JSON 一致。
 
 - [x] Next 站点新增 · `00f0f98` 接管 `POST /api/bases`，`95ca246` 验证默认禁写先于 JSON 解析、开发模式地址校验、201 响应、重启持久化和 Fastify 分发。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.35 --upgrade-from ../dist/anirss-next-2.0.34.fpk`，升级、重启和 Chrome 回归通过。两包另对照 9 组开发模式请求，覆盖空正文、非法 JSON、名称和地址校验、备注截断与创建。核对动态 ID 和时间戳后，其余响应字段、状态码及关键响应头一致。
