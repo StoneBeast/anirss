@@ -93,6 +93,9 @@ try {
     const denied = await client.put('bases/missing', { headers, data: Buffer.from('{') })
     assert.equal(denied.status(), 403)
     assert.equal((await denied.json()).code, 'BASES_BUILTIN')
+    const deletion = await client.delete('bases/missing', { headers, data: Buffer.from('{') })
+    assert.equal(deletion.status(), 403)
+    assert.equal((await deletion.json()).code, 'BASES_BUILTIN')
     assert.deepEqual(await api('bases'), before)
   }
   async function seenKeys() {
@@ -208,7 +211,7 @@ try {
   })
   if (!rollback) {
     env.ANIRSS_DEV_ALLOW_CUSTOM_BASES = '1'
-    let created, linkedId
+    let created, linkedId, removedId
     await run(current, async () => {
       const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': (await api('auth/status')).csrfToken }
       const before = await api('bases')
@@ -252,8 +255,21 @@ try {
       assert.equal(changed.affected, 1)
       created = { ...renamed.base, url: url + '/new' }
       assert.deepEqual(changed.base, created)
+      const blocked = await client.delete(route, { headers })
+      assert.equal(blocked.status(), 409)
+      assert.equal((await blocked.json()).code, 'BASE_IN_USE')
+      const spare = await api('bases', { name: 'Temporary', url: url + '/temporary' })
+      removedId = spare.base.id
+      const remove = () => client.delete('bases/' + removedId, { headers, data: Buffer.from('{') })
+      const removed = await remove()
+      assert.equal(removed.status(), 200)
+      assert.deepEqual(await removed.json(), { ok: true })
+      const repeated = await remove()
+      assert.equal(repeated.status(), 404)
+      assert.equal((await repeated.json()).code, 'BASE_NOT_FOUND')
     })
     await run(current, async () => {
+      assert.equal((await api('bases')).bases.some(base => base.id === removedId), false)
       assert.deepEqual((await api('bases')).bases.filter(base => base.id === created.id), [created])
       const { subs } = JSON.parse(await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8'))
       const linked = subs.find(item => item.id === linkedId)

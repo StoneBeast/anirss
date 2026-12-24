@@ -302,6 +302,11 @@ try {
   expect(await updated.json()).toEqual({ ok: true, base: { ...base, note: 'local' }, affected: 0 })
   if (packaged) {
     await expect.poll(() => handled.slice(baseStart)).toContainEqual({ route:'/api/bases/:id', status:200 })
+    const deletionStart = handled.length
+    const missing = await page.request.delete(api + 'bases/missing', { headers:{ 'X-CSRF-Token':csrfToken } })
+    expect(missing.status()).toBe(404)
+    expect((await missing.json()).code).toBe('BASE_NOT_FOUND')
+    await expect.poll(() => handled.slice(deletionStart)).toContainEqual({ route:'/api/bases/:id', status:404 })
   }
   await page.reload()
   await page.locator('.page-actions').getByText('新增追番').click()
