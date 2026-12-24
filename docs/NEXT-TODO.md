@@ -103,6 +103,9 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 订阅增删改 2.0.48 · [订阅路由](../server/pilot/subs.ts) 复用引擎和 JSON 解析器。独立包测试覆盖 CSRF、网关 ID、模拟首次检查警告和不存在的订阅优先于非法正文报错。
+- 根目录 `npm run lint`、`npm test`、`npm run test:bundle` 和 web 下 `npm run build:next -- --version 2.0.48` 通过。解包 Chrome 测试确认三条写路由由 Fastify 处理，编辑与删除后重载核对。用 `b657869` 和当前源码分别组装服务，`web/test-upgrade.mjs` 验证升级和重启后会话、媒体库、追番及已读记录保留。未使用历史 2.0.47 FPK，未做真机安装。
+
 - [x] Next 代理作用范围 2.0.47 · `baf26f6` 在 TS 代理模块统一处理范围，`f1c5703` 在手写 JS 引擎、字幕和更新检查中标明业务类别。`b1b06d0` 增加 Next 选项，`0369643` 验证保存回读、还原、RSS 直连与代理及地址绕过。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.47 --upgrade-from ../dist/anirss-next-2.0.46.fpk`，旧配置默认全选，部分选择重启后保留。使用本地模拟代理，未连接外部站点。
 

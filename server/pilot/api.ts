@@ -1,6 +1,7 @@
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
+import { registerSubs, type SubQueries } from './subs';
 import { registerPaths, type PathQueries } from './paths';
 import { registerBases, type BaseQueries } from './bases';
 import { registerPreview, type PreviewQueries } from './preview';
@@ -14,13 +15,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, UpdateQueries {
+interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
   app: string;
   version: string;
   socket: boolean;
   port: number | null;
   readState(ifNoneMatch: string | undefined, gzip: boolean): { etag: string; body: Buffer | null };
-  readPublicSubs(): readonly { id: string; name: string; enabled: boolean; seenCount: number; now: number }[];
   readLogs(): readonly unknown[];
 }
 
@@ -87,7 +87,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
       if (gzip) reply.header('Content-Encoding', 'gzip');
       return reply.type('application/json; charset=utf-8').send(body);
     });
-    routes.get('/api/subs', async () => ({ subs: context.readPublicSubs() }));
+    registerSubs(routes, context);
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     registerBases(routes, context);
     registerPaths(routes, context);
@@ -109,7 +109,7 @@ export async function createDispatcher<C>(context: Context<C>) {
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
-      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths)\/[^/]+$/.test(pathname)) {
+      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths|subs)\/[^/]+$/.test(pathname)) {
         // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
         const start = pathname.lastIndexOf('/') + 1;
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));

@@ -176,6 +176,13 @@ async function verifyListeners(context, headers, csrfToken) {
   const ids = [];
   const dispatcher = await createDispatcher({
     ...context,
+    async createSub(body) { return { sub: body, check: null, warning: '首次检查失败' }; },
+    findSub(id) {
+      if (id === 'missing') throw Object.assign(new Error('追番不存在'), { statusCode: 404, status: 404, code: 'SUB_NOT_FOUND' });
+      ids.push(id);
+    },
+    updateSub(id, body) { return { id, ...body }; },
+    deleteSub(id) { deleted.push(id); },
     findPath(id) { return { id }; },
     updatePath(item) { ids.push(item.id); return item; },
     deletePath(item) { deleted.push(item.id); },
@@ -240,6 +247,23 @@ async function verifyListeners(context, headers, csrfToken) {
     }
     assert.strictEqual(ids.at(-1), 'a%2Fb?');
     assert.deepStrictEqual(deleted, ['a%2Fb', 'a%2Fb?']);
+    assert.strictEqual(await request(host, '/api/subs', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs', 'POST', write), 201);
+    const subsUrl = `${write.Origin}/api/subs`;
+    const created = await fetch(subsUrl, { method: 'POST', headers: write, body: '{"enabled":false}' });
+    assert.strictEqual(created.status, 201);
+    assert.deepStrictEqual(await created.json(), { sub: { enabled: false }, check: null, warning: '首次检查失败' });
+    const missing = await fetch(`${subsUrl}/missing`, { method: 'PUT', headers: write, body: '{' });
+    assert.strictEqual(missing.status, 404);
+    assert.strictEqual((await missing.json()).code, 'SUB_NOT_FOUND');
+    ids.length = 0;
+    for (const method of ['PUT', 'DELETE']) {
+      assert.strictEqual(await request(host, '/api/subs/a', method, headers), 403);
+      assert.strictEqual(await request(host, '/api/subs/a%2Fb', method, write), 404);
+      assert.strictEqual(await request(host, '/gateway/api/subs/a%252Fb%3F', method, write), 200);
+    }
+    assert.deepStrictEqual(ids, ['a%2Fb?', 'a%2Fb?']);
+    assert.strictEqual(deleted.at(-1), 'a%2Fb?');
     seen.length = 0;
     const prefixed = '/gateway/api/logs?a=1&a=2';
     assert.strictEqual(await request(host, prefixed), 200);
@@ -250,7 +274,7 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/%ZZ'), 400);
     assert.strictEqual(await request(host, '/api/subs/'), 404);
     assert.strictEqual(await request(host, '/api/subs', 'HEAD'), 404);
-    assert.strictEqual(await request(host, '/api/subs', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/subs', 'PUT', write), 404);
     assert.strictEqual(await request(host, '/api/logs/'), 404);
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/paths', 'PUT'), 404);

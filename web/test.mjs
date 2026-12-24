@@ -387,14 +387,22 @@ try {
   await page.getByLabel('包含正则').fill('')
   await expect(page.locator('.preview-box .preview-row')).toHaveCount(0)
   await page.getByLabel('启用自动检查').uncheck()
-  await page.getByText('创建追番').click()
+  {
+    const start = handled.length
+    await page.getByText('创建追番').click()
+    if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs', status:201 })
+  }
   await title('Demo 追番')
   // SUB-003、SUB-005：两种来源均实际保存并重新读取。
   const intervalInput = page.getByLabel('检查间隔（分钟）')
   const maxInput = page.getByLabel('单次最多提交')
   const excludeInput = page.getByLabel('排除正则')
   const reopen = async () => {
-    await page.getByRole('button', {name:'保存修改'}).click()
+    {
+      const start = handled.length
+      await page.getByRole('button', {name:'保存修改'}).click()
+      if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id', status:200 })
+    }
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.reload()
     await page.getByRole('button', {name:'编辑', exact:true}).click()
@@ -1125,7 +1133,11 @@ try {
   await expect(page.getByRole('dialog')).toContainText('Demo 更新二')
   await button('取消').click()
   await button('删除追番').click()
-  await page.getByRole('dialog').getByRole('button', {name:'删除追番'}).click()
+  {
+    const start = handled.length
+    await page.getByRole('dialog').getByRole('button', {name:'删除追番'}).click()
+    if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id', status:200 })
+  }
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.reload()
   await title('星空纪行')
