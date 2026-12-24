@@ -143,14 +143,14 @@ async function clearAll() {
       </div>
 
       <div class="field">
-        <label class="field-label" for="extra-subs-file">批量上传 <span class="tip">字幕/字体文件或 zip / tar / tar.gz 压缩包，自动解压</span></label>
+        <label class="field-label" for="extra-subs-file">批量上传 <span class="tip">字幕/字体文件或 zip / 7z / tar / tar.gz 压缩包，自动解压</span></label>
         <input ref="fileInput" class="input" id="extra-subs-file" type="file" multiple
-          accept=".ass,.srt,.ssa,.vtt,.sup,.ttf,.otf,.ttc,.zip,.tar,.tgz" :disabled="busy" @change="onUpload">
+          accept=".ass,.srt,.ssa,.vtt,.sup,.ttf,.otf,.ttc,.zip,.7z,.tar,.tgz,.tar.gz" :disabled="busy" @change="onUpload">
         <div class="field-hint">保留压缩包内的目录层级；同一集多份字幕（简/繁/日）会按语言后缀自动区分</div>
       </div>
 
       <div class="field">
-        <label class="field-label" for="extra-subs-url">从链接下载 <span class="tip">直链字幕文件或 zip/tar 压缩包，≤ 96MB</span></label>
+        <label class="field-label" for="extra-subs-url">从链接下载 <span class="tip">直链字幕文件或 zip/7z/tar 压缩包，≤ 96MB</span></label>
         <div class="btn-row">
           <input class="input mono" id="extra-subs-url" v-model="subUrl" placeholder="https://…/subs.zip 或 …/01.ass"
             spellcheck="false" :disabled="busy">

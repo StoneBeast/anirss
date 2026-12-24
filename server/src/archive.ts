@@ -8,7 +8,7 @@ const { badRequest } = util;
  * 字幕压缩包解压（零 npm 依赖）：
  * - zip（store / deflate，即最常见的两种），文件名兼容 GBK 编码的中文包；
  * - tar / tar.gz / tgz；
- * - rar / 7z 无法在零依赖前提下解压，识别后直接给出可读的报错。
+ * - 7z 由 Next 的独立线程解压，当前同步接口不处理 rar / 7z。
  *
  * 安全与限额：条目名会过滤掉 .. / 绝对路径等越界段（防 zip-slip），
  * 并限制条目数、单文件与总解压体积，防止恶意超大包。
@@ -203,6 +203,7 @@ function extractTar(buf: Buffer, gzipped: boolean) {
 
 function archiveKind(fileName: string, buf?: Buffer) {
   const name = String(fileName || '').toLowerCase();
+  if (buf?.subarray(0, 6).equals(Buffer.from('377abcaf271c', 'hex'))) return '7z';
   if (/\.zip$/.test(name)) return 'zip';
   if (/\.tar$/.test(name)) return 'tar';
   if (/\.tar\.gz$|\.tgz$/.test(name)) return 'tar.gz';
@@ -233,4 +234,4 @@ function extractArchive(fileName: string, buf: Buffer) {
   return { kind, entries: extractTar(buf, kind === 'tar.gz') };
 }
 
-export = { archiveKind, extractArchive, MAX_TOTAL_BYTES, MAX_FILE_BYTES };
+export = { archiveKind, extractArchive, MAX_ENTRIES, MAX_TOTAL_BYTES, MAX_FILE_BYTES };

@@ -1377,6 +1377,12 @@ try {
   await expect(page.locator('.subs-list')).toContainText('保留字幕01.ass')
   await button('关闭').click()
   await cardB.getByRole('button', { name: /字幕管理/ }).click()
+  // bsdtar --format 7zip，包含一个 6 字节的 01.ass。
+  const sevenZip = Buffer.from('N3q8ryccAAOAmn7ZEAAAAAAAAABkAAAAAAAAAJs+56cAOhlKzhwvU+Rbf//+tAAAAQQGAAEJEAAHCwEAASMDAQEFXQAAgAAMBgAICgHkTqoPAAAFAREPADAAMQAuAGEAcwBzAAAAFAoBALR+Sxaqk90BEgoBAPtqSxaqk90BEwoBALR+Sxaqk90BFQYBACCAtoEAAA==', 'base64')
+  await page.locator('#extra-subs-file').setInputFiles({ name: '字幕.7z', mimeType: 'application/x-7z-compressed', buffer: sevenZip })
+  await expect(page.locator('.subs-list')).toContainText('01.ass')
+  await page.locator('#extra-subs-file').setInputFiles({ name: '损坏.7z', mimeType: 'application/octet-stream', buffer: sevenZip.subarray(0, 10) })
+  await expect(page.getByRole('dialog').getByRole('status')).toContainText('7z 文件损坏')
   await page.locator('#extra-subs-file').setInputFiles({ name: '中文第01集.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\n') })
   await expect(page.locator('.subs-list')).toContainText('中文第01集.ass')
   await page.locator('#extra-subs-url').fill(`http://127.0.0.1:${rss.address().port}/subtitles/${encodeURIComponent('外挂简体02.srt')}`)

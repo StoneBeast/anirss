@@ -171,6 +171,7 @@ function extractTar(buf, gzipped) {
 // ---------- 识别与分发 ----------
 function archiveKind(fileName, buf) {
   const name = String(fileName || '').toLowerCase();
+  if (buf?.subarray(0, 6).equals(Buffer.from('377abcaf271c', 'hex'))) {return '7z';}
   if (/\.zip$/.test(name)) {return 'zip';}
   if (/\.tar$/.test(name)) {return 'tar';}
   if (/\.tar\.gz$|\.tgz$/.test(name)) {return 'tar.gz';}
@@ -199,4 +200,4 @@ function extractArchive(fileName, buf) {
   if (kind === 'zip') {return { kind, entries: extractZip(buf) };}
   return { kind, entries: extractTar(buf, kind === 'tar.gz') };
 }
-module.exports = { archiveKind, extractArchive, MAX_TOTAL_BYTES, MAX_FILE_BYTES };
+module.exports = { archiveKind, extractArchive, MAX_ENTRIES, MAX_TOTAL_BYTES, MAX_FILE_BYTES };

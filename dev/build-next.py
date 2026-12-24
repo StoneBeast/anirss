@@ -35,6 +35,13 @@ def stage(root, package_version):
     shutil.copytree(WEB / "dist", root / "app/www")
     subprocess.run(["node", "dev/bundle-server.js", str((root / "app/server").resolve())],
                    cwd=ROOT, check=True)
+    decoder = ROOT / "node_modules/libarchive-wasm/dist"
+    runtime = root / "app/server/libarchive"
+    runtime.mkdir()
+    for file in [*decoder.glob("*.js"), decoder / "libarchive.wasm"]:
+        shutil.copyfile(file, runtime / file.name)
+    with (root / "app/server/THIRD-PARTY.txt").open("ab") as notices:
+        notices.write((ROOT / "dev/libarchive-notices.txt").read_bytes())
     for key, value in {
         "appname": APP, "display_name": TITLE, "version": package_version,
         "desktop_applaunchname": APP + ".main", "service_port": PORT,
@@ -111,7 +118,7 @@ def main():
         target = root / "unpacked"
         if unpack(candidate, target) != args.version:
             raise ValueError("Wrong FPK package version")
-        for name in ("api.bundle.js", "THIRD-PARTY.txt", "cli.js", "media-rename-regex.js"):
+        for name in ("api.bundle.js", "libarchive/libarchive.wasm", "libarchive/index.js", "THIRD-PARTY.txt", "cli.js", "media-rename-regex.js"):
             if (target / "server" / name).read_bytes() != (root / "app/server" / name).read_bytes():
                 raise ValueError(f"Wrong server file in FPK: {name}")
         if args.upgrade_from:

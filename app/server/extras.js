@@ -249,7 +249,7 @@ class ExtrasService {
     return (extra.subs || []).reduce((n, s) => n + (Number(s.size) || 0), 0);
   }
 
-  ingestExtraSubs(extra, fileName, data, added, skipped) {
+  async ingestExtraSubs(extra, fileName, data, added, skipped) {
     const name = String(fileName || 'file').replace(/[\\/]+/g, '_').slice(0, 200);
     if (!data || !data.length) {
       skipped.push({ name, reason: '文件为空' });
@@ -279,7 +279,7 @@ class ExtrasService {
     if (kind) {
       let entries;
       try {
-        entries = extractArchive(name, data).entries;
+        entries = kind === '7z' ? await require('./seven').extractSeven(data) : extractArchive(name, data).entries;
       } catch (e) {
         skipped.push({ name, reason: e.message });
         return;
@@ -292,7 +292,7 @@ class ExtrasService {
       return;
     }
     if (!this.extraSubAccepted(name)) {
-      skipped.push({ name, reason: '不是可识别的字幕/字体扩展名，也不是支持的压缩包（zip/tar）' });
+      skipped.push({ name, reason: '不是可识别的字幕/字体扩展名，也不是支持的压缩包（zip/7z/tar）' });
       return;
     }
     store(name, data);
@@ -340,13 +340,13 @@ class ExtrasService {
         skipped.push({ name, reason: '文件内容不是有效的 base64' });
         continue;
       }
-      this.ingestExtraSubs(extra, name, data, added, skipped);
+      await this.ingestExtraSubs(extra, name, data, added, skipped);
     }
     this.log('info', `补番「${extra.name}」上传字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
   }
 
-  /** 从链接自动下载字幕（字幕文件或 zip/tar 压缩包） */
+  /** 从链接自动下载字幕（字幕文件或 zip/7z/tar 压缩包） */
   async addExtraSubsFromUrl(id, input) {
     const extra = this.data.extras.find((e) => e.id === id);
     if (!extra) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
@@ -361,7 +361,7 @@ class ExtrasService {
     const fileName = filenameFromUrl(res.url || url, 'subs.zip');
     const added = [];
     const skipped = [];
-    this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped);
+    await this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped);
     this.log('info', `补番「${extra.name}」从链接抓取字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
   }
