@@ -1213,7 +1213,29 @@ try {
   }).toPass({timeout: 2500})
   await button('新增补番').click()
   await page.locator('#x-magnets').fill('magnet:?xt=urn:btih:' + hashA)
-  await page.locator('#f-name').fill('切页测试')
+  const taskName = page.locator('#f-name')
+  const pathPreview = page.locator('#x-library-preview')
+  await expect(pathPreview.locator('section')).toHaveCount(1)
+  await expect(pathPreview).toHaveAttribute('aria-busy', 'false')
+  await taskName.focus()
+  await compose.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+  const nameTop = (await taskName.boundingBox()).y
+  await taskName.dispatchEvent('compositionstart')
+  await taskName.pressSequentially('qie')
+  await expect(pathPreview).toHaveAttribute('aria-busy', 'false')
+  const previewPattern = '**/api/extras/preview-paths'
+  let releasePreview
+  const gate = new Promise(resolve => { releasePreview = resolve })
+  await page.route(previewPattern, async route => { await gate; await route.continue() }, { times: 1 })
+  const pendingPreview = page.waitForRequest(previewPattern)
+  await taskName.dispatchEvent('compositionend')
+  await pendingPreview
+  await expect(pathPreview).toHaveAttribute('aria-busy', 'true')
+  await expect(pathPreview.locator('section')).toHaveCount(1)
+  expect((await taskName.boundingBox()).y).toBe(nameTop)
+  releasePreview()
+  await expect(pathPreview).toHaveAttribute('aria-busy', 'false')
+  await taskName.fill('切页测试')
   await page.locator('#extra-download-options > summary').click()
   await page.locator('#x-category').fill('draft')
   // Exercise the edited form after the 250 ms accidental-click guard expires.

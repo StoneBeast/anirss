@@ -398,8 +398,8 @@ async function submit() {
           </div>
         </details>
 
-        <div class="library-path-preview" id="x-library-preview" aria-live="polite">
-          <template v-if="previewLoading">正在展开目录…</template>
+        <div class="library-path-preview" id="x-library-preview" aria-live="polite" :aria-busy="previewLoading">
+          <template v-if="previewLoading && !previewEntries.length">正在展开目录…</template>
           <template v-else-if="previewError">{{ previewError }}</template>
           <section v-else v-for="(entry, idx) in previewEntries" :key="idx">
             <strong v-if="previewEntries.length > 1">{{ entry.name }}</strong>
