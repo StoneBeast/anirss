@@ -885,6 +885,7 @@ try {
   await title('内置站点')
   const paths = page.locator('.preset-item')
   await checkEscape(button('新增'))
+  const addPathStart = handled.length
   for (const root of [join(dir, 'one'), join(dir, 'two')]) {
     await button('新增').click()
     await page.locator('#path-name').fill('动画')
@@ -893,6 +894,10 @@ try {
     await expect(page.getByRole('dialog')).toHaveCount(0)
   }
   await expect(paths.filter({hasText:'动画'})).toHaveCount(2)
+  if (packaged) {
+    await expect.poll(() => handled.slice(addPathStart).filter(item => item.route === '/api/paths' && item.status === 201))
+      .toHaveLength(2)
+  }
   const second = paths.filter({hasText:/two|动画二/})
   await second.getByTitle('编辑').click()
   await page.locator('#path-name').fill('动画二')

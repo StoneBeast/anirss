@@ -84,6 +84,37 @@ try {
   }
   const defaultRoute = 'paths/default-download'
   const selectedPaths = async () => (await api('paths')).paths.filter(p => p.isDefault).map(p => p.id)
+  const addedPaths = []
+  async function checkCreatePath() {
+    const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
+    const before = await api('paths')
+    for (const [data, code] of [
+      [{ name: ' ', root: dir }, 'EMPTY_PATH_NAME'],
+      [{ name: 'x'.repeat(61), root: dir }, 'PATH_NAME_TOO_LONG'],
+      [{ name: 'Test', root: 'relative' }, 'BAD_REQUEST'],
+      [{ name: 'Test', root: dir, layout: '../escape' }, 'BAD_REQUEST']
+    ]) {
+      const response = await client.post('paths', { headers, data })
+      assert.equal(response.status(), 400)
+      assert.equal((await response.json()).code, code)
+    }
+    assert.deepEqual(await api('paths'), before)
+    const root = join(dir, 'library')
+    for (const [input, layout] of [
+      [{ root }, '${series}/Season ${season}'],
+      [{ path: join(root, '{{name}}') }, '${series}']
+    ]) {
+      const response = await client.post('paths', { headers, data: { ...input, name: ' Test ', isDefault: true } })
+      assert.equal(response.status(), 201)
+      const result = await response.json()
+      const { id, createdAt } = result.path
+      assert.match(id, /^p_/)
+      assert(createdAt > 0)
+      assert.deepEqual(result, { ok: true, path: { id, name: 'Test', root, layout, isDefault: false, createdAt } })
+      addedPaths.push(result.path)
+    }
+    assert.deepEqual(await selectedPaths(), [pathId])
+  }
   async function checkDefaultDownload() {
     const headers = { 'X-CSRF-Token': (await api('auth/status')).csrfToken }
     assert.deepEqual(await api(defaultRoute, { libraryId: pathId }, 'PUT'), { libraryId: pathId })
@@ -177,6 +208,7 @@ try {
     if (!rollback) {
       await checkBuiltinBases()
       await checkDefaultDownload()
+      await checkCreatePath()
       const previousProxy = (await api('state')).proxy
       for (const [key, value] of Object.entries(proxyTarget)) {
         assert.equal(previousProxy[key], value, 'proxy.' + key)
@@ -208,6 +240,8 @@ try {
   await run(current, async () => {
     await verify()
     if (!rollback) {
+      const persisted = (await api('paths')).paths
+      for (const added of addedPaths) assert.deepEqual(persisted.find(p => p.id === added.id), added)
       assert.deepEqual(await selectedPaths(), [pathId])
       assert.deepEqual(await api(defaultRoute, { libraryId: '' }, 'PUT'), { libraryId: '' })
       assert.deepEqual(await selectedPaths(), [])
