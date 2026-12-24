@@ -104,7 +104,7 @@ export interface HardlinkConfig {
   renamePattern: string
   defaultDest: string
 }
-export interface ExtraSubFile { name: string; size: number; at: number }
+export interface ExtraSubFile { name: string; label?: string; size: number; at: number }
 export interface ExtraQbInfo {
   state?: string
   progress?: number
@@ -815,15 +815,15 @@ export const useSession = defineStore('session', () => {
       busy.value = false
     }
   }
-  async function uploadExtraSubs(id: string, files: { name: string; data: string }[]) {
+  async function uploadExtraSubs(id: string, files: { name: string; data: string }[], label: string) {
     const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
-      'extras/' + encodeURIComponent(id) + '/subs/upload', { files })
+      'extras/' + encodeURIComponent(id) + '/subs/upload', { files, label })
     if (data.value) data.value = await request<Snapshot>('state')
     return res
   }
-  async function fetchExtraSubs(id: string, url: string) {
+  async function fetchExtraSubs(id: string, url: string, label: string) {
     const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
-      'extras/' + encodeURIComponent(id) + '/subs/fetch', { url })
+      'extras/' + encodeURIComponent(id) + '/subs/fetch', { url, label })
     if (data.value) data.value = await request<Snapshot>('state')
     return res
   }

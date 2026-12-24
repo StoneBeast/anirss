@@ -12,6 +12,12 @@ const dialog = useModalDialog()
 const clearDialog = ref<HTMLDialogElement>()
 const fileInput = ref<HTMLInputElement>()
 const subUrl = ref('')
+const label = ref('')
+const labelError = computed(() => {
+  const value = label.value.trim()
+  return value && !value.split('.').every(part => /^[\p{L}\p{N}_+-][\p{L}\p{N}_+ -]*$/u.test(part) && part === part.trim())
+    ? '请用单个英文句点分隔标识，可使用文字、数字、空格、加号、减号和下划线。' : ''
+})
 const busy = ref(false)
 const message = ref('')
 const error = ref('')
@@ -47,7 +53,7 @@ async function onUpload(event: Event) {
   error.value = ''
   try {
     const payload = await Promise.all(files.map(async f => ({ name: f.name, data: await readFileBase64(f) })))
-    const r = await session.uploadExtraSubs(props.extraId, payload)
+    const r = await session.uploadExtraSubs(props.extraId, payload, label.value.trim())
     message.value = formatSubsSummary(r)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '上传字幕失败'
@@ -57,6 +63,7 @@ async function onUpload(event: Event) {
 }
 
 async function fetchFromUrl() {
+  if (labelError.value) return
   const url = subUrl.value.trim()
   if (!url) {
     error.value = '请先粘贴字幕下载链接'
@@ -67,7 +74,7 @@ async function fetchFromUrl() {
   message.value = ''
   error.value = ''
   try {
-    const r = await session.fetchExtraSubs(props.extraId, url)
+    const r = await session.fetchExtraSubs(props.extraId, url, label.value.trim())
     subUrl.value = ''
     message.value = formatSubsSummary(r)
   } catch (e) {
@@ -128,7 +135,7 @@ async function clearAll() {
         <label class="field-label">已入库 <span class="tip">{{ subs.length ? `${subs.length} 个文件` : '还没有' }}</span></label>
         <div v-if="subs.length" class="subs-list">
           <div v-for="s in subs" :key="s.name" class="subs-row" :data-key="s.name">
-            <span class="subs-name mono" :title="s.name">{{ s.name }}</span>
+            <span class="subs-name mono" :title="s.name">{{ s.name }}<small v-if="s.label" class="sub-label">后缀 · {{ s.label }}</small></span>
             <span class="subs-size faint">{{ fmtBytes(s.size) }}</span>
             <button class="icon-btn" type="button" :title="'删除 ' + s.name" :aria-label="'删除 ' + s.name"
               :disabled="busy" @click="removeOne(s.name)" v-html="icon('trash', 14)"></button>
@@ -143,10 +150,21 @@ async function clearAll() {
       </div>
 
       <div class="field">
+        <label class="field-label" for="extra-subs-label">字幕后缀 <span class="tip">可选，适用于上传和链接抓取</span></label>
+        <input id="extra-subs-label" class="input" v-model="label" maxlength="64" :disabled="busy"
+          placeholder="例如 星空组.修订版" aria-describedby="label-hint" :aria-invalid="!!labelError">
+        <p id="label-hint" class="field-hint" :class="{ bad: labelError }">
+          <template v-if="labelError">{{ labelError }}</template>
+          <template v-else-if="label.trim()">入库示例 · 剧名 - 01.{{ label.trim() }}.ass</template>
+          <template v-else>留空不加后缀。可用英文句点分隔多段，例如 星空组.修订版.zh。</template>
+        </p>
+      </div>
+
+      <div class="field">
         <label class="field-label" for="extra-subs-file">批量上传 <span class="tip">字幕/字体文件或 zip / 7z / tar / tar.gz 压缩包，自动解压</span></label>
         <input ref="fileInput" class="input" id="extra-subs-file" type="file" multiple
-          accept=".ass,.srt,.ssa,.vtt,.sup,.ttf,.otf,.ttc,.zip,.7z,.tar,.tgz,.tar.gz" :disabled="busy" @change="onUpload">
-        <div class="field-hint">保留压缩包内的目录层级；同一集多份字幕（简/繁/日）会按语言后缀自动区分</div>
+          accept=".ass,.srt,.ssa,.vtt,.sup,.ttf,.otf,.ttc,.zip,.7z,.tar,.tgz,.tar.gz" :disabled="busy || !!labelError" @change="onUpload">
+        <div class="field-hint">保留压缩包内的目录层级；同一批字幕共用填写的后缀</div>
       </div>
 
       <div class="field">
@@ -154,7 +172,7 @@ async function clearAll() {
         <div class="btn-row">
           <input class="input mono" id="extra-subs-url" v-model="subUrl" placeholder="https://…/subs.zip 或 …/01.ass"
             spellcheck="false" :disabled="busy">
-          <button class="btn" type="button" :disabled="busy" @click="fetchFromUrl">
+          <button class="btn" type="button" :disabled="busy || !!labelError" @click="fetchFromUrl">
             <span v-html="icon('download', 14)"></span>抓取
           </button>
         </div>
@@ -174,3 +192,8 @@ async function clearAll() {
     </div>
   </dialog>
 </template>
+
+<style scoped>
+.sub-label { display: block; color: var(--accent); overflow: hidden; text-overflow: ellipsis; }
+#label-hint { overflow-wrap: anywhere; }
+</style>
