@@ -10,6 +10,13 @@ const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
 const hardlink = require('./hardlink');
 const { getLibrary, libraryName, libraryImportTemplate, resolveLibraryPath, resolveExtraDownloadDirectory } = require('./library-paths');
 
+function requestedSubtitleLabel(input) {
+  if (input?.label == null) return undefined;
+  const value = String(input?.label ?? '').trim();
+  if (value && !hardlink.subtitleLabel(value)) throw badRequest('字幕标识最多 64 个字符，请用单个点分隔各段，避免路径符号', 'BAD_SUBTITLE_LABEL');
+  return value;
+}
+
 /** 把名称变成可用于路径的一段（与前端同名逻辑保持一致） */
 function sanitizeShareName(name) {
   return String(name == null ? '' : name)
@@ -210,7 +217,7 @@ class ExtrasService {
    * 落一个字幕文件到字幕库（保留压缩包内的目录层级），并同步到补番记录。
    * 相对路径已经过 safeRelPath 清洗，不含 .. 越界段。
    */
-  writeExtraSubFile(extra, relName, data) {
+  writeExtraSubFile(extra, relName, data, label) {
     const rel = hardlink.safeRelPath(relName);
     if (!rel) return null;
     const dir = this.subsDir(extra.id);
@@ -220,7 +227,7 @@ class ExtrasService {
     fs.writeFileSync(full, data, { mode: 0o644 });
     extra.subs = Array.isArray(extra.subs) ? extra.subs : [];
     const existing = extra.subs.find((s) => s.name === rel);
-    const entry = { name: rel, size: data.length, at: nowMs() };
+    const entry = { name: rel, size: data.length, at: nowMs(), label };
     if (existing) Object.assign(existing, entry);
     else extra.subs.push(entry);
     return entry;
@@ -239,7 +246,9 @@ class ExtrasService {
       let st = null;
       try { st = fs.statSync(full); } catch { continue; }
       if (!st.isFile()) continue;
-      out.push({ name: s.name, size: st.size, progress: 1, priority: 1, abs: full, allowCopy: true });
+      const prefix = s.label && `@${s.label}/`;
+      const name = prefix && s.name.startsWith(prefix) ? s.name.slice(prefix.length) : s.name;
+      out.push({ name, size: st.size, progress: 1, priority: 1, subtitleLabel: s.label, abs: full, allowCopy: true });
     }
     return out;
   }
@@ -249,7 +258,7 @@ class ExtrasService {
     return (extra.subs || []).reduce((n, s) => n + (Number(s.size) || 0), 0);
   }
 
-  async ingestExtraSubs(extra, fileName, data, added, skipped) {
+  async ingestExtraSubs(extra, fileName, data, added, skipped, customLabel) {
     const name = String(fileName || 'file').replace(/[\\/]+/g, '_').slice(0, 200);
     if (!data || !data.length) {
       skipped.push({ name, reason: '文件为空' });
@@ -268,7 +277,21 @@ class ExtrasService {
         skipped.push({ name: relName, reason: '字幕库累计超过 256MB，请先删除部分文件' });
         return false;
       }
-      const storedEntry = this.writeExtraSubFile(extra, relName, buf);
+      const font = /\.(?:ttf|otf|ttc|otc|woff2?)$/i.test(relName);
+      const label = font ? undefined : customLabel;
+      // 不同组提交同名文件时分别保存，避免覆盖已有硬链接的源文件。
+      const storedName = customLabel && !font ? `@${customLabel}/${relName}` : relName;
+      if (storedName.length > 400) {
+        skipped.push({ name: relName, reason: '字幕路径过长' });
+        return false;
+      }
+      const rel = hardlink.safeRelPath(storedName);
+      const existing = extra.subs?.find((s) => s.name === rel);
+      if (existing ? existing.label !== label : fs.existsSync(path.join(this.subsDir(extra.id), rel))) {
+        skipped.push({ name: relName, reason: '字幕路径已被其他标识占用' });
+        return false;
+      }
+      const storedEntry = this.writeExtraSubFile(extra, storedName, buf, label);
       if (storedEntry) {
         added.push({ name: storedEntry.name, size: storedEntry.size });
         return true;
@@ -331,6 +354,7 @@ class ExtrasService {
     if (files.length > 20) throw badRequest('一次最多上传 20 个文件，大包请压缩后上传', 'TOO_MANY_FILES');
     const added = [];
     const skipped = [];
+    const label = requestedSubtitleLabel(input);
     for (const f of files.slice(0, 20)) {
       const name = String(f && f.name || 'file');
       let data = null;
@@ -340,7 +364,7 @@ class ExtrasService {
         skipped.push({ name, reason: '文件内容不是有效的 base64' });
         continue;
       }
-      await this.ingestExtraSubs(extra, name, data, added, skipped);
+      await this.ingestExtraSubs(extra, name, data, added, skipped, label);
     }
     this.log('info', `补番「${extra.name}」上传字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
@@ -350,6 +374,7 @@ class ExtrasService {
   async addExtraSubsFromUrl(id, input) {
     const extra = this.data.extras.find((e) => e.id === id);
     if (!extra) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
+    const label = requestedSubtitleLabel(input);
     const url = String(input && input.url || '').trim();
     if (!/^https?:\/\//i.test(url)) throw badRequest('请填写 http/https 的字幕下载链接', 'BAD_SUBS_URL');
     const res = await fetchBuffer(url, {
@@ -361,7 +386,7 @@ class ExtrasService {
     const fileName = filenameFromUrl(res.url || url, 'subs.zip');
     const added = [];
     const skipped = [];
-    await this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped);
+    await this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped, label);
     this.log('info', `补番「${extra.name}」从链接抓取字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
   }
@@ -433,6 +458,7 @@ class ExtrasService {
       createdAt: e.createdAt || 0,
       subs: (e.subs || []).slice(0, 100).map((s) => ({
         name: s.name,
+        label: s.label || '',
         size: Number(s.size) || 0,
         at: Number(s.at) || 0,
       })),

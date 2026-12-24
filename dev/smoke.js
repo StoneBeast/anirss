@@ -1786,6 +1786,30 @@ async function main() {
     const stateAfterRm = await api('/api/extras/status', { method: 'POST', body: {} });
     const recAfterRm = stateAfterRm.extras.find((x) => x.hash === hlHash);
     assert.strictEqual(recAfterRm.subs.length, 2, JSON.stringify(recAfterRm.subs));
+    const uploadLabel = (label, name) => api(`/api/extras/${hlRec.id}/subs/upload`, {
+      method: 'POST', body: { label, files: [{ name, data: Buffer.from(label || 'auto').toString('base64') }] },
+    });
+    await expectError(() => uploadLabel('../bad', '02.ass'), 400, '字幕标识');
+    await uploadLabel('', '[星空组] 02.CHS.srt');
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.srt')));
+    for (const label of ['甲组.修订版', '乙组']) {
+      await uploadLabel(label, '02.CHT.ass');
+      assert.strictEqual(fs.readFileSync(path.join(renamedRoot, `Hardlink Test - 14.${label}.ass`), 'utf8'), label);
+    }
+    await api(`/api/extras/${hlRec.id}/subs/fetch`, {
+      method: 'POST', body: { label: '下载组.V2', url: `http://127.0.0.1:${RSS_PORT}/subs/dl/02.ass` },
+    });
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.下载组.V2.ass')));
+    const collisionZip = buildZip([{ name: '@乙组/02.CHT.ass', data: 'overwrite', utf8Name: true }]);
+    const collision = await api(`/api/extras/${hlRec.id}/subs/upload`, {
+      method: 'POST', body: { label: '', files: [{ name: 'collision.zip', data: collisionZip.toString('base64') }] },
+    });
+    assert.strictEqual(collision.added.length, 0);
+    assert.strictEqual(fs.readFileSync(path.join(renamedRoot, 'Hardlink Test - 14.乙组.ass'), 'utf8'), '乙组');
+    await uploadLabel('简繁组', '02.ass');
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.简繁组.ass')));
+    const labeled = (await api('/api/state')).extras.find((x) => x.id === hlRec.id).subs;
+    assert.ok(labeled.some((s) => s.label === '甲组.修订版'));
     const rmAll = await api(`/api/extras/${hlRec.id}/subs?all=1`, { method: 'DELETE' });
     assert.strictEqual(rmAll.ok, true, JSON.stringify(rmAll));
     const stateAfterAll = await api('/api/extras/status', { method: 'POST', body: {} });

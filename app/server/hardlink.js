@@ -169,6 +169,13 @@ function subtitleTag(base) {
   return '';
 }
 
+// 自定义标识只允许文件名片段。配置导入和生成目标名时也重新校验。
+function subtitleLabel(value) {
+  const label = String(value || '').trim();
+  return label.length <= 64 && label.split('.').every((part) => /^[\p{L}\p{N}_+-][\p{L}\p{N}_+ -]*$/u.test(part) && part === part.trim())
+    ? label : '';
+}
+
 function subtitleName(rel) {
   const stem = stemOf(rel);
   const suffix = /(?:[.\s_-]+|[.\s_-]*[[(])(zh(?:[-_](?:cn|sg|tw|hk|hans|hant))?|chs|cht|sc|tc|en(?:[-_](?:us|gb))?|eng|ja|jpn)[\])]?$/i.exec(stem);
@@ -341,7 +348,7 @@ function planSeason(input) {
         continue;
       }
       subs.push({
-        rel, base, size: Number(item.size) || 0, video: target, language: name.tag,
+        rel, base, size: Number(item.size) || 0, video: target, language: name.tag, label: item.subtitleLabel,
         abs: typeof item.abs === 'string' ? item.abs : '',
         allowCopy: !!item.allowCopy,
       });
@@ -408,7 +415,15 @@ function planSeason(input) {
     const n = (subSeen.get(v) || 0) + 1;
     subSeen.set(v, n);
     let dest;
-    if (subStem === videoFinalStem) {
+    if (typeof s.label === 'string') {
+      // 手填后缀完整决定命名，留空时不推断语言或字幕组。
+      const label = subtitleLabel(s.label);
+      const stem = label ? `${videoFinalStem}.${label}` : videoFinalStem;
+      dest = `${stem}.${ext}`;
+      let serial = 2;
+      while (used.has(dest.toLowerCase())) dest = `${stem}.${serial++}.${ext}`;
+      if (dest !== s.base) stats.renamed++;
+    } else if (subStem === videoFinalStem) {
       dest = s.base; // 名字本来就与剧集一致，原样保留
     } else {
       // 语言标签：先看文件名（CHS/简体…），认不出再看所在目录（chs/cht 常见语言目录）
@@ -786,6 +801,7 @@ async function runHardlink(input) {
 }
 
 module.exports = {
+  subtitleLabel,
   DEFAULT_EXTENSIONS,
   DEFAULT_SUB_EXTENSIONS,
   DEFAULT_EXCLUDE_DIRS,

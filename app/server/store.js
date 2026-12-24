@@ -8,7 +8,7 @@ const { defaultAuthConfig } = require('./auth');
 const { parseIpList } = require('./ip');
 const { SecretManager } = require('./secret');
 const { AtomicFile } = require('./atomic-file');
-const { DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
+const { subtitleLabel, DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
 const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
 
 // 内置站点：当前所有功能都围绕蜜柑计划展开，暂不支持自定义站点基础地址，
@@ -292,7 +292,7 @@ class Store {
       // 外挂字幕库（应用数据目录 subtitles/<id>/ 下的相对路径清单）
       x.subs = Array.isArray(x.subs)
         ? x.subs.slice(0, 1000)
-          .map((s) => ({ name: String(s && s.name || '').replace(/\\/g, '/').slice(0, 400), size: Number(s && s.size) || 0, at: Number(s && s.at) || 0 }))
+          .map((s) => ({ name: String(s && s.name || '').replace(/\\/g, '/').slice(0, 400), label: s?.label == null ? undefined : subtitleLabel(s.label), size: Number(s && s.size) || 0, at: Number(s && s.at) || 0 }))
           .filter((s) => s.name && !s.name.split('/').includes('..'))
         : [];
       const hl = x.hardlink && typeof x.hardlink === 'object' ? x.hardlink : {};

@@ -640,6 +640,17 @@ test('硬链接：正片/字幕识别与规划', () => {
   assert.deepStrictEqual(bothShifted.files.filter((f) => f.kind === 'sub').map((f) => f.dest),
     ['某番剧 - 13.ass']);
 
+  const manual = planSeason({
+    files: [
+      { name: '01.mkv', size: 1 },
+      { name: 'chs/01.CHS.ass', size: 1, subtitleLabel: '星空组.V2' },
+      { name: 'cht/01.CHT.ass', size: 1, subtitleLabel: '' },
+      { name: '01.ass', size: 1, subtitleLabel: '' },
+    ],
+  });
+  assert.deepStrictEqual(manual.files.filter((f) => f.kind === 'sub').map((f) => f.dest),
+    ['01.星空组.V2.ass', '01.ass', '01.2.ass']);
+
   // 多份字幕：按语言后缀区分，避免重名冲突
   const multiSub = planSeason({
     files: [
