@@ -103,8 +103,11 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 订阅列表 2.0.46 · `f44ab9a`、`a214882` 核对升级前后的订阅 ID 和公开字段，仅排除动态时间 now。`2cafdfd` 将 `GET /api/subs` 接入 Fastify，覆盖鉴权失败时不读取、空列表、多条顺序、忽略 limit、隐藏 seen 和精确分发。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.46 --upgrade-from ../dist/anirss-next-2.0.45.fpk`，升级、重启与解包 Chrome 回归通过。补充 ID 断言后重新解包验证升级通过。
+
 - [x] Next RSS 预览 · `c1cf57b` 接管 `POST /api/preview`，复用共享 JSON 解析器和 `engine.previewInput`。`9afdf64` 验证保留 NOT_A_FEED 固定提示，其他 5xx 隐藏详情并仅记录失败状态。`5163069` 验证 Fastify 实际分发、错误输入和 151 条数据的匹配统计及截断。
-- 在 `web` 执行 `npm run build:next -- --version 2.0.44 --upgrade-from ../dist/anirss-next-2.0.43.fpk`，升级、重启和 Chrome 回归通过。模拟 RSS 对照 13 组请求，覆盖 CSRF、非法 JSON、地址、正则、非 RSS 内容和重定向。归一化模拟地址并排除抓取时间后，状态码、Content-Type、Cache-Control 及 JSON 一致。下一步迁移 `GET /api/subs`。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.44 --upgrade-from ../dist/anirss-next-2.0.43.fpk`，升级、重启和 Chrome 回归通过。模拟 RSS 对照 13 组请求，覆盖 CSRF、非法 JSON、地址、正则、非 RSS 内容和重定向。归一化模拟地址并排除抓取时间后，状态码、Content-Type、Cache-Control 及 JSON 一致。
 
 - [x] Next 番剧搜索 · `83b89dd` 接管 `GET /api/search`，保留重复参数、两阶段缓存和部分结果。`294eb0f` 在解包进程验证鉴权、关键词边界、共享抓取、RSS 中断与上游错误脱敏。`f866861` 统一日志与响应状态判断。保留 SEARCH_TIMEOUT、SEARCH_FAILED 和 NOT_A_FEED 提示，其他 5xx 保留错误码并隐藏详情，HTTP_STATUS 不再回显上游响应片段。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.42 --upgrade-from ../dist/anirss-next-2.0.41.fpk`，升级、重启和 Chrome 回归通过。模拟站点对照 10 组查询，覆盖无效输入、无结果、core、full 和重复参数。归一化站点 ID、地址并排除时间戳和耗时后，状态码、Content-Type、Cache-Control 及 JSON 一致。
