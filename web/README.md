@@ -20,7 +20,7 @@ Next 前端基于 Vue 3 与 TypeScript 构建，与正式版共用 [Node.js 后�
 
 构建需要 Python 3.12、Node 24 和 Chrome。独立克隆首次构建时，先在仓库根目录运行 `npm ci` 安装后端打包依赖，再进入 `web` 运行 `npm ci` 安装前端依赖。两处均需先检查目录联接，外部依赖按上文方式维护。
 
-在 `web` 目录运行 `npm run build:next` 构建并自检测试包。FPK 和 Docker 构建目录都包含自带依赖的 `api.bundle.js` 和第三方许可清单。Next 包中的健康检查、状态轮询、日志、站点、媒体库预设增删改查、默认下载目录设置、下载记录、下载器状态查询、连接测试、配置保存和更新检查使用 Fastify，其他接口沿用原有分发。本地 `npm run server` 仍使用共享源码入口。
+在 `web` 目录运行 `npm run build:next` 构建并自检测试包。FPK 和 Docker 构建目录都包含自带依赖的 `api.bundle.js` 和第三方许可清单。Next 包中的健康检查、状态轮询、日志、站点、番剧搜索、媒体库预设增删改查、默认下载目录设置、下载记录、下载器状态查询、连接测试、配置保存和更新检查使用 Fastify，其他接口沿用原有分发。本地 `npm run server` 仍使用共享源码入口。
 
 - 未指定版本时，默认输出 `dist/anirss-next-2.0.1.fpk`（相对仓库根目录）；升级测试时需通过 `--version` 指定高于已安装包的版本号。
 - `--version` 仅控制 FPK 文件名与清单中的升级版本，应用内版本号与更新检查基准由 [build-next.py](../dev/build-next.py) 中的 `APP_VERSION` 决定（本轮迁移目标为 `2.0.0`）。正式版继续沿用独立的发布入口。
