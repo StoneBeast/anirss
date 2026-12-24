@@ -202,7 +202,10 @@ try {
     // Windows 的 child.kill() 不会触发 SIGTERM，先核实首次检查的合并写已经落盘。
     await expect.poll(seenKeys).toHaveLength(1)
     originalKeys = await seenKeys()
-    if (!rollback) baselineSubs = await publicSubs()
+    if (!rollback) {
+      baselineSubs = await publicSubs()
+      assert.deepEqual(baselineSubs.map(item => item.id), [subId])
+    }
     if (!rollback) await checkBuiltinBases()
     if (!rollback) {
       assert.equal((await saveProxy({ ...proxyTarget, password: proxyPassword })).hasPassword, true)
