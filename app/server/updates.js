@@ -1,5 +1,6 @@
 'use strict';
 
+const { proxyFor } = require('./proxy');
 const { fetchBuffer } = require('./http');
 const { APP_VERSION, httpError } = require('./util');
 
@@ -27,6 +28,7 @@ function createUpdateChecker({ fetchRelease = fetchBuffer } = {}) {
   async function loadRelease() {
     try {
       const { buffer } = await fetchRelease(RELEASES_API, {
+        proxy: proxyFor('updates'),
         accept: 'application/vnd.github+json',
         userAgent: `AniRSS/${APP_VERSION}`,
         deadline: 8000,

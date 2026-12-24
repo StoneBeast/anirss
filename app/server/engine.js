@@ -33,7 +33,7 @@ const { QBClient } = require('./qb');
 const { ExtrasService } = require('./extras');
 const { getLibrary, resolveSubscriptionDownload, resolveDownloadDirectory } = require('./library-paths');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
-const { setProxy, publicProxy: proxyPublic, normalizeProxy, defaultProxy, proxyLabel } = require('./proxy');
+const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, defaultProxy, proxyLabel } = require('./proxy');
 const {
   fetchSubMeta, deriveHomeUrl, cleanFeedTitle, parseMikanHome, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
@@ -454,7 +454,7 @@ class Engine {
       return this.publicSub(sub);
     }
     try {
-      const meta = await fetchSubMeta(sub.url, { proxy: this.data.proxy });
+      const meta = await fetchSubMeta(sub.url, { proxy: proxyFor('metadata', this.data.proxy) });
       const keep = {};
       for (const key of ['homeUrl', 'cover', 'title', 'bgmUrl', 'bgmId', 'airWeekday', 'episodes', 'startDate', 'officialSite', 'fetchedAt']) {
         if (meta && meta[key] !== undefined) keep[key] = meta[key];
@@ -491,7 +491,7 @@ class Engine {
     const res = await fetchBuffer(coverUrl, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('images', this.data.proxy),
       headers,
     });
     const contentType = String(res.contentType || '').split(';')[0].trim() || 'image/jpeg';
@@ -780,8 +780,8 @@ class Engine {
     let warning = '';
     const home = deriveHomeUrl(feedUrl);
     const [feedRes, metaRes] = await Promise.allSettled([
-      fetchFeed(feedUrl, { timeout: 15000, proxy: this.data.proxy }),
-      home ? fetchSubMeta(feedUrl, { timeout: 20000, proxy: this.data.proxy }) : Promise.resolve(null),
+      fetchFeed(feedUrl, { timeout: 15000, proxy: proxyFor('rss', this.data.proxy) }),
+      home ? fetchSubMeta(feedUrl, { timeout: 20000, proxy: proxyFor('metadata', this.data.proxy) }) : Promise.resolve(null),
     ]);
     if (feedRes.status === 'fulfilled') feedTitle = feedRes.value.title || '';
     else warning = feedRes.reason && feedRes.reason.message ? feedRes.reason.message : 'RSS 拉取失败';
@@ -974,7 +974,7 @@ class Engine {
       input && input.exclude,
       input && input.ignoreCase !== false,
     );
-    const feed = await fetchFeed(url, { proxy: this.data.proxy });
+    const feed = await fetchFeed(url, { proxy: proxyFor('rss', this.data.proxy) });
     const annotated = this.annotateItems(feed.items, filters, null, null);
     const matched = annotated.filter((it) => it.matched).length;
     return {
@@ -991,7 +991,7 @@ class Engine {
   async previewSub(id) {
     const sub = this.findSub(id);
     const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-    const feed = await fetchFeed(sub.url, { proxy: this.data.proxy });
+    const feed = await fetchFeed(sub.url, { proxy: proxyFor('rss', this.data.proxy) });
     const annotated = this.annotateItems(feed.items, filters, sub, this.downloadedKeys(sub.id));
     const newCount = annotated.filter((it) => !it.seen).length;
     this.cache.set(sub.id, { at: nowMs(), feedTitle: feed.title, items: annotated });
@@ -1035,7 +1035,7 @@ class Engine {
 
     try {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-      const feed = await fetchFeed(sub.url, { timeout: 25000, proxy: this.data.proxy });
+      const feed = await fetchFeed(sub.url, { timeout: 25000, proxy: proxyFor('rss', this.data.proxy) });
       const includeExisting = options.includeExisting === true && options.download !== false;
       const seedOnly = !!options.seedOnly || (!includeExisting && !!sub.needsSeed);
       const max = clampNumber(sub.maxPerCheck, 1, 50, 5);
@@ -1208,7 +1208,7 @@ class Engine {
       const res = await fetchBuffer(torrentUrl, {
         timeout: 30000,
         maxBytes: 12 * 1024 * 1024,
-        proxy: this.data.proxy,
+        proxy: proxyFor('torrents', this.data.proxy),
         headers: {
           'Accept': 'application/x-bittorrent, application/octet-stream, */*',
           ...(referer ? { 'Referer': referer } : {}),
@@ -1384,7 +1384,7 @@ class Engine {
     let item = cached ? cached.items.find((it) => it.key === key) : null;
     if (!item) {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-      const feed = await fetchFeed(sub.url, { proxy: this.data.proxy });
+      const feed = await fetchFeed(sub.url, { proxy: proxyFor('rss', this.data.proxy) });
       const annotated = this.annotateItems(feed.items, filters, sub, this.downloadedKeys(sub.id));
       this.cache.set(sub.id, { at: nowMs(), feedTitle: feed.title, items: annotated });
       item = annotated.find((it) => it.key === key);
@@ -1621,7 +1621,7 @@ class Engine {
         deadline: SEARCH_EPISODE_DEADLINE,
         maxBytes: 2 * 1024 * 1024,
         headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
+        proxy: proxyFor('metadata', this.data.proxy),
       }));
       const data = parseEpisodePage(res.buffer.toString('utf8'), res.url || pageUrl);
       this.episodeCache.set(pageUrl, { at: nowMs(), data });
@@ -1673,7 +1673,7 @@ class Engine {
   }
 
   async fetchSubgroupRssOnce(url) {
-    const feed = await this.searchFetch(url, () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: this.data.proxy }));
+    const feed = await this.searchFetch(url, () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: proxyFor('search', this.data.proxy) }));
     const episodes = new Set();
     const sizeEntries = [];
     let specials = 0;
@@ -1722,7 +1722,7 @@ class Engine {
           deadline: remaining,
           maxBytes: 6 * 1024 * 1024,
           headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-          proxy: this.data.proxy,
+          proxy: proxyFor('metadata', this.data.proxy),
         });
       };
       const res = await this.searchLimiterFor(homeUrl, true).run(() => this.searchFetch(homeUrl, fetchHome, 'high'));
@@ -1746,7 +1746,7 @@ class Engine {
         deadline: SEARCH_WORKS_DEADLINE,
         maxBytes: 8 * 1024 * 1024,
         headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
+        proxy: proxyFor('search', this.data.proxy),
       }), 'high');
       const data = parseMikanSearch(res.buffer.toString('utf8'), res.url || baseUrl);
       this.searchWorksCache.set(url, { at: nowMs(), data });
@@ -1766,7 +1766,7 @@ class Engine {
       try {
         feed = await this.searchFetch(
           url,
-          () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: this.data.proxy }),
+          () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: proxyFor('search', this.data.proxy) }),
           'high',
         );
       } catch (e) {
@@ -2143,7 +2143,7 @@ class Engine {
     const res = await fetchBuffer(target, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('images', this.data.proxy),
       headers: { 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*' },
       validateUrl: (u) => {
         if (!this.isAllowedImageHost(u.href)) {

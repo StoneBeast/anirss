@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { uid, nowMs, httpError, badRequest, filenameFromUrl, truncate, guessEpisode } = require('./util');
+const { proxyFor } = require('./proxy');
 const { fetchBuffer } = require('./http');
 const { extractArchive, archiveKind, MAX_TOTAL_BYTES } = require('./archive');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
@@ -354,7 +355,7 @@ class ExtrasService {
     const res = await fetchBuffer(url, {
       timeout: 60000,
       maxBytes: 96 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('subtitles', this.data.proxy),
       headers: { 'Accept': 'application/zip, application/x-tar, application/octet-stream, text/*, */*' },
     });
     const fileName = filenameFromUrl(res.url || url, 'subs.zip');
