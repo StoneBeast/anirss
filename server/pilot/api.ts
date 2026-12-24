@@ -113,7 +113,7 @@ export async function createDispatcher<C>(context: Context<C>) {
         // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
         const start = pathname.lastIndexOf('/') + 1;
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
-      } else if (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset)$/.test(pathname)) {
+      } else if (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset|preview)$/.test(pathname)) {
         const end = pathname.lastIndexOf('/');
         const id = pathname.slice('/api/subs/'.length, end);
         routePath = `/api/subs/${encodeURIComponent(id)}${pathname.slice(end)}`;

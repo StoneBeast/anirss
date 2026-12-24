@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
+import { sendPreviewError, type PreviewResult } from './preview';
 
 type JsonObject = Record<string, unknown>;
 type SubParams = { id: string };
@@ -12,6 +13,8 @@ export interface SubQueries {
   readJson(stream: Readable): Promise<JsonObject>;
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
   findSub(id: string): { enabled?: boolean };
+  previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
+  logSubPreviewFailure(message: string): void;
   resetSub(id: string): PublicSub & { clearedRecords: number };
   toggleSub(id: string, enabled: boolean): PublicSub;
   updateSub(id: string, input: JsonObject): PublicSub;
@@ -44,6 +47,14 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
   routes.register(async (withoutBody) => {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
+    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/preview', async ({ params }, reply) => {
+      context.findSub(params.id);
+      try {
+        return await context.previewSub(params.id);
+      } catch (error) {
+        return sendPreviewError(error, reply, context.logSubPreviewFailure);
+      }
+    });
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/reset', async ({ params }) => {
       context.findSub(params.id);
       return { ok: true, sub: context.resetSub(params.id) };

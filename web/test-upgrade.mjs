@@ -243,7 +243,19 @@ try {
       assert.equal((await api('auth/status')).authenticated, false)
       await api('auth/login', credentials)
     }
-    if (!rollback) assert.deepEqual(await publicSubs(), baselineSubs)
+    if (!rollback) {
+      assert.deepEqual(await publicSubs(), baselineSubs)
+      const path = 'subs/' + subId
+      assert.equal((await api(path + '/items')).cached, false)
+      const preview = await api(path + '/preview', {})
+      assert.equal(preview.sub.id, subId)
+      assert.equal(preview.newCount, 0)
+      assert.equal(preview.items[0].seen, true)
+      const cached = await api(path + '/items')
+      assert.equal(cached.cached, true)
+      assert.deepEqual(cached.items, preview.items)
+      assert.deepEqual(await seenKeys(), originalKeys)
+    }
     await verify()
     await api('auth/logout', {})
     assert.equal((await api('auth/status')).authenticated, false)

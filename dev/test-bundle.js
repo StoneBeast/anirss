@@ -174,6 +174,8 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  const subPreviewErrors = [];
+  const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
     async createSub(body) { return { sub: body, check: null, warning: '首次检查失败' }; },
@@ -182,6 +184,12 @@ async function verifyListeners(context, headers, csrfToken) {
       ids.push(id);
       return { enabled: id !== 'paused' };
     },
+    async previewSub(id) {
+      if (id === 'html') throw Object.assign(new Error('不是 RSS'), { status: 502, code: 'NOT_A_FEED' });
+      if (id === 'failed') throw Object.assign(new Error('internal detail'), { status: 502, code: 'NETWORK' });
+      return { ...subPreview, sub: { id } };
+    },
+    logSubPreviewFailure: (message) => subPreviewErrors.push(message),
     resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
     toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
@@ -265,6 +273,22 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/subs/missing/reset', 'POST', headers), 403);
     assert.strictEqual(await request(host, '/api/subs/a/reset', 'GET', headers), 404);
     assert.strictEqual(await request(host, '/api/subs/a%2Fb/reset', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/subs/missing/preview', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs/a/preview', 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/preview', 'POST', write), 404);
+    const preview = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/preview`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    assert.strictEqual((await preview('missing')).status, 404);
+    const result = await preview('a%252Fb%3F');
+    assert.strictEqual(result.status, 200);
+    assert.deepStrictEqual(await result.json(), { ...subPreview, sub: { id: 'a%2Fb?' } });
+    for (const [id, code, error] of [['html', 'NOT_A_FEED', '不是 RSS'], ['failed', 'NETWORK', '服务器内部错误']]) {
+      const failure = await preview(id);
+      assert.strictEqual(failure.status, 502);
+      assert.deepStrictEqual(await failure.json(), { code, error });
+    }
+    assert.deepStrictEqual(subPreviewErrors, ['不是 RSS', '预览失败（HTTP 502）']);
     const reset = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/reset`, {
       method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
     });

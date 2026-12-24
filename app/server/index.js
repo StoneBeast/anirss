@@ -990,6 +990,8 @@ async function start() {
       readPublicSubs,
       createSub: (body) => engine.createSub(body),
       findSub: (id) => engine.findSub(id),
+      previewSub: (id) => engine.previewSub(id),
+      logSubPreviewFailure: (message) => engine.log('error', `POST /api/subs/:id/preview -> ${message}`),
       resetSub: (id) => engine.resetSub(id),
       toggleSub: (id, enabled) => engine.toggleSub(id, enabled),
       updateSub: (id, body) => engine.updateSub(id, body),
