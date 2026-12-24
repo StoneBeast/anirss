@@ -96,8 +96,11 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 新增媒体库预设 · `9acd8f1` 接管 `POST /api/paths`，沿用共享入口的校验和保存逻辑。`f0d76d7` 验证 Fastify 返回 201、无效输入不写入、新预设不改变默认目录及重启持久化。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.39 --upgrade-from ../dist/anirss-next-2.0.38.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 12 组请求，覆盖 CSRF、名称长度、根目录、布局及旧版模板。分别验证生成的 ID、时间戳和回读内容后，排除 ID 和时间戳，状态码、Content-Type、Cache-Control 及 JSON 一致。下一步迁移 `PUT /api/paths/:id`。
+
 - [x] Next 默认下载目录 · `5aaa149` 接管 `PUT /api/paths/default-download`，与原入口共用校验和保存逻辑。`8540a1e` 验证选择、切换、清除、无效输入不改变原值，以及设置和清除后的重启持久化。
-- 在 `web` 执行 `npm run build:next -- --version 2.0.38 --upgrade-from ../dist/anirss-next-2.0.37.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 12 组请求，归一化模拟媒体库 ID 后，状态码、Content-Type、Cache-Control、JSON 及每次请求后的默认目录一致。下一步迁移 `POST /api/paths`。
+- 在 `web` 执行 `npm run build:next -- --version 2.0.38 --upgrade-from ../dist/anirss-next-2.0.37.fpk`，升级、重启和 Chrome 回归通过。新旧包对照 12 组请求，归一化模拟媒体库 ID 后，状态码、Content-Type、Cache-Control、JSON 及每次请求后的默认目录一致。
 
 - [x] Next 站点删除 · `b80be11` 接管 `DELETE /api/bases/:id`，沿用原有删除逻辑和单段 ID 解码规则。`982b193` 验证 Fastify 实际分发、默认禁写、引用冲突、忽略无效正文、重复删除与重启持久化。
 - 在 `web` 执行 `npm run build:next -- --version 2.0.37 --upgrade-from ../dist/anirss-next-2.0.36.fpk`，升级、重启和 Chrome 回归通过。对照包从 `cc24338` 重建。9 组请求覆盖 CSRF、编码路径、长 ID、删除及重复删除，状态码、Content-Type、Cache-Control 和 JSON 一致。
