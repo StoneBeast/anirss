@@ -11,7 +11,7 @@ const {
   deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes, cleanFeedTitle,
   parseSizeText, classifySizeItem, sizeStats,
 } = require('../app/server/meta');
-const { normalizeProxy, isNoProxy } = require('../app/server/proxy');
+const { normalizeProxy, isNoProxy, publicProxy, prepareProxyRequest, proxyError } = require('../app/server/proxy');
 const { extractArchive, archiveKind } = require('../app/server/archive');
 const { buildZip } = require('./zip-builder');
 const zlib = require('zlib');
@@ -395,6 +395,21 @@ test('代理配置规范化与 noProxy', () => {
   assert.strictEqual(isNoProxy({ noProxy: 'localhost, .lan' }, 'mikanime.tv'), false);
 });
 
+test('代理配置合并、公开字段和绕过规则', () => {
+  const base = normalizeProxy({ enabled: true, host: 'https://proxy.invalid', password: 'demo', noProxy: '*.lan;example.org:80' });
+  assert.strictEqual(base.port, 443);
+  const next = normalizeProxy({ username: 'user' }, base);
+  assert.strictEqual(next.password, 'demo');
+  assert.strictEqual(publicProxy(next).hasPassword, true);
+  assert.strictEqual(Object.hasOwn(publicProxy(next), 'password'), false);
+  assert.strictEqual(isNoProxy(next, 'NAS.LAN'), true);
+  assert.strictEqual(isNoProxy(next, 'notexample.org'), false);
+  assert.strictEqual(isNoProxy(next, 'a.example.org'), true);
+  assert.strictEqual(normalizeProxy({ type: 'socks5h' }).type, 'socks5');
+  assert.strictEqual(normalizeProxy({ port: 65536 }).port, 0);
+  assert.strictEqual(proxyError({ message: 'offline' }).code, 'PROXY_ERROR');
+});
+
 test('追番标题清理', () => {
   assert.strictEqual(cleanFeedTitle('Mikan Project - FX战士久留美'), 'FX战士久留美');
   assert.strictEqual(cleanFeedTitle('蜜柑计划 - 某番剧'), '某番剧');
@@ -685,6 +700,17 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  await testAsync('HTTP 代理请求方案与直连分流', async () => {
+    const proxy = normalizeProxy({ enabled: true, host: 'proxy.invalid:8080', noProxy: 'local.invalid' });
+    assert.strictEqual(await prepareProxyRequest(proxy, 'https://local.invalid/'), null);
+    assert.strictEqual(await prepareProxyRequest({ ...proxy, enabled: false }, 'https://remote.invalid/'), null);
+    const url = new URL('http://remote.invalid:9090/feed?q=1');
+    const plan = await prepareProxyRequest(proxy, url);
+    assert.deepStrictEqual(plan.target, { protocol: 'http:', hostname: proxy.host, port: 8080, path: url.href });
+    assert.deepStrictEqual(plan.headers, { Host: url.host });
+    assert.strictEqual(plan.agent, undefined);
+  });
+
   await testAsync('搜索：部分字幕组失败保留主页结果，同词重试可补全', async () => {
     const { Engine } = require('../app/server/engine');
     const engine = Object.create(Engine.prototype);
