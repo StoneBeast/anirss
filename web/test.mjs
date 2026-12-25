@@ -421,6 +421,10 @@ try {
       const busy = await check()
       expect(busy.status()).toBe(409)
       expect((await busy.json()).code).toBe('ALREADY_CHECKING')
+      const existing = await page.request.post(path + '/download-existing', { headers })
+      expect(existing.status()).toBe(409)
+      expect((await existing.json()).code).toBe('ALREADY_CHECKING')
+      if (packaged) await expect.poll(() => handled.slice(checkStart)).toContainEqual({ route:'/api/subs/:id/download-existing', status:409 })
     } finally {
       holdPreviewFeed = undefined
       release.resolve()
@@ -830,10 +834,17 @@ try {
   await episode.getByRole('button',{name:'重新下载'}).click()
   await expect(page.getByRole('dialog')).toContainText('相同地址已经提交过')
   await button('关闭').click()
+  const existingStart = handled.length
   await button('补下现有').click()
   await button('取消').click()
   await button('补下现有').click()
+  const existingResponse = page.waitForResponse(r => r.url().endsWith('/download-existing') && r.request().method() === 'POST')
   await button('开始补下').click()
+  const existingResult = await existingResponse
+  expect(existingResult.status()).toBe(200)
+  expect(await existingResult.json()).toMatchObject({ downloaded:1, duplicates:1, failed:0 })
+  if (packaged) await expect.poll(() => handled.slice(existingStart).filter(e => e.route === '/api/subs/:id/download-existing')
+    .map(e => e.status)).toEqual([200])
   await expect(page.getByText(/检查完成，新增 .*重复 1 条/)).toBeVisible()
   expect(submitted).toEqual(['magnet:?xt=urn:btih:' + hash])
   await button('关闭检查提示').click()
