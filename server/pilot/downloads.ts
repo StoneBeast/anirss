@@ -3,6 +3,7 @@ import type { ParsedUrlQuery } from 'node:querystring';
 import { gzipSync } from 'node:zlib';
 
 export interface DownloadQueries {
+  clearDownloads(): { cleared: number };
   readDownloads(limit: number): readonly unknown[];
   qbStatus(force: boolean): Promise<{ ok: boolean; at: number; error?: string }>;
 }
@@ -10,6 +11,13 @@ export interface DownloadQueries {
 export function registerDownloads(routes: FastifyInstance, context: DownloadQueries) {
   routes.get<{ Querystring: ParsedUrlQuery }>('/api/qb/status', async ({ query }) => {
     return context.qbStatus(query.force === '1' || query.force === 'true');
+  });
+
+  routes.register(async (writes) => {
+    // 原生入口忽略清空请求的正文，保留空体及非 JSON 客户端的行为。
+    writes.removeAllContentTypeParsers();
+    writes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
+    writes.delete('/api/downloads', async () => ({ ok: true, ...context.clearDownloads() }));
   });
 
   routes.get<{ Querystring: ParsedUrlQuery }>('/api/downloads', async (request, reply) => {

@@ -174,12 +174,16 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  let clearCalls = 0;
   let checkAllCalls = 0;
   const subPreviewErrors = [];
   const cacheReads = [];
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
+    clearDownloads() {
+      return { cleared: clearCalls++ === 0 ? 1200 : 0 };
+    },
     checkAll() {
       checkAllCalls++;
       return { started: 2, total: 4, queued: 1, checking: 3 };
@@ -325,6 +329,19 @@ async function verifyListeners(context, headers, csrfToken) {
     checkHeaders(batch);
     assert.deepStrictEqual(await batch.json(), { ok: true, started: 2, total: 4, queued: 1, checking: 3 });
     assert.strictEqual(checkAllCalls, 1);
+    assert.strictEqual(await request(host, '/api/downloads', 'DELETE', {}), 401);
+    assert.strictEqual(await request(host, '/api/downloads', 'DELETE', headers), 403);
+    assert.strictEqual(await request(host, '/api/downloads/', 'DELETE', write), 404);
+    assert.strictEqual(clearCalls, 0);
+    for (const [body, cleared] of [['{', 1200], [undefined, 0]]) {
+      const response = await fetch(`${write.Origin}/gateway/api/downloads?limit=1`, {
+        method: 'DELETE', headers: { ...write, 'Content-Type': 'application/json' }, body,
+      });
+      assert.strictEqual(response.status, 200);
+      checkHeaders(response);
+      assert.deepStrictEqual(await response.json(), { ok: true, cleared });
+    }
+    assert.strictEqual(clearCalls, 2);
     const subsUrl = `${write.Origin}/api/subs`;
     assert.strictEqual(await request(host, '/api/subs/missing/skip-item', 'PUT', headers), 403);
     assert.strictEqual(await request(host, '/api/subs/a/skip-item', 'POST', write), 404);
@@ -480,7 +497,7 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/paths', 'PUT'), 404);
     assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
-    assert.strictEqual(await request(host, '/api/downloads', 'DELETE'), 404);
+    assert.strictEqual(await request(host, '/api/downloads', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
     assert.strictEqual(await request(host, '/api/proxy', 'POST'), 404);
     assert.strictEqual(await request(host, '/api/proxy/test', 'PUT'), 404);
