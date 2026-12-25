@@ -1,12 +1,12 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.59**。已验证的后端提交为 `81dde46`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.61**。已验证的后端提交为 `3678b36`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
-**已交付**：TS-001～014 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 10 个 GET、15 个 POST、7 个 PUT 和 4 个 DELETE 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.59` 是 FPK 升级序号。
+**已交付**：TS-001～015 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包中，Fastify 已接管 42 个接口，包括 12 个 GET、19 个 POST、7 个 PUT 和 4 个 DELETE，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.61` 是 FPK 升级序号。
 
-**下一批**：建议以 2.0.59 为对照包迁移 `POST /api/downloads/:id/retry`，核对记录状态、重复提交和失败反馈。下一项独立 TS 任务为 `updates.js`。按功能小步提交，整轮完成后统一使用独立的 GPT-6.3 Astra Low 审查一次。
+**下一批**：建议以 2.0.61 为对照包迁移补番查询，独立 TS 任务从 media-rename-regex 开始。按功能小步提交，整轮完成后统一使用独立的 GPT-6.3 Astra Low 审查一次。
 
 1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
 2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
@@ -24,7 +24,7 @@
 
 ## 2. TS 迁移如何接续
 
-[app/server](../app/server) 有 31 个 JS 文件，其中 16 个由 [server/src](../server/src) 生成，15 个仍为手写 JS。仅 `hardlink.d.ts` 仍为临时声明。已迁移模块只改 TS，执行 `npm run build:server` 后检查并同步提交生成 JS。[Fastify 模块](../server/pilot) 单独打包，不计入这 31 个文件。
+[app/server](../app/server) 有 31 个 JS 文件，其中 17 个由 [server/src](../server/src) 生成，14 个仍为手写 JS。仅 `hardlink.d.ts` 仍为临时声明。已迁移模块只改 TS，执行 `npm run build:server` 后检查并同步提交生成 JS。[Fastify 模块](../server/pilot) 单独打包，不计入这 31 个文件。
 
 | 已完成编号 | 源码 | 接续方式 |
 |---|---|---|
@@ -38,12 +38,12 @@
 | 状态轮询 | [状态缓存](../server/src/state-cache.ts) · `7515395` | 从共享入口拆出，按每个 Engine 的 ETag 复用原文和压缩结果，不占用后续整文件迁移编号 |
 | TS-013 | [出站 HTTP](../server/src/http.ts) · `49330ed` | 实现导出 `FetchOptions` 和 `FetchResult`，移除临时声明，RSS 和元数据模块使用实际类型 |
 | TS-014 | [下载器客户端](../server/src/qb.ts) · `cb08a2a` | 保留登录、连接复用、状态查询和种子提交协议 |
+| TS-015 | [更新检查](../server/src/updates.ts) · `3678b36` | 保留代理范围、稳定版校验、缓存、并发复用和失败重试 |
 
-以下顺序覆盖剩余 15 个手写模块。编号只作排期参考，接手时按最新清单分配，避免与后续 TS 工作冲突。
+以下顺序覆盖剩余 14 个手写模块。编号只作排期参考，接手时按最新清单分配，避免与后续 TS 工作冲突。
 
 | 建议顺序 | 模块名（省略 .js） | 迁移与验收重点 |
 |---|---|---|
-| TS-015 | `updates` | 保留更新查询、缓存、重试和错误语义 |
 | TS-016～019 | `media-rename-regex`、`secret`、`store` | Worker 单独测试。先定义存储模型，再迁移读写。验证旧配置、密钥兼容和重启持久化 |
 | TS-020～025 | `hardlink`、`media-library`、`media-tools`、`auth`、`extras`、`engine` | 按业务行为分批，小步迁移。路径授权、冲突检查、会话和调度保留专项测试 |
 | 独立小任务 | `seven` | 保留随包解码和解压隔离 |
@@ -81,7 +81,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.59 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.61 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -107,12 +107,17 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 | `DELETE /api/bases/:id` | 登录、来源、CSRF 和自定义站点开关 | [站点删除](../server/pilot/bases.ts)忽略正文，不存在返回 404，仍有追番引用返回 409 |
 | `POST /api/bases` | 登录、来源、CSRF 和自定义站点开关 | [新增站点](../server/pilot/bases.ts)默认在解析正文前返回 403 `BASES_BUILTIN`。开发模式复用宿主校验、保存和日志，成功返回 201 `{ ok, base }` |
 | `GET /api/search` | 登录 | [搜索](../server/pilot/search.ts)透传 q、baseId、limit、phase，复用引擎两阶段缓存和部分结果 |
+| `POST /api/resolve` | 登录、来源和 CSRF | 解析番剧地址，返回名称、RSS 标题和元数据 |
+| `POST /api/guess-episode` | 登录、来源和 CSRF | 识别最多 50 行，保留空输入和超长错误码 |
+| `GET /api/image`、`GET /api/cover/:id` | 登录 | 复用引擎校验与缓存，返回图片字节、原类型、private, no-store 和 CSP sandbox |
+| `POST /api/downloads/:id/allow-redownload` | 登录、来源和 CSRF | 忽略正文，解除记录去重并更新已见状态 |
 | `POST /api/preview` | 登录、来源和 CSRF | [RSS 预览](../server/pilot/preview.ts)沿用引擎过滤，按全部条目统计，最多返回 150 条 |
 | `GET /api/paths` | 登录 | 返回 `{ paths }`，沿用媒体库预设 |
 | `PUT /api/paths/default-download` | 登录、来源和 CSRF | [默认下载目录](../server/pilot/paths.ts)返回 `{ libraryId }`，空字符串清除选择，无效目录不修改已有设置 |
 | `POST /api/paths` | 登录、来源和 CSRF | [新增预设](../server/pilot/paths.ts)兼容旧版 `path` 和新版 `root`、`layout`，返回 201 `{ ok, path }`，不改变默认目录 |
 | `PUT /api/paths/:id` | 登录、来源和 CSRF | [修改预设](../server/pilot/paths.ts)先查找再解析正文，目录变化时校验关联追番，固定路由 default-download 优先 |
 | `DELETE /api/paths/:id` | 登录、来源和 CSRF | 删除忽略正文，仍被引用且有根目录时返回 409，不存在时返回 404 |
+| `POST /api/downloads/:id/retry` | 登录、来源和 CSRF | 忽略正文，沿用原下载记录。不存在返回 404，提交中、条目已跳过或有其他参与去重的成功记录返回 409。下载器处理结果返回 200 和 { ok, record }，仅 status 为 ok 时成功，duplicate 和 failed 均为 false |
 | `DELETE /api/downloads` | 登录、来源和 CSRF | 忽略正文及查询参数，清空并保存全部应用下载历史，200 返回 { ok, cleared }。已清除的记录不再参与本地去重，保留追番已见状态和下载器任务 |
 | `GET /api/downloads` | 登录 | [下载查询](../server/pilot/downloads.ts)保留 limit 默认值 200、范围 1～1000、gzip 和 Vary |
 | `GET /api/qb/status` | 登录 | 仅单个 `force=1` 或 `force=true` 强制刷新，沿用下载器状态缓存 |
@@ -201,10 +206,10 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 | 2 · BE-020～028 | 环境、身份、Cookie、旧数据开关、上下文、启动和关闭 | 已隔离身份并接入共享上下文。待拆分配置和验证完整关闭流程 |
 | 3 · BE-030～039 | 工厂、类型提供器、错误处理、认证、CSRF、解析器、双路由、inject 测试 | 已接入认证插件、写请求 CSRF、错误处理和双路由。下载器连接测试和配置保存已使用共享 JSON 解析器，inject 测试待补 |
 | 4 · BE-040～047 | 健康、日志、更新、站点查询、路径查询、下载记录查询、下载器状态、状态缓存 | Next 已接管 7 个 GET 和更新检查 POST，正式版仍保留原入口 |
-| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器与代理的连接测试、配置保存、站点增删改、默认下载目录设置、媒体库预设增删改、搜索、RSS 预览及订阅列表、增删改、启停、重置、已保存追番预览、缓存读取和逐条跳过与恢复，后续迁移其他订阅动作 |
+| 5 · BE-050～058 | 下载器、代理、站点写操作、路径、搜索预览、订阅及动作、下载记录、图片 | 已接入下载器与代理的连接测试、配置保存、站点增删改、默认下载目录设置、媒体库预设增删改、搜索、RSS 预览及订阅列表、增删改、启停、重置、已保存追番预览、缓存读取和逐条跳过与恢复、检查、下载、元数据刷新、下载记录操作、图片与封面、地址解析及集数识别 |
 | 6 · BE-060～069 | 补番、种子、字幕、硬链接、媒体库、重命名、备份、认证及会话管理接口 | 待迁移。覆盖上传边界、文件冲突、密码恢复和会话 |
 | 7 · BE-070～077 | 移除旧分发，收尾双监听、网关、静态资源、CLI、重置 Socket 和关闭 | 待收尾。双入口、重启及升级通过后再移除旧分发 |
-| 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～014，剩余 15 个手写模块 |
+| 8 · BE-080～087 | 完成剩余 TS、移除临时声明、整理目录、验证多入口构建、评审生成文件策略 | 已完成 TS-001～015，剩余 14 个手写模块 |
 | 9 · BE-090～096 | 补齐响应模型，离线生成 OpenAPI 和前端类型，检查类型漂移，更新文档 | 待开展。前端编译可发现不兼容变化，生产环境不暴露文档 |
 
 阶段 8 的独立业务模块可并行推进。阶段 9 可单独发布。后续排期按剩余接口复杂度、打包和测试缺口重新估算。
@@ -228,6 +233,15 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.61 · `2aa958e` 接管 DL-004 允许重下，`1a8e1c9` 接管图片和封面，`a935576` 接管地址解析和集数识别，`3678b36` 完成 TS-015 更新检查。从 2.0.60 升级、重启及解包 Chrome 回归通过。
+- 在 Ubuntu 22.04 上分别解包两版，用断网的 qBittorrent 5.2.3 容器验证允许重下后已见数减少 1，重启后保持不变。再次提交返回 `duplicate`，下载器仍只有一个任务。通过回环服务核对番剧名称优先取元数据、缺失时回退到 RSS 标题，以及集数、图片和封面的字节与响应头。
+- 类型检查、Lint、后端和打包测试通过，部署矩阵 4/4、UI 回归 6/6 通过。独立审查未发现接口兼容性问题。
+- 本地包 1224972 字节，SHA-256 为 `2F364EDEE9FC1541B15E54B62284ABB3E9866869E28896B75A70C0ABE0960D53`。
+
+- 2.0.60 · `6f311d2` 接管 DL-003 下载重试，`98b2bcc` 验证下载器拒绝后再次重试成功、记录 ID 不变且错误清空。web 下执行 `npm run build:next -- --version 2.0.60 --upgrade-from ../dist/anirss-next-2.0.59.fpk`，升级、重启及解包 Chrome 回归通过。
+- Ubuntu 22.04.5 / Node 24.15.0 校验两包摘要后分别解包，经 Unix Socket 网关验证 401、403、404、忽略非法正文、已跳过和并发提交保护。使用回环模拟失败服务和独立断网的 qBittorrent 5.2.3 容器，确认失败后沿用原记录重试成功、重启后本地重复返回 409 DUPLICATE、下载器重复返回 200 且 ok=false，唯一任务哈希与测试磁力链接一致。未进行种子传输。
+- 本地包 1224787 字节，SHA-256 为 `0ED285E917E0BEF5DDBA65288E6333EC0CB4112D80385B97DE0BDC73E75C823F`。
 
 - 2.0.59 · `81dde46` 接管 DL-005 清空下载记录，`b6adcc0` 用 Chrome 核对取消、确认、清空数量和追番已见计数。在 web 执行 `npm run build:next -- --version 2.0.59 --upgrade-from ../dist/anirss-next-2.0.58.fpk`，升级、重启与解包 Chrome 回归通过。
 - Ubuntu 22.04.5 / Node 24.15.0 校验两个 FPK 摘要并分别解包。各使用独立数据、回环 RSS 和禁用外网的临时 qBittorrent 5.2.3 容器，经 Unix Socket 网关验证 401、403、忽略非法正文、连续清空返回 1 和 0。重启后历史为空，已见计数及下载器任务哈希保持。再次手动下载时本地历史已不再拦截，下载器识别重复任务。未进行种子传输。
