@@ -18,6 +18,11 @@ export interface SubQueries {
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
   findSub(id: string): SubRef;
   setSubItemSkipped(sub: SubRef, key: unknown, skipped: unknown): Promise<{ key: string; skipped: boolean; seen: boolean }>;
+  checkSub(sub: SubRef, options: { download: boolean; includeExisting: boolean }): Promise<{
+    subId: string; feedTitle: string; at: number; total: number; newCount: number;
+    matchedCount: number; skippedCount: number; downloaded: number; duplicates: number;
+    failed: number; seedOnly: boolean; durationMs: number; truncated: boolean; items: readonly unknown[];
+  }>;
   previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
   logSubPreviewFailure(message: string): void;
   resetSub(id: string): PublicSub & { clearedRecords: number };
@@ -41,6 +46,15 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
     const loadSub = async (request: FastifyRequest<{ Params: SubParams }>) => {
       pending.set(request, context.findSub(request.params.id));
     };
+    writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/check', {
+      onRequest: loadSub,
+    }, async (request) => {
+      const { download, includeExisting } = request.body ?? {};
+      return context.checkSub(pending.get(request)!, {
+        download: download === undefined || !!download,
+        includeExisting: includeExisting === true,
+      });
+    });
     writes.put<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/skip-item', {
       onRequest: loadSub,
     }, async (request) => {

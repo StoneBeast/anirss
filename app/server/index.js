@@ -992,6 +992,7 @@ async function start() {
       createSub: (body) => engine.createSub(body),
       findSub: (id) => engine.findSub(id),
       setSubItemSkipped: (sub, key, skipped) => engine.setSubItemSkipped(sub, key, skipped),
+      checkSub: (sub, options) => engine.checkSub(sub, options),
       previewSub: (id) => engine.previewSub(id),
       logSubPreviewFailure: (message) => engine.log('error', `POST /api/subs/:id/preview -> ${message}`),
       resetSub: (id) => engine.resetSub(id),

@@ -190,6 +190,10 @@ async function verifyListeners(context, headers, csrfToken) {
       assert.strictEqual(sub.id, 'a%2Fb?');
       return { key, skipped, seen: false };
     },
+    async checkSub(sub, options) {
+      if (sub.id === 'failed') throw Object.assign(new Error('internal detail'), { status: 502, code: 'QB_UNAVAILABLE' });
+      return { subId: sub.id, ...options };
+    },
     async previewSub(id) {
       if (id === 'html') throw Object.assign(new Error('不是 RSS'), { status: 502, code: 'NOT_A_FEED' });
       if (id === 'failed') throw Object.assign(new Error('internal detail'), { status: 502, code: 'NETWORK' });
@@ -271,6 +275,27 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.deepStrictEqual(deleted, ['a%2Fb', 'a%2Fb?']);
     assert.strictEqual(await request(host, '/api/subs', 'POST', headers), 403);
     assert.strictEqual(await request(host, '/api/subs', 'POST', write), 201);
+    assert.strictEqual(await request(host, '/api/subs/missing/check', 'POST', {}), 401);
+    assert.strictEqual(await request(host, '/api/subs/missing/check', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/subs/a/check', 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/check', 'POST', write), 404);
+    const check = (id, body) => fetch(`${write.Origin}/gateway/api/subs/${id}/check`, {
+      method: 'POST', headers: write, body,
+    });
+    assert.strictEqual((await check('missing', '{')).status, 404);
+    assert.strictEqual((await check('a', '{')).status, 400);
+    for (const [body, download, includeExisting] of [
+      [undefined, true, false], ['{"download":false,"includeExisting":true}', false, true],
+      ['{"download":"false","includeExisting":"true"}', true, false], ['{"download":null}', false, false],
+    ]) {
+      const response = await check('a%252Fb%3F', body);
+      assert.strictEqual(response.status, 200);
+      checkHeaders(response);
+      assert.deepStrictEqual(await response.json(), { subId: 'a%2Fb?', download, includeExisting });
+    }
+    const unavailable = await check('failed', '{}');
+    assert.strictEqual(unavailable.status, 502);
+    assert.deepStrictEqual(await unavailable.json(), { error: '服务器内部错误', code: 'QB_UNAVAILABLE' });
     const subsUrl = `${write.Origin}/api/subs`;
     assert.strictEqual(await request(host, '/api/subs/missing/skip-item', 'PUT', headers), 403);
     assert.strictEqual(await request(host, '/api/subs/a/skip-item', 'POST', write), 404);
