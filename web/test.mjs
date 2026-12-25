@@ -100,9 +100,11 @@ for (const fixture of [httpProxy, socks]) {
 }
 let searchFeedCalls = 0
 let searchPageCalls = 0
-const rss = createServer((_req, res) => {
+let holdPreviewFeed
+const rss = createServer(async (_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
   if (url.pathname === '/preview-many') {
+    if (holdPreviewFeed) await holdPreviewFeed()
     const items = Array.from({ length:151 }, (_, i) =>
       `<item><title>Demo ${i}</title><link>https://example.invalid/${i}.torrent</link></item>`)
     res.setHeader('Content-Type', 'application/rss+xml')
@@ -404,6 +406,32 @@ try {
     expect(cached.items).toHaveLength(150)
     expect(cached.items).toEqual((await preview.json()).items)
     if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id/items', status:200 })
+    // 让第一次检查停在模拟 RSS 上，确保第二次请求命中引擎的并发保护。
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    holdPreviewFeed = () => {
+      entered.resolve()
+      return release.promise
+    }
+    const checkStart = handled.length
+    const check = () => page.request.post(path + '/check', { headers, data:{ download:false } })
+    const first = check()
+    try {
+      await Promise.race([entered.promise, first.then(() => { throw Error('检查未访问模拟 RSS') })])
+      const busy = await check()
+      expect(busy.status()).toBe(409)
+      expect((await busy.json()).code).toBe('ALREADY_CHECKING')
+    } finally {
+      holdPreviewFeed = undefined
+      release.resolve()
+    }
+    const checked = await first
+    expect(checked.status()).toBe(200)
+    const result = await checked.json()
+    expect(result).toMatchObject({ total:151, downloaded:0, failed:0, truncated:true })
+    expect(result.items).toHaveLength(150)
+    if (packaged) await expect.poll(() => handled.slice(checkStart).filter(e => e.route === '/api/subs/:id/check')
+      .map(e => e.status)).toEqual([409, 200])
     expect((await page.request.delete(path, { headers })).status()).toBe(200)
   }
   {
@@ -510,7 +538,9 @@ try {
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await button('全部检查').click()
   await expect(page.getByText('没有启用的追番')).toBeVisible()
+  const manualStart = handled.length
   await button('立即检查并下载').click()
+  if (packaged) await expect.poll(() => handled.slice(manualStart)).toContainEqual({ route:'/api/subs/:id/check', status:200 })
   await expect(page.getByText(/检查完成，新增 .*提交 0 条/)).toBeVisible()
   await button('关闭检查提示').click()
   await button('编辑').click()
