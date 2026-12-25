@@ -24,6 +24,9 @@ export interface SubQueries {
   findSub(id: string): SubRef;
   setSubItemSkipped(sub: SubRef, key: unknown, skipped: unknown): Promise<{ key: string; skipped: boolean; seen: boolean }>;
   checkSub(sub: SubRef, options: { download: boolean; includeExisting: boolean }): Promise<CheckResult>;
+  downloadFromSub(id: string, key: unknown, options: { force: boolean }): Promise<{
+    status: 'ok' | 'duplicate' | 'failed'; error: string;
+  }>;
   downloadExisting(id: string): Promise<CheckResult>;
   previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
   logSubPreviewFailure(message: string): void;
@@ -69,6 +72,13 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       const value = request.body?.enabled;
       const enabled = value === undefined ? pending.get(request)!.enabled === false : !!value;
       return { ok: true, sub: context.toggleSub(request.params.id, enabled) };
+    });
+    writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/download', {
+      onRequest: async (request) => { context.findSub(request.params.id); },
+    }, async (request) => {
+      const { key, force } = request.body ?? {};
+      const record = await context.downloadFromSub(request.params.id, key, { force: !!force });
+      return { ok: record.status !== 'failed', record };
     });
     writes.put<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id', {
       // 与旧入口一致，订阅不存在时先报错，再考虑正文解析。

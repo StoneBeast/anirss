@@ -205,6 +205,9 @@ async function verifyListeners(context, headers, csrfToken) {
       this.findSub(id);
       return { cached: false, at: 0, feedTitle: '', items: [] };
     },
+    async downloadFromSub(id, key, options) {
+      return { subId: id, itemKey: key, force: options.force, status: 'ok', error: '' };
+    },
     async downloadExisting(id) {
       if (id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
       return { subId: id, downloaded: 2, duplicates: 1, failed: 0 };
@@ -359,6 +362,24 @@ async function verifyListeners(context, headers, csrfToken) {
       assert.deepStrictEqual(await failure.json(), { code, error });
     }
     assert.deepStrictEqual(subPreviewErrors, ['不是 RSS', '预览失败（HTTP 502）']);
+    const downloadPath = '/api/subs/missing/download';
+    assert.strictEqual(await request(host, downloadPath, 'POST', {}), 401);
+    assert.strictEqual(await request(host, downloadPath, 'POST', headers), 403);
+    assert.strictEqual(await request(host, downloadPath, 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/download', 'POST', write), 404);
+    const download = (id, body) => fetch(`${write.Origin}/gateway/api/subs/${id}/download`, {
+      method: 'POST', headers: write, body,
+    });
+    assert.strictEqual((await download('missing', '{')).status, 404);
+    assert.strictEqual((await download('a', '{')).status, 400);
+    for (const force of [undefined, false, true, 'false']) {
+      const response = await download('a%252Fb%3F', JSON.stringify({ key: 'one', force }));
+      assert.strictEqual(response.status, 200);
+      checkHeaders(response);
+      assert.deepStrictEqual(await response.json(), {
+        ok: true, record: { subId: 'a%2Fb?', itemKey: 'one', force: !!force, status: 'ok', error: '' },
+      });
+    }
     const existingPath = '/api/subs/missing/download-existing';
     assert.strictEqual(await request(host, existingPath, 'POST', {}), 401);
     assert.strictEqual(await request(host, existingPath, 'POST', headers), 403);
