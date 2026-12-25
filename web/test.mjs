@@ -328,6 +328,33 @@ try {
       .map(item => item.status)).toEqual([201])
   }
   const { base } = await response.json()
+  {
+    const start = handled.length
+    const post = (route, data) => page.request.post(api + route, { headers:{ 'X-CSRF-Token':csrfToken }, data })
+    for (const route of ['resolve', 'guess-episode']) {
+      expect((await page.request.post(api + route, { data:{} })).status()).toBe(403)
+      expect((await post(route, '{')).status()).toBe(400)
+    }
+    const resolved = await post('resolve', { baseId:base.id, path:'feed' })
+    expect(resolved.status()).toBe(200)
+    expect(await resolved.json()).toMatchObject({ ok:true, name:'Demo', feedTitle:'Demo', meta:null })
+    const guess = text => post('guess-episode', { text })
+    for (const [text, code] of [[' ', 'EMPTY_TEXT'], ['x'.repeat(401), 'TEXT_TOO_LONG']]) {
+      const bad = await guess(text)
+      expect(bad.status()).toBe(400)
+      expect((await bad.json()).code).toBe(code)
+    }
+    const guessed = await guess('Demo S01E03\n\nunknown')
+    expect(guessed.status()).toBe(200)
+    expect(await guessed.json()).toMatchObject({ ok:true, results:[{ episode:3 }, { episode:null, label:'未识别' }] })
+    expect((await (await guess('abc\n'.repeat(51))).json()).results).toHaveLength(50)
+    if (packaged) {
+      for (const route of ['resolve', 'guess-episode']) {
+        await expect.poll(() => handled.slice(start).filter(e => e.route === '/api/' + route)
+          .map(e => e.status)).toEqual(route === 'resolve' ? [403, 400, 200] : [403, 400, 400, 400, 200, 200])
+      }
+    }
+  }
   const updated = await page.request.put(api + 'bases/' + base.id, {
     headers: { 'X-CSRF-Token': csrfToken }, data: { note: ' local ' }
   })

@@ -16,6 +16,11 @@ export interface PreviewResult {
 
 export interface PreviewQueries {
   readJson(stream: Readable): Promise<JsonObject>;
+  resolveName(input: JsonObject): Promise<{ url: string; name: string; feedTitle: string; meta: JsonObject | null }>;
+  guessEpisode(text: unknown): { results: Array<{
+    input: string; episode: number | null; from: number | null; to: number | null;
+    kind: string; label: string; source: string;
+  }> };
   previewInput(input: JsonObject): Promise<PreviewResult>;
   logPreviewFailure(message: string): void;
 }
@@ -37,6 +42,12 @@ export function registerPreview(routes: FastifyInstance, context: PreviewQueries
   routes.register(async (preview) => {
     preview.removeAllContentTypeParsers();
     preview.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
+    preview.post<{ Body: JsonObject }>('/api/resolve', async (request) => ({
+      ok: true, ...await context.resolveName(request.body ?? {}),
+    }));
+    preview.post<{ Body: JsonObject }>('/api/guess-episode', async (request) => ({
+      ok: true, ...context.guessEpisode(request.body?.text),
+    }));
     preview.post<{ Body: JsonObject }>('/api/preview', async (request, reply) => {
       try {
         return await context.previewInput(request.body ?? {});

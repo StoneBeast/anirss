@@ -1018,6 +1018,8 @@ async function start() {
       createPath,
       setDefaultDownload,
       readPaths: () => engine.data.paths,
+      resolveName: (input) => engine.resolveName(input),
+      guessEpisode: (text) => engine.guessEpisodeTool(text),
       previewInput: (input) => engine.previewInput(input),
       logPreviewFailure: (message) => engine.log('error', `POST /api/preview -> ${message}`),
       searchBangumi: (input) => engine.searchBangumi(input),
