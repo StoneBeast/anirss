@@ -585,6 +585,19 @@ try {
   await episode.getByRole('button',{name:'跳过此条'}).click()
   await expect(episode).toContainText('已跳过')
   expect((await cachedEpisode()).skipped).toBe(true)
+  const singleStart = handled.length
+  const downloadUrl = skipPath + '/download'
+  for (const [data, status, code] of [
+    [{}, 400, 'EMPTY_KEY'], [{ key:'missing' }, 404, 'ITEM_NOT_FOUND'],
+    [{ key:skipKey, force:true }, 409, 'ITEM_SKIPPED']
+  ]) {
+    const rejected = await page.request.post(downloadUrl, { headers:{ 'X-CSRF-Token':csrfToken }, data })
+    expect(rejected.status()).toBe(status)
+    expect((await rejected.json()).code).toBe(code)
+  }
+  expect(submitted).toHaveLength(0)
+  if (packaged) await expect.poll(() => handled.slice(singleStart).filter(e => e.route === '/api/subs/:id/download')
+    .map(e => e.status)).toEqual([400, 404, 409])
   await button('关闭').click()
   await button('预览').click()
   await episode.getByRole('button',{name:'恢复下载'}).click()
@@ -829,9 +842,18 @@ try {
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
   await search.fill('Demo 更新')
   await button('预览').click()
-  await episode.getByRole('button',{name:'下载',exact:true}).click()
+  const downloadEpisode = async (name, status) => {
+    const start = handled.length
+    const response = page.waitForResponse(r => r.url() === downloadUrl && r.request().method() === 'POST')
+    await episode.getByRole('button',{ name, exact:true }).click()
+    const result = await response
+    expect(result.status()).toBe(200)
+    expect(await result.json()).toMatchObject({ ok:status !== 'failed', record:{ status } })
+    if (packaged) await expect.poll(() => handled.slice(start)).toContainEqual({ route:'/api/subs/:id/download', status:200 })
+  }
+  await downloadEpisode('下载', 'ok')
   await expect(page.getByRole('dialog')).toContainText('已提交到 qBittorrent')
-  await episode.getByRole('button',{name:'重新下载'}).click()
+  await downloadEpisode('重新下载', 'duplicate')
   await expect(page.getByRole('dialog')).toContainText('相同地址已经提交过')
   await button('关闭').click()
   const existingStart = handled.length
@@ -948,7 +970,7 @@ try {
   torrentPresent = false
   rejectAdd = true
   await page.getByRole('article').filter({hasText:'Demo 更新'}).getByLabel('预览').click()
-  await episode.getByRole('button',{name:'下载',exact:true}).click()
+  await downloadEpisode('下载', 'failed')
   await expect(page.getByRole('dialog')).toContainText('415')
   await button('关闭').click()
   await downloadsLink.click()
