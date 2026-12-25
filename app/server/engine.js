@@ -3,7 +3,7 @@
 const { defaultData } = require('./store');
 const { createHmac, randomBytes } = require('node:crypto');
 const {
-  APP_VERSION,
+  APP_NAME, APP_VERSION,
   uid,
   nowMs,
   httpError,
@@ -466,12 +466,16 @@ class Engine {
       this.log('info', `已更新「${sub.name}」番组信息${meta && meta.title ? `：${meta.title}` : ''}${meta && meta.bgmUrl ? '（含 Bangumi 链接）' : ''}`);
       return this.publicSub(sub);
     } catch (e) {
-      sub.meta.error = e.message;
+      // 上游错误可能带有响应正文，Next 的公开元数据和日志只保留固定提示。
+      const failure = (APP_NAME === 'anirss-next' || process.env.ANIRSS_NEXT_DEV === '1') && (!e.status || e.status >= 500)
+        ? httpError(e.status || 500, '刷新番组信息失败，请稍后重试', e.status ? e.code : 'INTERNAL')
+        : e;
+      sub.meta.error = failure.message;
       sub.meta.fetchedAt = nowMs();
       sub.updatedAt = nowMs();
       this.store.scheduleSave();
-      this.log('error', `更新「${sub.name}」番组信息失败：${e.message}`);
-      if (options.throwOnError) throw e;
+      this.log('error', `更新「${sub.name}」番组信息失败：${failure.message}`);
+      if (options.throwOnError) throw failure;
       return this.publicSub(sub);
     }
   }

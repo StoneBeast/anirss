@@ -100,6 +100,7 @@ for (const fixture of [httpProxy, socks]) {
 }
 let searchFeedCalls = 0
 let searchPageCalls = 0
+let failMeta = false
 let holdPreviewFeed
 const rss = createServer(async (_req, res) => {
   const url = new URL(_req.url, 'http://localhost')
@@ -128,6 +129,7 @@ const rss = createServer(async (_req, res) => {
     return res.end('<div class="list"><a href="/Home/Bangumi/4059"><div class="an-text" title="星空纪行">星空纪行</div></a></div>')
   }
   if (url.pathname === '/Home/Bangumi/4059') {
+    if (failMeta) return res.writeHead(503).end('mock upstream detail')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     return res.end(`<p class="bangumi-title">星空纪行</p>
       <div class="bangumi-poster" style="background-image:url(/missing.jpg)"></div>
@@ -396,6 +398,9 @@ try {
     })
     expect(created.status()).toBe(201)
     const path = api + 'subs/' + (await created.json()).sub.id
+    const missingHome = await page.request.post(path + '/meta', { headers })
+    expect(missingHome.status()).toBe(400)
+    expect((await missingHome.json()).code).toBe('NO_HOME_URL')
     const preview = await page.request.post(path + '/preview', { headers })
     expect(preview.status()).toBe(200)
     const start = handled.length
@@ -737,9 +742,36 @@ try {
   expect(await page.evaluate(() => history.length)).toBe(length)
   await page.reload()
   await title('星空纪行')
+  const metaStart = handled.length
+  const metaSub = (await (await page.request.get(api + 'subs')).json()).subs.find(sub => sub.url.includes('bangumiId=4059'))
+  failMeta = true
+  try {
+    const failure = await page.request.post(api + 'subs/' + metaSub.id + '/meta', { headers:{ 'X-CSRF-Token':csrfToken } })
+    expect(failure.status()).toBe(502)
+    const body = await failure.json()
+    expect(body.code).toBe('HTTP_STATUS')
+    if (packaged) expect(body.error).toBe('服务器内部错误')
+    const failedSubs = await (await page.request.get(api + 'subs')).json()
+    expect(failedSubs.subs.find(sub => sub.id === metaSub.id).meta.error).toBe('刷新番组信息失败，请稍后重试')
+    const logResponse = await page.request.get(api + 'logs')
+    expect(logResponse.status()).toBe(200)
+    const { logs } = await logResponse.json()
+    expect(logs).toContainEqual(expect.objectContaining({
+      level:'error', msg:expect.stringContaining('更新「' + metaSub.name + '」番组信息失败：刷新番组信息失败，请稍后重试')
+    }))
+    expect(JSON.stringify(logs)).not.toContain('mock upstream detail')
+  } finally {
+    failMeta = false
+  }
   const refreshed = page.waitForResponse(r => r.url().endsWith('/meta') && r.request().method() === 'POST')
   await button('刷新封面/番组信息').click()
-  expect((await refreshed).ok()).toBeTruthy()
+  const metaResponse = await refreshed
+  expect(metaResponse.status()).toBe(200)
+  const updatedMeta = await metaResponse.json()
+  expect(updatedMeta).toMatchObject({ ok:true, sub:{ id:metaSub.id, meta:{ title:'星空纪行', error:'', hasCover:true } } })
+  expect(updatedMeta.sub.meta.fetchedAt).toBeGreaterThan(0)
+  if (packaged) await expect.poll(() => handled.slice(metaStart).filter(e => e.route === '/api/subs/:id/meta')
+    .map(e => e.status)).toEqual([502, 200])
   await button('封面视图').click()
   await expect(page.locator('.tile-cover-empty')).toHaveCount(2)
   await button('列表视图').click()
