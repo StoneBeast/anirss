@@ -1020,6 +1020,7 @@ async function start() {
       logPreviewFailure: (message) => engine.log('error', `POST /api/preview -> ${message}`),
       searchBangumi: (input) => engine.searchBangumi(input),
       logSearchFailure: (message) => engine.log('error', `GET /api/search -> ${message}`),
+      retryDownload: (id) => engine.retryDownload(id),
       clearDownloads: () => engine.clearDownloads(),
       readDownloads: (limit) => engine.downloadsPublic(limit),
       qbStatus: (force) => engine.qbStatus(force),

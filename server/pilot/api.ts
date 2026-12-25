@@ -114,13 +114,14 @@ export async function createDispatcher<C>(context: Context<C>) {
         const start = pathname.lastIndexOf('/') + 1;
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
       } else if (
+        (req.method === 'POST' && /^\/api\/downloads\/[^/]+\/retry$/.test(pathname)) ||
         (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset|preview|check|download|download-existing|meta)$/.test(pathname)) ||
         (req.method === 'PUT' && /^\/api\/subs\/[^/]+\/skip-item$/.test(pathname)) ||
         (req.method === 'GET' && /^\/api\/subs\/[^/]+\/items$/.test(pathname))
       ) {
         const end = pathname.lastIndexOf('/');
-        const id = pathname.slice('/api/subs/'.length, end);
-        routePath = `/api/subs/${encodeURIComponent(id)}${pathname.slice(end)}`;
+        const start = pathname.lastIndexOf('/', end - 1) + 1;
+        routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start, end)) + pathname.slice(end);
       } else if (!host.routes.has(`${req.method} ${pathname}`)) return false;
       const originalUrl = req.url ?? '/';
       host.requests.set(req, { source, originalUrl });

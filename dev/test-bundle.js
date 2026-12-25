@@ -174,6 +174,7 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  const retried = [];
   let clearCalls = 0;
   let checkAllCalls = 0;
   const subPreviewErrors = [];
@@ -181,6 +182,12 @@ async function verifyListeners(context, headers, csrfToken) {
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
+    async retryDownload(id) {
+      retried.push(id);
+      if (id === 'missing') throw Object.assign(new Error('记录不存在'), { status: 404, code: 'DOWNLOAD_NOT_FOUND' });
+      if (id === 'pending') throw Object.assign(new Error('提交中'), { status: 409, code: 'ALREADY_PENDING' });
+      return { id, status: id === 'duplicate' ? 'duplicate' : 'ok', error: '' };
+    },
     clearDownloads() {
       return { cleared: clearCalls++ === 0 ? 1200 : 0 };
     },
@@ -333,6 +340,29 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE', headers), 403);
     assert.strictEqual(await request(host, '/api/downloads/', 'DELETE', write), 404);
     assert.strictEqual(clearCalls, 0);
+    const retryPath = '/api/downloads/a/retry';
+    assert.strictEqual(await request(host, retryPath, 'POST', {}), 401);
+    assert.strictEqual(await request(host, retryPath, 'POST', headers), 403);
+    assert.strictEqual(await request(host, retryPath, 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/downloads/a%2Fb/retry', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/downloads/a/allow-redownload', 'POST', write), 404);
+    assert.deepStrictEqual(retried, []);
+    const retry = (id) => fetch(`${write.Origin}/gateway/api/downloads/${id}/retry`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    for (const [id, status, code] of [['missing', 404, 'DOWNLOAD_NOT_FOUND'], ['pending', 409, 'ALREADY_PENDING']]) {
+      const response = await retry(id);
+      assert.strictEqual(response.status, status);
+      assert.strictEqual((await response.json()).code, code);
+    }
+    const repeated = await retry('duplicate');
+    assert.strictEqual(repeated.status, 200);
+    assert.deepStrictEqual(await repeated.json(), { ok: false, record: { id: 'duplicate', status: 'duplicate', error: '' } });
+    const submittedRetry = await retry('a%252Fb%3F');
+    assert.strictEqual(submittedRetry.status, 200);
+    checkHeaders(submittedRetry);
+    assert.deepStrictEqual(await submittedRetry.json(), { ok: true, record: { id: 'a%2Fb?', status: 'ok', error: '' } });
+    assert.deepStrictEqual(retried, ['missing', 'pending', 'duplicate', 'a%2Fb?']);
     for (const [body, cleared] of [['{', 1200], [undefined, 0]]) {
       const response = await fetch(`${write.Origin}/gateway/api/downloads?limit=1`, {
         method: 'DELETE', headers: { ...write, 'Content-Type': 'application/json' }, body,
