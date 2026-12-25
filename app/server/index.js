@@ -995,6 +995,7 @@ async function start() {
       checkSub: (sub, options) => engine.checkSub(sub, options),
       previewSub: (id) => engine.previewSub(id),
       logSubPreviewFailure: (message) => engine.log('error', `POST /api/subs/:id/preview -> ${message}`),
+      downloadExisting: (id) => engine.downloadExisting(id),
       resetSub: (id) => engine.resetSub(id),
       toggleSub: (id, enabled) => engine.toggleSub(id, enabled),
       updateSub: (id, body) => engine.updateSub(id, body),

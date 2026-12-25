@@ -205,6 +205,10 @@ async function verifyListeners(context, headers, csrfToken) {
       this.findSub(id);
       return { cached: false, at: 0, feedTitle: '', items: [] };
     },
+    async downloadExisting(id) {
+      if (id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
+      return { subId: id, downloaded: 2, duplicates: 1, failed: 0 };
+    },
     resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
     toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
@@ -355,6 +359,24 @@ async function verifyListeners(context, headers, csrfToken) {
       assert.deepStrictEqual(await failure.json(), { code, error });
     }
     assert.deepStrictEqual(subPreviewErrors, ['不是 RSS', '预览失败（HTTP 502）']);
+    const existingPath = '/api/subs/missing/download-existing';
+    assert.strictEqual(await request(host, existingPath, 'POST', {}), 401);
+    assert.strictEqual(await request(host, existingPath, 'POST', headers), 403);
+    assert.strictEqual(await request(host, existingPath, 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/download-existing', 'POST', write), 404);
+    const existing = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/download-existing`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    const missingExisting = await existing('missing');
+    assert.strictEqual(missingExisting.status, 404);
+    assert.strictEqual((await missingExisting.json()).code, 'SUB_NOT_FOUND');
+    const conflict = await existing('busy');
+    assert.strictEqual(conflict.status, 409);
+    assert.strictEqual((await conflict.json()).code, 'ALREADY_CHECKING');
+    const submitted = await existing('a%252Fb%3F');
+    assert.strictEqual(submitted.status, 200);
+    checkHeaders(submitted);
+    assert.deepStrictEqual(await submitted.json(), { subId: 'a%2Fb?', downloaded: 2, duplicates: 1, failed: 0 });
     const reset = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/reset`, {
       method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
     });

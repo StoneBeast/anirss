@@ -5,6 +5,11 @@ import { sendPreviewError, type PreviewResult } from './preview';
 type JsonObject = Record<string, unknown>;
 type SubParams = { id: string };
 type SubRef = { id: string; enabled?: boolean };
+interface CheckResult {
+  subId: string; feedTitle: string; at: number; total: number; newCount: number;
+  matchedCount: number; skippedCount: number; downloaded: number; duplicates: number;
+  failed: number; seedOnly: boolean; durationMs: number; truncated: boolean; items: readonly unknown[];
+}
 interface PublicSub {
   id: string; name: string; enabled: boolean; seenCount: number; now: number;
 }
@@ -18,11 +23,8 @@ export interface SubQueries {
   createSub(input: JsonObject): Promise<{ sub: PublicSub; check: unknown; warning: string }>;
   findSub(id: string): SubRef;
   setSubItemSkipped(sub: SubRef, key: unknown, skipped: unknown): Promise<{ key: string; skipped: boolean; seen: boolean }>;
-  checkSub(sub: SubRef, options: { download: boolean; includeExisting: boolean }): Promise<{
-    subId: string; feedTitle: string; at: number; total: number; newCount: number;
-    matchedCount: number; skippedCount: number; downloaded: number; duplicates: number;
-    failed: number; seedOnly: boolean; durationMs: number; truncated: boolean; items: readonly unknown[];
-  }>;
+  checkSub(sub: SubRef, options: { download: boolean; includeExisting: boolean }): Promise<CheckResult>;
+  downloadExisting(id: string): Promise<CheckResult>;
   previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
   logSubPreviewFailure(message: string): void;
   resetSub(id: string): PublicSub & { clearedRecords: number };
@@ -83,6 +85,10 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       } catch (error) {
         return sendPreviewError(error, reply, context.logSubPreviewFailure);
       }
+    });
+    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/download-existing', async ({ params }) => {
+      context.findSub(params.id);
+      return context.downloadExisting(params.id);
     });
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/reset', async ({ params }) => {
       context.findSub(params.id);
