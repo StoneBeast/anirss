@@ -1037,7 +1037,13 @@ try {
   await expect(page.getByText('已重新提交到 qBittorrent')).toBeVisible()
   expect(submitted).toHaveLength(2)
   await button('查看全部').click()
+  const allowStart = handled.length
+  const allowResponse = page.waitForResponse(r => r.url().endsWith('/allow-redownload') && r.request().method() === 'POST')
   await button('允许重下').click()
+  const allowed = await allowResponse
+  expect(allowed.status()).toBe(200)
+  expect(await allowed.json()).toMatchObject({ ok:true, record:{ id:successfulRetry.id, dedupe:false } })
+  if (packaged) await expect.poll(() => handled.slice(allowStart)).toContainEqual({ route:'/api/downloads/:id/allow-redownload', status:200 })
   await expect(page.getByText(/已允许重新下载该条目/)).toBeVisible()
   await page.reload()
   await expect(page.locator('.download-table')).toBeVisible()

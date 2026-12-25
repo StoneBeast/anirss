@@ -182,6 +182,10 @@ async function verifyListeners(context, headers, csrfToken) {
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
+    allowRedownload(id) {
+      if (id === 'missing') throw Object.assign(new Error('记录不存在'), { status: 404, code: 'DOWNLOAD_NOT_FOUND' });
+      return { ok: true, record: { id, dedupe: false } };
+    },
     async retryDownload(id) {
       retried.push(id);
       if (id === 'missing') throw Object.assign(new Error('记录不存在'), { status: 404, code: 'DOWNLOAD_NOT_FOUND' });
@@ -345,7 +349,20 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, retryPath, 'POST', headers), 403);
     assert.strictEqual(await request(host, retryPath, 'GET'), 404);
     assert.strictEqual(await request(host, '/api/downloads/a%2Fb/retry', 'POST', write), 404);
-    assert.strictEqual(await request(host, '/api/downloads/a/allow-redownload', 'POST', write), 404);
+    const allowPath = '/api/downloads/a/allow-redownload';
+    assert.strictEqual(await request(host, allowPath, 'POST', {}), 401);
+    assert.strictEqual(await request(host, allowPath, 'POST', headers), 403);
+    assert.strictEqual(await request(host, allowPath, 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/downloads/a%2Fb/allow-redownload', 'POST', write), 404);
+    const allow = (id) => fetch(`${write.Origin}/gateway/api/downloads/${id}/allow-redownload`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    const absentDownload = await allow('missing');
+    assert.strictEqual(absentDownload.status, 404);
+    assert.strictEqual((await absentDownload.json()).code, 'DOWNLOAD_NOT_FOUND');
+    const allowed = await allow('a%252Fb%3F');
+    assert.strictEqual(allowed.status, 200);
+    assert.deepStrictEqual(await allowed.json(), { ok: true, record: { id: 'a%2Fb?', dedupe: false } });
     assert.deepStrictEqual(retried, []);
     const retry = (id) => fetch(`${write.Origin}/gateway/api/downloads/${id}/retry`, {
       method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',

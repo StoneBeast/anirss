@@ -3,6 +3,7 @@ import type { ParsedUrlQuery } from 'node:querystring';
 import { gzipSync } from 'node:zlib';
 
 export interface DownloadQueries {
+  allowRedownload(id: string): { ok: boolean; record: { id: string; dedupe: boolean } };
   retryDownload(id: string): Promise<{ id: string; status: 'ok' | 'duplicate' | 'failed'; error: string }>;
   clearDownloads(): { cleared: number };
   readDownloads(limit: number): readonly unknown[];
@@ -15,12 +16,15 @@ export function registerDownloads(routes: FastifyInstance, context: DownloadQuer
   });
 
   routes.register(async (writes) => {
-    // 原生入口忽略重试与清空请求的正文，保留空体及非 JSON 客户端的行为。
+    // 原生入口忽略下载记录写请求的正文，保留空体及非 JSON 客户端的行为。
     writes.removeAllContentTypeParsers();
     writes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
     writes.post<{ Params: { id: string } }>('/api/downloads/:id/retry', async ({ params }) => {
       const record = await context.retryDownload(params.id);
       return { ok: record.status === 'ok', record };
+    });
+    writes.post<{ Params: { id: string } }>('/api/downloads/:id/allow-redownload', async ({ params }) => {
+      return context.allowRedownload(params.id);
     });
     writes.delete('/api/downloads', async () => ({ ok: true, ...context.clearDownloads() }));
   });
