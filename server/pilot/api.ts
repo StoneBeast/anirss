@@ -6,6 +6,7 @@ import { registerPaths, type PathQueries } from './paths';
 import { registerBases, type BaseQueries } from './bases';
 import { registerPreview, type PreviewQueries } from './preview';
 import { registerSearch, type SearchQueries } from './search';
+import { registerImages, type ImageQueries } from './images';
 import { registerDownloads, type DownloadQueries } from './downloads';
 import { registerProxy, type ProxyQueries } from './proxy';
 import { registerQb, type QbQueries } from './qb';
@@ -15,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
+interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, ImageQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
   app: string;
   version: string;
   socket: boolean;
@@ -93,6 +94,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     registerPaths(routes, context);
     registerPreview(routes, context);
     registerSearch(routes, context);
+    registerImages(routes, context);
     registerDownloads(routes, context);
     registerProxy(routes, context);
     registerQb(routes, context);
@@ -109,7 +111,10 @@ export async function createDispatcher<C>(context: Context<C>) {
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
-      if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths|subs)\/[^/]+$/.test(pathname)) {
+      if (
+        ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths|subs)\/[^/]+$/.test(pathname)) ||
+        (req.method === 'GET' && /^\/api\/cover\/[^/]+$/.test(pathname))
+      ) {
         // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
         const start = pathname.lastIndexOf('/') + 1;
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));

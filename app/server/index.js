@@ -987,6 +987,8 @@ async function start() {
       auth,
       resolveContext: (req, source) => auth.resolveContext(req, source),
       readState,
+      getCover: (id) => engine.getCover(id),
+      fetchImage: (url) => engine.fetchImage(url),
       readPublicSubs,
       checkAll: () => engine.checkAll(),
       getCachedItems: (id) => engine.getCachedItems(id),

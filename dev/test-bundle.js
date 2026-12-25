@@ -174,6 +174,8 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  const pictures = [];
+  const imageData = { buffer: Buffer.from([0, 255, 128, 10]), contentType: 'image/webp' };
   const retried = [];
   let clearCalls = 0;
   let checkAllCalls = 0;
@@ -182,6 +184,8 @@ async function verifyListeners(context, headers, csrfToken) {
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
+    async getCover(id) { pictures.push(id); return imageData; },
+    async fetchImage(url) { pictures.push(url); return imageData; },
     allowRedownload(id) {
       if (id === 'missing') throw Object.assign(new Error('记录不存在'), { status: 404, code: 'DOWNLOAD_NOT_FOUND' });
       return { ok: true, record: { id, dedupe: false } };
@@ -344,6 +348,22 @@ async function verifyListeners(context, headers, csrfToken) {
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE', headers), 403);
     assert.strictEqual(await request(host, '/api/downloads/', 'DELETE', write), 404);
     assert.strictEqual(clearCalls, 0);
+    for (const route of ['/api/image', '/api/cover/a']) {
+      assert.strictEqual(await request(host, route, 'GET', {}), 401);
+      assert.strictEqual(await request(host, route, 'HEAD'), 404);
+    }
+    assert.strictEqual(await request(host, '/api/cover/a%2Fb'), 404);
+    assert.deepStrictEqual(pictures, []);
+    for (const path of ['cover/a%252Fb%3F', 'image?url=one&url=two']) {
+      const response = await fetch(`${write.Origin}/gateway/api/${path}`, { headers });
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.headers.get('content-type'), imageData.contentType);
+      assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
+      assert.strictEqual(response.headers.get('content-security-policy'), 'sandbox');
+      assert.strictEqual(response.headers.get('content-length'), '4');
+      assert.deepStrictEqual(Buffer.from(await response.arrayBuffer()), imageData.buffer);
+    }
+    assert.deepStrictEqual(pictures, ['a%2Fb?', ['one', 'two']]);
     const retryPath = '/api/downloads/a/retry';
     assert.strictEqual(await request(host, retryPath, 'POST', {}), 401);
     assert.strictEqual(await request(host, retryPath, 'POST', headers), 403);
