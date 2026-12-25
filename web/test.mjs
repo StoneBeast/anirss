@@ -545,7 +545,14 @@ try {
   await page.getByLabel('包含正则').fill('2160p')
   await button('保存修改').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  const batchStart = handled.length
+  const batchResponse = page.waitForResponse(r => r.url() === api + 'check-all' && r.request().method() === 'POST')
   await button('全部检查').click()
+  const batch = await batchResponse
+  expect(batch.status()).toBe(202)
+  expect(await batch.json()).toEqual({ ok:true, started:0, total:0, queued:0, checking:0 })
+  if (packaged) await expect.poll(() => handled.slice(batchStart).filter(e => e.route === '/api/check-all')
+    .map(e => e.status)).toEqual([202])
   await expect(page.getByText('没有启用的追番')).toBeVisible()
   const manualStart = handled.length
   await button('立即检查并下载').click()
