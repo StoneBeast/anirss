@@ -1,12 +1,12 @@
 # AniRSS 后端迁移交接方案
 
-> **实施中 · Next 2.0.54**。已验证的后端提交为 `8790939`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
+> **实施中 · Next 2.0.55**。已验证的后端提交为 `4b4427c`。每批迁移后与[迁移清单](NEXT-TODO.md)同步更新。执行约定见[仓库约定](../AGENTS.md)及[共享后端指南](SERVER-GUIDE.md)。
 
 ## 1. 接手先看这里
 
-**已交付**：TS-001～014 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 10 个 GET、11 个 POST、7 个 PUT 和 3 个 DELETE 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.54` 是 FPK 升级序号。
+**已交付**：TS-001～014 完成，另从 index.js 提取了共享状态缓存和 [JSON 解析器](../server/src/json-body.ts)。Next 组装包的 10 个 GET、12 个 POST、7 个 PUT 和 3 个 DELETE 接口已交由 Fastify 处理，详见第 4 节。正式版和本地源码启动仍使用原分发。应用内版本为 `2.0.0`，`2.0.55` 是 FPK 升级序号。
 
-**下一批**：建议以 2.0.54 为对照包迁移 `POST /api/subs/:id/download-existing`，核对并发保护、历史条目与重复提交。下一项独立 TS 任务为 `updates.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
+**下一批**：建议以 2.0.55 为对照包迁移 `POST /api/subs/:id/download`，核对单集选择、重复提交和失败响应。下一项独立 TS 任务为 `updates.js`。每批编码使用独立的 GPT-6.3 Astra Low 审查，按功能小步提交。
 
 1. 在仓库根目录运行 `git status -sb` 和 `git rev-parse --short HEAD`。核对分支、未提交改动和基线差异，先读最新的 TS 迁移记录。
 2. 检查当前版本的[请求与启动入口](../app/server/index.js)、[编译脚本](../dev/build-server.js)和 [Next 组装脚本](../dev/build-next.py)。若已有新迁移，先修正本页模块归属。
@@ -81,7 +81,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 
 ## 4. 新旧路由如何共存
 
-[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.54 实际归属。
+[共享入口](../app/server/index.js)在环境管理员初始化后、监听前，仅为 `anirss-next` 加载 `api.bundle.js` 并等待分发器就绪。缺包时启动失败。`handleRequest` 先处理网关和路径解码，再将方法和路径精确匹配的请求交给 [Fastify](../server/pilot/api.ts)。受保护路由共用宿主的 AuthManager。以下为 2.0.55 实际归属。
 
 | Next 的方法与路径 | 权限 | 行为 |
 |---|---|---|
@@ -89,6 +89,7 @@ Next 使用 Fastify 复用原生请求与响应、按插件作用域执行认证
 | `GET /api/state` | 登录 | 先认证，再校验 ETag。命中直接返回 304，未命中按 Accept-Encoding 选择快照，保留 Vary |
 | `GET /api/subs` | 登录 | 无请求体，不分页，忽略查询参数。只读，按存储顺序逐项调用 `engine.publicSub`，返回 200 JSON `{ subs }`，空列表为 `[]`，Cache-Control 为 no-store |
 | `POST /api/subs` | 登录、来源和 CSRF | 读取 JSON，调用 createSub，201 原样返回 sub、check 和 warning |
+| `POST /api/subs/:id/download-existing` | 登录、来源和 CSRF | 忽略正文。检查中先返回 409 ALREADY_CHECKING，否则重置已见和历史去重，再检查下载。200 直接返回检查结果，下载器已有任务计入 downloaded 和 duplicates，不重复添加 |
 | `POST /api/subs/:id/check` | 登录、来源和 CSRF | 先查找追番再读 JSON。download 缺省为 true，传值按真值转换，includeExisting 仅接受布尔 true 开启。复用引擎检查及持久化，成功返回 200 和完整统计，最多 150 条明细。并发返回 409 ALREADY_CHECKING，5xx 隐藏详情并保留业务错误码 |
 | `PUT /api/subs/:id/skip-item` | 登录、来源和 CSRF | 先查找追番再解析 JSON，原样传递 key 和 skipped。引擎校验布尔值并更新缓存，返回 200 和 { item }，检查中返回 409 ALREADY_CHECKING |
 | `GET /api/subs/:id/items` | 登录 | 只读，引擎先查找追番。无缓存时返回 { cached: false, at: 0, feedTitle: "", items: [] }。命中时保留完整总数和截断标记，最多返回 150 条，忽略查询参数 |
@@ -223,6 +224,11 @@ BE 编号表示任务范围，部分阶段并行推进。下表按实际完成�
 `bundle:server`、`test:api`、`test:contract`、`verify:server` 仍为建议命令。实际构建器由 Next 组装脚本调用。
 
 ### 最近交付与验证
+
+- 2.0.55 · `4b4427c` 接管 SUB-014 补下现有匹配，`f8fb8c6` 验证检查期间返回 409、用户取消和确认后的实际分发、重复统计及模拟下载器提交次数。
+- 在 web 执行 `npm run build:next -- --version 2.0.55 --upgrade-from ../dist/anirss-next-2.0.54.fpk`，升级、重启与解包 Chrome 回归通过。
+- Ubuntu 22.04.5 x86_64 / Node 24.24.0 实机校验两个 FPK 的 SHA-256 后分别解包。独立数据、回环模拟 RSS 和 qBittorrent，通过 Unix Socket 与网关前缀核对 401、403、404、409，非法 JSON 正文被忽略。首次补下添加 1 次，重启后会话及已见保留，再补下返回 downloaded=1、duplicates=1，两版各自累计只添加 1 次。
+- 本地包 1224144 字节，SHA-256 为 `2A7990E2C690E036DE95AA2784EE06CAFE8F9A6D6425105B1510ED5806FE0045`。
 
 - 2.0.54 · `8790939` 接管 SUB-011 单条追番检查。`adbda1f` 用回环 RSS 暂停首次检查，验证第二次返回 409，首次随后返回 200、总计 151 条、明细 150 条且未下载。解包 Chrome 确认手动检查也经过 Fastify。
 - 在 web 执行 `npm run build:next -- --version 2.0.54 --upgrade-from ../dist/anirss-next-2.0.53.fpk`，升级、重启及 Chrome 回归通过。对照包从 `c60ca45` 重建，首次状态轮询预期 304 实得 200，隔离工作树原样重跑通过。
