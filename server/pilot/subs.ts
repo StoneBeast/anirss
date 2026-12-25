@@ -27,6 +27,7 @@ export interface SubQueries {
   downloadFromSub(id: string, key: unknown, options: { force: boolean }): Promise<{
     status: 'ok' | 'duplicate' | 'failed'; error: string;
   }>;
+  refreshSubMeta(id: string, options: { throwOnError: true }): Promise<PublicSub>;
   downloadExisting(id: string): Promise<CheckResult>;
   previewSub(id: string): Promise<PreviewResult & { sub: PublicSub; newCount: number }>;
   logSubPreviewFailure(message: string): void;
@@ -99,6 +100,11 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/download-existing', async ({ params }) => {
       context.findSub(params.id);
       return context.downloadExisting(params.id);
+    });
+    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/meta', async ({ params }) => {
+      context.findSub(params.id);
+      const sub = await context.refreshSubMeta(params.id, { throwOnError: true });
+      return { ok: true, sub };
     });
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/reset', async ({ params }) => {
       context.findSub(params.id);

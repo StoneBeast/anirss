@@ -208,6 +208,11 @@ async function verifyListeners(context, headers, csrfToken) {
     async downloadFromSub(id, key, options) {
       return { subId: id, itemKey: key, force: options.force, status: 'ok', error: '' };
     },
+    async refreshSubMeta(id, options) {
+      assert.deepStrictEqual(options, { throwOnError: true });
+      if (id === 'failed') throw Object.assign(new Error('upstream detail'), { status: 502, code: 'HTTP_STATUS' });
+      return { id, meta: { title: '测试番组' } };
+    },
     async downloadExisting(id) {
       if (id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
       return { subId: id, downloaded: 2, duplicates: 1, failed: 0 };
@@ -380,6 +385,24 @@ async function verifyListeners(context, headers, csrfToken) {
         ok: true, record: { subId: 'a%2Fb?', itemKey: 'one', force: !!force, status: 'ok', error: '' },
       });
     }
+    const metaPath = '/api/subs/missing/meta';
+    assert.strictEqual(await request(host, metaPath, 'POST', {}), 401);
+    assert.strictEqual(await request(host, metaPath, 'POST', headers), 403);
+    assert.strictEqual(await request(host, metaPath, 'GET', headers), 404);
+    assert.strictEqual(await request(host, '/api/subs/a%2Fb/meta', 'POST', write), 404);
+    const refresh = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/meta`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    const missingMeta = await refresh('missing');
+    assert.strictEqual(missingMeta.status, 404);
+    assert.strictEqual((await missingMeta.json()).code, 'SUB_NOT_FOUND');
+    const failedMeta = await refresh('failed');
+    assert.strictEqual(failedMeta.status, 502);
+    assert.deepStrictEqual(await failedMeta.json(), { error: '服务器内部错误', code: 'HTTP_STATUS' });
+    const refreshed = await refresh('a%252Fb%3F');
+    assert.strictEqual(refreshed.status, 200);
+    checkHeaders(refreshed);
+    assert.deepStrictEqual(await refreshed.json(), { ok: true, sub: { id: 'a%2Fb?', meta: { title: '测试番组' } } });
     const existingPath = '/api/subs/missing/download-existing';
     assert.strictEqual(await request(host, existingPath, 'POST', {}), 401);
     assert.strictEqual(await request(host, existingPath, 'POST', headers), 403);
