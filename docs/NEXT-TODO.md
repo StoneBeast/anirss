@@ -103,6 +103,10 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 
 ### 后端框架接入
 
+- [x] Next 番组信息刷新 2.0.57 · `d2d0010` 接管 SUB-002 番组信息刷新，`c1de40e` 避免 Next 刷新失败时把上游正文写入元数据和日志。已有历史记录不做批量改写。Chrome 验证无主页、上游失败、重新刷新成功和 Fastify 实际分发。
+- 在 web 执行 `npm run build:next -- --version 2.0.57 --upgrade-from ../dist/anirss-next-2.0.56.fpk`，升级、重启与解包 Chrome 回归通过。
+- Ubuntu 22.04.5 x86_64 / Node 24.15.0 校验两包 SHA-256 并隔离解包。经 Unix Socket 网关验证 401、403、404、忽略非法正文、只选图片时直连、选择番剧信息时走模拟代理、直连地址优先、502 和恢复。2.0.56 会回显并保存模拟上游正文，2.0.57 的响应、元数据及日志均无该片段，重启后再次核对。
+
 - [x] Next 单集下载 2.0.56 · `c881ff3` 接管 SUB-014 单集下载，`941c953` 在 Chrome 核对缺少 key、条目不存在、已跳过、成功、重复及失败响应，确认解包服务实际走 Fastify。
 - 在 web 执行 `npm run build:next -- --version 2.0.56 --upgrade-from ../dist/anirss-next-2.0.55.fpk`，升级、重启与解包 Chrome 回归通过。
 - Ubuntu 22.04.5 x86_64 / Node 24.15.0 上核对两包 SHA-256，分别解包并用独立数据、模拟 RSS 和 qBittorrent 经 Unix Socket 网关验证。两版均通过 401、403、404、非法 JSON、缺少 key、跳过与恢复、首次提交和重启去重。强制下载仍识别下载器已有任务，模拟下载器拒绝添加（415）时接口返回 200、ok=false、record.status=failed。
