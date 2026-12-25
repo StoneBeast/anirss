@@ -988,6 +988,7 @@ async function start() {
       resolveContext: (req, source) => auth.resolveContext(req, source),
       readState,
       readPublicSubs,
+      checkAll: () => engine.checkAll(),
       getCachedItems: (id) => engine.getCachedItems(id),
       createSub: (body) => engine.createSub(body),
       findSub: (id) => engine.findSub(id),

@@ -15,6 +15,7 @@ interface PublicSub {
 }
 
 export interface SubQueries {
+  checkAll(): { started: number; total: number; queued: number; checking: number };
   readPublicSubs(): readonly PublicSub[];
   getCachedItems(id: string):
     | { cached: false; at: 0; feedTitle: ''; items: [] }
@@ -89,6 +90,9 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
   routes.register(async (withoutBody) => {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
+    withoutBody.post('/api/check-all', async (_request, reply) => {
+      return reply.code(202).send({ ok: true, ...context.checkAll() });
+    });
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/preview', async ({ params }, reply) => {
       context.findSub(params.id);
       try {

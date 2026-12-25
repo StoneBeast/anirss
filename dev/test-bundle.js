@@ -174,11 +174,16 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  let checkAllCalls = 0;
   const subPreviewErrors = [];
   const cacheReads = [];
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
+    checkAll() {
+      checkAllCalls++;
+      return { started: 2, total: 4, queued: 1, checking: 3 };
+    },
     async createSub(body) { return { sub: body, check: null, warning: '首次检查失败' }; },
     findSub(id) {
       if (id === 'missing') throw Object.assign(new Error('追番不存在'), { statusCode: 404, status: 404, code: 'SUB_NOT_FOUND' });
@@ -308,6 +313,18 @@ async function verifyListeners(context, headers, csrfToken) {
     const unavailable = await check('failed', '{}');
     assert.strictEqual(unavailable.status, 502);
     assert.deepStrictEqual(await unavailable.json(), { error: '服务器内部错误', code: 'QB_UNAVAILABLE' });
+    assert.strictEqual(await request(host, '/api/check-all', 'POST', {}), 401);
+    assert.strictEqual(await request(host, '/api/check-all', 'POST', headers), 403);
+    assert.strictEqual(await request(host, '/api/check-all', 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/check-all/', 'POST', write), 404);
+    assert.strictEqual(checkAllCalls, 0);
+    const batch = await fetch(`${write.Origin}/gateway/api/check-all`, {
+      method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    assert.strictEqual(batch.status, 202);
+    checkHeaders(batch);
+    assert.deepStrictEqual(await batch.json(), { ok: true, started: 2, total: 4, queued: 1, checking: 3 });
+    assert.strictEqual(checkAllCalls, 1);
     const subsUrl = `${write.Origin}/api/subs`;
     assert.strictEqual(await request(host, '/api/subs/missing/skip-item', 'PUT', headers), 403);
     assert.strictEqual(await request(host, '/api/subs/a/skip-item', 'POST', write), 404);
