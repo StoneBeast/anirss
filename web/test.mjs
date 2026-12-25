@@ -1015,8 +1015,25 @@ try {
   await downloadsLink.click()
   await page.getByRole('button',{name:/^失败/}).click()
   await expect(page.locator('.download-table')).toContainText('415')
+  const retryStart = handled.length
+  const retryFailedDownload = async (ok, status) => {
+    const response = page.waitForResponse(r => r.url().endsWith('/retry') && r.request().method() === 'POST')
+    await button('重试').click()
+    const result = await response
+    expect(result.status()).toBe(200)
+    const body = await result.json()
+    expect(body).toMatchObject({ ok, record:{ status } })
+    return body.record
+  }
+  const rejectedRetry = await retryFailedDownload(false, 'failed')
+  expect(rejectedRetry.error).toContain('415')
+  expect(submitted).toHaveLength(1)
   rejectAdd = false
-  await button('重试').click()
+  const successfulRetry = await retryFailedDownload(true, 'ok')
+  expect(successfulRetry.id).toBe(rejectedRetry.id)
+  expect(successfulRetry.error).toBe('')
+  if (packaged) await expect.poll(() => handled.slice(retryStart).filter(e => e.route === '/api/downloads/:id/retry')
+    .map(e => e.status)).toEqual([200, 200])
   await expect(page.getByText('已重新提交到 qBittorrent')).toBeVisible()
   expect(submitted).toHaveLength(2)
   await button('查看全部').click()
