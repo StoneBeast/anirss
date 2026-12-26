@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const urlmod = require('url');
-const { sendJson, sendBuffer, sendJsonGz, stateCacheResponse, serveStatic } = require('./http-response');
+const { createHttpServer } = require('./http-dispatch');
+const { sendJson, sendBuffer, sendJsonGz, stateCacheResponse } = require('./http-response');
 
 const { Store } = require('./store');
 const { Engine } = require('./engine');
@@ -64,13 +63,6 @@ let store;
 let engine;
 let auth;
 let nextApi;
-
-const SERVER_TIMEOUTS = {
-  headersTimeout: 20 * 1000,
-  keepAliveTimeout: 30 * 1000,
-  requestTimeout: 120 * 1000,
-  connectionsCheckingInterval: 10 * 1000,
-};
 
 let readState;
 
@@ -717,71 +709,6 @@ async function handleApi(req, res, pathname, query, ctx) {
   throw httpError(404, `接口不存在：${method} ${pathname}`, 'API_NOT_FOUND');
 }
 
-function handleRequest(req, res, opts) {
-  const isSocketGateway = !!(opts && opts.isSocketGateway);
-  let pathname;
-  let parsed;
-  try {
-    parsed = urlmod.parse(req.url, true);
-    pathname = decodeURIComponent(parsed.pathname || '/');
-  } catch {
-    return sendJson(res, 400, { error: '无效的 URL' });
-  }
-
-  // 统一网关可能保留前缀，也可能已经剥离；两种都兼容
-  let matchedGatewayPrefix = '';
-  if (pathname === GATEWAY_PREFIX) {
-    res.writeHead(302, { Location: `${GATEWAY_PREFIX}/` });
-    return res.end();
-  }
-  if (pathname.startsWith(`${GATEWAY_PREFIX}/`)) {
-    pathname = pathname.slice(GATEWAY_PREFIX.length);
-    matchedGatewayPrefix = GATEWAY_PREFIX;
-  } else if (isSocketGateway) {
-    matchedGatewayPrefix = GATEWAY_PREFIX;
-  }
-
-  if (pathname.startsWith('/api/')) {
-    const source = { isSocketGateway, gatewayPrefix: matchedGatewayPrefix };
-    if (nextApi && nextApi.dispatch(req, res, pathname, source)) return;
-    const ctx = auth.resolveContext(req, source);
-    handleApi(req, res, pathname, parsed.query || {}, ctx)
-      .catch((e) => {
-        const status = Number(e && e.status) || 500;
-        if (status >= 500) {
-          engine.log('error', `${req.method} ${pathname} -> ${e.message}`);
-          console.error(e && e.stack ? e.stack : e);
-        }
-        if (!res.headersSent) {
-          const extra = e && e.retryAfter > 0 ? { 'Retry-After': String(e.retryAfter) } : {};
-          sendJson(res, status, {
-            error: e && e.message ? e.message : '服务器内部错误',
-            code: (e && e.code) || (status >= 500 ? 'INTERNAL' : 'ERROR'),
-            ...(e && e.retryAfter > 0 ? { retryAfter: e.retryAfter } : {}),
-          }, extra);
-        } else {
-          res.end();
-        }
-      });
-    return;
-  }
-
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
-  return serveStatic(req, res, pathname);
-}
-
-function createHttpServer(handler) {
-  const server = http.createServer({
-    connectionsCheckingInterval: SERVER_TIMEOUTS.connectionsCheckingInterval,
-  }, handler);
-  server.headersTimeout = SERVER_TIMEOUTS.headersTimeout;
-  server.keepAliveTimeout = SERVER_TIMEOUTS.keepAliveTimeout;
-  server.requestTimeout = SERVER_TIMEOUTS.requestTimeout;
-  return server;
-}
-
 async function start() {
   migrateLegacyData(DATA_DIR);
   store = new Store(path.join(DATA_DIR, 'config.json'));
@@ -889,6 +816,7 @@ async function start() {
     });
   }
 
+  const handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, nextApi, handleApi };
   const servers = [];
   if (process.env.ANIRSS_PASSWORD_SOCKET) {
     try {
@@ -918,7 +846,7 @@ async function start() {
   };
 
   if (PORT) {
-    const tcpServer = createHttpServer((req, res) => handleRequest(req, res, { isSocketGateway: false }));
+    const tcpServer = createHttpServer(handlers, false);
     listen(tcpServer, { port: PORT, host: HOST }, () => {
       console.log(`[anirss] listening on http://${HOST}:${PORT}`);
       if (HOST === '0.0.0.0') {
@@ -935,7 +863,7 @@ async function start() {
     } catch (e) {
       console.error(`[anirss] 无法清理旧 socket：${e.message}`);
     }
-    const socketServer = createHttpServer((req, res) => handleRequest(req, res, { isSocketGateway: true }));
+    const socketServer = createHttpServer(handlers, true);
     listen(socketServer, SOCKET, () => {
       try { fs.chmodSync(SOCKET, 0o660); } catch { /* ignore */ }
       console.log(`[anirss] listening on ${SOCKET}`);
