@@ -838,6 +838,9 @@ async function verifySessions() {
   const presets = [];
   const previews = [];
   const previewFailures = [];
+  const imports = [];
+  let exportsRead = 0;
+  const backup = { app: 'anirss', paths: [{ name: '动画' }] };
   const mediaReads = [];
   const extraInputs = [];
   const probes = [];
@@ -868,6 +871,9 @@ async function verifySessions() {
       mediaReads.push({ body, apply });
       return { rows: [], ...(apply ? {} : { token: 'preview' }) };
     },
+    exportConfig() { exportsRead++; return backup; },
+    readImportJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
+    importConfig(body) { imports.push(body); return { ok: true, imported: { paths: 1 } }; },
     async listMediaDirectories(body) {
       mediaReads.push(body);
       return { current: '', parent: null, authorized: true, directories: [] };
@@ -1001,6 +1007,20 @@ async function verifySessions() {
         assert.deepStrictEqual(mediaReads, [{ action: tool, apply: action === 'apply', body }]);
       }
     }
+    const exportUrl = `${base}/api/export`;
+    assert.strictEqual((await fetch(exportUrl)).status, 401);
+    assert.strictEqual(exportsRead, 0);
+    const attachment = await fetch(exportUrl, { headers });
+    assert.strictEqual(attachment.status, 200);
+    assert.strictEqual(attachment.headers.get('cache-control'), 'no-store');
+    assert.match(attachment.headers.get('content-disposition'), /^attachment; filename="anirss-backup-\d{8}\.json"$/);
+    assert.strictEqual(attachment.headers.get('content-type'), 'application/json; charset=utf-8');
+    const json = JSON.stringify(backup, null, 2);
+    assert.strictEqual(Number(attachment.headers.get('content-length')), Buffer.byteLength(json));
+    assert.strictEqual(await attachment.text(), json);
+    const restore = await verifyWriteAccess(base, headers, record.csrfToken, imports, '/api/import', 'POST');
+    assert.deepStrictEqual(await (await restore({ data: backup })).json(), { ok: true, imported: { paths: 1 } });
+    assert.deepStrictEqual(imports, [{ data: backup }]);
     const extraUrl = `${base}/api/extras`;
     const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;
     assert.strictEqual((await fetch(probeUrl)).status, 401);

@@ -1946,7 +1946,15 @@ try {
   await page.getByRole('button', { name: '关闭更新提醒' }).click()
   await expect(page.locator('[data-update-banner]')).toHaveCount(0)
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
+  const backupStart = handled.length
+  const emptyBackup = await page.request.post(api + 'import', {
+    headers:mediaHeaders, data:{ padding:' '.repeat(2 * 1024 * 1024) }
+  })
+  expect(emptyBackup.status()).toBe(400)
+  expect((await emptyBackup.json()).code).toBe('EMPTY_IMPORT')
   const exportRes = await page.request.get(api + 'export')
+  expect(exportRes.headers()['content-disposition']).toMatch(/^attachment; filename="anirss-backup-\d{8}\.json"$/)
+  expect(exportRes.headers()['cache-control']).toBe('no-store')
   expect(exportRes.ok()).toBeTruthy()
   const exportedText = await exportRes.text()
   expect(exportedText.includes(qbSecret)).toBeFalsy()
@@ -1954,6 +1962,9 @@ try {
   expect(exportedText.includes(password)).toBeFalsy()
   const exportedObj = JSON.parse(exportedText)
   expect(exportedObj.app).toBe('anirss')
+  expect(exportedObj).not.toHaveProperty('auth')
+  expect(exportedObj.qb).not.toHaveProperty('password')
+  expect(exportedObj.proxy).not.toHaveProperty('password')
   await page.locator('#import-file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{invalid') })
   await expect(page.getByText(/不是有效的 JSON 文件/)).toBeVisible()
   const localConnections = await state()
@@ -1976,6 +1987,10 @@ try {
   await page.locator('#import-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(modifiedExport)) })
   await page.getByRole('dialog').getByRole('button', { name: '覆盖导入' }).click()
   await expect(page.getByText(/已导入：路径/)).toBeVisible()
+  if (packaged) {
+    await expect.poll(() => handled.slice(backupStart)).toContainEqual({ route:'/api/export', status:200 })
+    await expect.poll(() => handled.slice(backupStart).filter(e => e.route === '/api/import').map(e => e.status)).toEqual([400, 200])
+  }
   await expect(page.getByText(/已导入：路径/)).not.toContainText(/代理|密码|qBittorrent|下载器/)
   await expect(page.locator('#qb-user')).toHaveValue(localConnections.qb.username)
   await expect(page.locator('#proxy-user')).toHaveValue(localConnections.proxy.username)
