@@ -113,6 +113,8 @@ class Engine {
   pendingQbTest;
   timer;
   hardlinkTimer;
+  initialCheck;
+  initialHardlink;
   /**
      * 始终取 store 的最新数据对象。
      * 配置变更提交后可能整体替换 store.data，
@@ -1305,12 +1307,12 @@ class Engine {
         this.extras.hardlinkTick();
       } catch { /* ignore */ }
     }, 30000);
-    setTimeout(() => {
+    this.initialCheck = setTimeout(() => {
       try {
         this.tick();
       } catch { /* ignore */ }
     }, 5000);
-    setTimeout(() => {
+    this.initialHardlink = setTimeout(() => {
       try {
         this.extras.hardlinkTick();
       } catch { /* ignore */ }
@@ -1320,6 +1322,10 @@ class Engine {
   stop() {
     if (this.timer) {clearInterval(this.timer);}
     if (this.hardlinkTimer) {clearInterval(this.hardlinkTimer);}
+    clearTimeout(this.initialCheck);
+    clearTimeout(this.initialHardlink);
+    this.initialCheck = undefined;
+    this.initialHardlink = undefined;
     this.timer = null;
     this.hardlinkTimer = null;
   }

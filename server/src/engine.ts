@@ -191,6 +191,8 @@ class Engine {
   private pendingQbTest?: { fingerprint?: string } | null;
   private timer: NodeJS.Timeout | null;
   private hardlinkTimer?: NodeJS.Timeout | null;
+  private initialCheck?: NodeJS.Timeout;
+  private initialHardlink?: NodeJS.Timeout;
 
   /**
    * 始终取 store 的最新数据对象。
@@ -1498,10 +1500,10 @@ class Engine {
     this.hardlinkTimer = setInterval(() => {
       try { this.extras.hardlinkTick(); } catch { /* ignore */ }
     }, 30000);
-    setTimeout(() => {
+    this.initialCheck = setTimeout(() => {
       try { this.tick(); } catch { /* ignore */ }
     }, 5000);
-    setTimeout(() => {
+    this.initialHardlink = setTimeout(() => {
       try { this.extras.hardlinkTick(); } catch { /* ignore */ }
     }, 8000);
     this.log('info', '自动检查调度器已启动（每 15 秒扫描一次到期追番，每 30 秒巡检补番硬链接）');
@@ -1510,6 +1512,10 @@ class Engine {
   stop() {
     if (this.timer) clearInterval(this.timer);
     if (this.hardlinkTimer) clearInterval(this.hardlinkTimer);
+    clearTimeout(this.initialCheck);
+    clearTimeout(this.initialHardlink);
+    this.initialCheck = undefined;
+    this.initialHardlink = undefined;
     this.timer = null;
     this.hardlinkTimer = null;
   }

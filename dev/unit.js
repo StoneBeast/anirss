@@ -765,6 +765,32 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.ok(!sameProxyTarget(proxy, { ...proxy, username: 'admin' }));
   });
 
+  test('调度器停止和重启时取消首次追番和硬链接巡检', () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.log = () => {};
+    const pending = new Set();
+    const { setTimeout, clearTimeout } = global;
+    try {
+      global.setTimeout = (fn) => {
+        pending.add(fn);
+        return fn;
+      };
+      global.clearTimeout = (fn) => pending.delete(fn);
+      for (let i = 0; i < 2; i++) {
+        engine.start();
+        engine.start();
+        assert.strictEqual(pending.size, 2);
+        engine.stop();
+        assert.strictEqual(pending.size, 0);
+      }
+    } finally {
+      engine.stop();
+      global.setTimeout = setTimeout;
+      global.clearTimeout = clearTimeout;
+    }
+  });
+
   await testAsync('追番调度：按到期时间限流、重复检查去重，失败后继续出队并落盘', async () => {
     const { Engine } = require('../app/server/engine');
     const { Store } = require('../app/server/store');
