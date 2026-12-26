@@ -359,6 +359,13 @@ function normalizePathBody(body, existing) {
   return { name, ...directory };
 }
 
+function manageMediaLibrary(body, apply) {
+  const config = engine.extras.publicHardlinkConfig();
+  const manage = apply ? applyMediaLibrary : previewMediaLibrary;
+  const library = body?.libraryId ? getLibrary(engine.data.paths, body.libraryId) : null;
+  return manage(body, config, library);
+}
+
 function resolveMediaPaths(body) {
   return previewLibraryPaths(getLibrary(engine.data.paths, body?.libraryId), body);
 }
@@ -624,10 +631,7 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   if (method === 'POST' && (pathname === '/api/media-library/preview' || pathname === '/api/media-library/apply')) {
     const body = await readJson(req);
-    const config = engine.extras.publicHardlinkConfig();
-    const manage = pathname.endsWith('/preview') ? previewMediaLibrary : applyMediaLibrary;
-    const library = body?.libraryId ? getLibrary(engine.data.paths, body.libraryId) : null;
-    return sendJson(res, 200, await manage(body, config, library));
+    return sendJson(res, 200, await manageMediaLibrary(body, pathname.endsWith('/apply')));
   }
 
   if (method === 'POST' && pathname === '/api/media-library/resolve') {
@@ -996,6 +1000,7 @@ async function start() {
       readState,
       getCover: (id) => engine.getCover(id),
       fetchImage: (url) => engine.fetchImage(url),
+      manageMediaLibrary,
       resolveMediaPaths,
       listMediaDirectories,
       readPublicSubs,

@@ -1834,11 +1834,23 @@ try {
   await page.locator('#media-library-root').fill(mediaDest)
   await page.locator('#media-library-form input[name="name"]').fill('整理测试')
   await page.locator('#media-library-form input[name="season"]').fill('1')
+  const staleMedia = async (route, request) => {
+    const data = (await request).postDataJSON()
+    const rejected = await mediaPost(route, { ...data, token:'0'.repeat(64) })
+    expect(rejected.status()).toBe(409)
+    expect((await rejected.json()).code).toBe('MEDIA_PREVIEW_CHANGED')
+  }
+  const intakeRequest = page.waitForRequest(api + 'media-library/preview')
   await button('生成入库预览').click()
   await expect(page.locator('#media-review')).toContainText('待创建 2')
+  await staleMedia('apply', intakeRequest)
   expect(await readdir(mediaDest)).toHaveLength(0)
   await page.getByRole('button', { name: /确认入库 2 项/ }).click()
   await expect(page.locator('#media-review')).toContainText('已创建 2')
+  if (packaged) {
+    await expect.poll(() => mediaCodes('preview')).toContain(200)
+    await expect.poll(() => mediaCodes('apply')).toEqual([409, 200])
+  }
   const season1Dir = join(mediaDest, '整理测试', 'Season 1')
   const intakeFiles = (await readdir(season1Dir)).sort()
   expect(intakeFiles).toEqual(['整理测试 S1E01.mkv', '整理测试 S1E02.mkv'])

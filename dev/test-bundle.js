@@ -859,6 +859,10 @@ async function verifySessions() {
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    async manageMediaLibrary(body, apply) {
+      mediaReads.push({ body, apply });
+      return { rows: [], ...(apply ? {} : { token: 'preview' }) };
+    },
     async listMediaDirectories(body) {
       mediaReads.push(body);
       return { current: '', parent: null, authorized: true, directories: [] };
@@ -973,6 +977,14 @@ async function verifySessions() {
       const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, `/api/media-library/${route}`, 'POST');
       assert.deepStrictEqual(await (await submit(input)).json(), expected);
       assert.deepStrictEqual(mediaReads, [input]);
+    }
+    for (const action of ['preview', 'apply']) {
+      mediaReads.length = 0;
+      const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, `/api/media-library/${action}`, 'POST');
+      const apply = action === 'apply';
+      const body = { token: 'preview', apply: !apply };
+      assert.deepStrictEqual(await (await submit(body)).json(), apply ? { rows: [] } : { rows: [], token: 'preview' });
+      assert.deepStrictEqual(mediaReads, [{ body, apply }]);
     }
     const extraUrl = `${base}/api/extras`;
     const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;
