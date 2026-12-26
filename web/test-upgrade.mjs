@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect, request } from '@playwright/test'
 
 const [previous, current, expectedVersion, mode] = process.argv.slice(2)
@@ -298,6 +299,18 @@ try {
       assert.equal(changed.verifiedAt, 0)
       assert.equal(changed.lastTest, null)
       await saveQb({ ...qbTarget, password: qbPassword })
+      const backup = await api('export')
+      assert(!Object.hasOwn(backup, 'auth'))
+      assert(!Object.hasOwn(backup.qb, 'password'))
+      assert(!Object.hasOwn(backup.proxy, 'password'))
+      const foreignPassword = randomUUID()
+      const restored = await api('import', { data: {
+        qb: { ...backup.qb, username: 'other-user', password: foreignPassword },
+        proxy: { ...backup.proxy, username: 'other-proxy', password: foreignPassword }
+      } })
+      assert.deepEqual(restored.imported, {})
+      assert.deepEqual(restored.passwordsCleared, { qb:false, proxy:false })
+      assert(!JSON.stringify(restored).includes(foreignPassword))
     }
   })
   await run(current, async () => {
@@ -312,6 +325,7 @@ try {
       const { qb, proxy } = await api('state')
       assert.equal(proxy.enabled, false)
       assert.equal(proxy.host, proxyTarget.host)
+      assert.equal(proxy.username, proxyTarget.username)
       assert.equal(proxy.port, proxyTarget.port)
       assert.equal(proxy.hasPassword, true)
       assert.equal(proxy.noProxy, 'localhost')
@@ -325,6 +339,11 @@ try {
       const disk = await readFile(join(env.ANIRSS_DATA, 'config.json'), 'utf8')
       assert(!disk.includes(proxyPassword))
       assert(!disk.includes(qbPassword))
+      const { SecretManager } = createRequire(resolve(current))('./secret')
+      const loaded = new SecretManager(env.ANIRSS_DATA, { env:{} }).loadFromConfig(JSON.parse(disk))
+      // 比对布尔结果，避免断言失败时输出密码。
+      assert(loaded.qbPassword === qbPassword)
+      assert(loaded.proxyPassword === proxyPassword)
     }
   })
   if (!rollback) {
