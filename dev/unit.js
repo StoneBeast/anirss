@@ -1488,6 +1488,19 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.deepStrictEqual(out.entries.map((e) => e.name), ['evil.ass', 'ok/ok2.ass', 'abs/path.ass']);
   });
 
+  await testAsync('字幕包：7z 解码失败释放线程，互斥解压后可再次读取完整内容', async () => {
+    const { extractSeven } = require('../app/server/seven');
+    // 与 Next 上传测试相同的 bsdtar 样本，01.ass 内容为 6 字节。
+    const sevenZip = Buffer.from('N3q8ryccAAOAmn7ZEAAAAAAAAABkAAAAAAAAAJs+56cAOhlKzhwvU+Rbf//+tAAAAQQGAAEJEAAHCwEAASMDAQEFXQAAgAAMBgAICgHkTqoPAAAFAREPADAAMQAuAGEAcwBzAAAAFAoBALR+Sxaqk90BEgoBAPtqSxaqk90BEwoBALR+Sxaqk90BFQYBACCAtoEAAA==', 'base64');
+    await assert.rejects(extractSeven(sevenZip.subarray(0, 10)), /7z 文件损坏/);
+    await assert.rejects(extractSeven(sevenZip.subarray(0, 32)), /7z 解压失败/);
+    const expected = [{ name: '01.ass', data: Buffer.from('test\r\n') }];
+    const decoding = extractSeven(sevenZip);
+    await assert.rejects(extractSeven(sevenZip), /正在解压其他 7z 文件/);
+    assert.deepStrictEqual(await decoding, expected);
+    assert.deepStrictEqual(await extractSeven(sevenZip), expected);
+  });
+
   test('字幕包：tar.gz 与 rar/7z 识别', () => {
     const tarBuf = (() => {
       const blocks = [];
