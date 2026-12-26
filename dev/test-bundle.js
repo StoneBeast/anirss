@@ -993,6 +993,14 @@ async function verifyWorker() {
     assert.deepStrictEqual(await Promise.all([rename(), rename()]), [['Series-01.mkv'], ['Series-01.mkv']]);
     assert.strictEqual(exits.length, 4);
     await Promise.all(exits);
+    assert.deepStrictEqual(await renameWithRegex(['a.MKV', 'b.mkv'], {
+      find: 'mkv', replacement: 'mp4', part: 'extension', caseSensitive: true,
+    }), ['a.MKV', 'b.mp4']);
+    await assert.rejects(renameWithRegex(['a.mkv'], { find: '[', replacement: '' }), { code: 'MEDIA_REGEX_INVALID' });
+    await Promise.all(exits);
+    assert.deepStrictEqual(await renameWithRegex(['a', 'aa'], {
+      find: 'a', replacement: '字'.repeat(85), part: 'full', matchAll: true,
+    }), ['字'.repeat(85), null]);
   } finally {
     process.off('worker', track);
   }
