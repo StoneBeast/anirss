@@ -64,6 +64,17 @@ function socketIsActive(socketPath) {
     });
   });
 }
+async function prepareSocket(socketPath, label) {
+  const stale = fs.lstatSync(socketPath, { throwIfNoEntry: false });
+  if (!stale) {return;}
+  if (!stale.isSocket() || await socketIsActive(socketPath)) {throw new Error(`${label}地址已被占用`);}
+  const current = fs.lstatSync(socketPath, { throwIfNoEntry: false });
+  if (!current) {return;}
+  if (!current.isSocket() || current.dev !== stale.dev || current.ino !== stale.ino) {
+    throw new Error(`${label}地址已变更`);
+  }
+  fs.unlinkSync(socketPath);
+}
 async function startResetServer(socketPath, resetPassword) {
   const parent = path.dirname(socketPath);
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -71,11 +82,7 @@ async function startResetServer(socketPath, resetPassword) {
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077)) {
     throw new Error('管理套接字目录必须归运行账户所有，且仅该账户可访问');
   }
-  const stale = fs.lstatSync(socketPath, { throwIfNoEntry: false });
-  if (stale) {
-    if (!stale.isSocket() || await socketIsActive(socketPath)) {throw new Error('管理套接字地址已被占用');}
-    fs.unlinkSync(socketPath);
-  }
+  await prepareSocket(socketPath, '管理套接字');
   const server = createResetServer(resetPassword);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -128,4 +135,4 @@ function requestPasswordReset(socketPath, password) {
     req.end(body);
   });
 }
-module.exports = { createResetServer, startResetServer, requestPasswordReset };
+module.exports = { prepareSocket, createResetServer, startResetServer, requestPasswordReset };

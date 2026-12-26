@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs = require('node:fs');
+import { once } from 'node:events';
 import path = require('node:path');
 import type { Server } from 'node:http';
 import type { Readable } from 'node:stream';
@@ -14,7 +15,7 @@ import { AuthManager } from './auth';
 import updatesModule = require('./updates');
 const { createUpdateChecker } = updatesModule;
 import controlModule = require('./control');
-const { startResetServer } = controlModule;
+const { prepareSocket, startResetServer } = controlModule;
 import { runOfflineResetAuth } from './offline-reset';
 import { destroyAll as destroyAgents } from './agents';
 import { createApiOperations } from './api-operations';
@@ -170,57 +171,8 @@ async function start() {
       console.error(`[anirss] 无法启用容器终端重置：${(err as Error).message}`);
     }
   }
-  const listen = (server: Server, target: string | { port: number; host: string }, cb: () => void) => {
-    const isTcp = target && typeof target === 'object';
-    server.once('error', (e) => {
-      console.error(`[anirss] 监听失败 ${typeof target === 'string' ? target : `${HOST}:${PORT}`}：${e.message}`);
-      process.exitCode = 1;
-      // fnOS 桌面入口现在是独立端口，端口占用时直接失败，避免“图标能开但浏览器打不开”
-      if (IS_FNOS && isTcp) {
-        setTimeout(() => process.exit(1), 50);
-      }
-    });
-    server.listen(typeof target === 'string' ? { path: target } : target, cb);
-    servers.push(server);
-    return server;
-  };
-
-  if (PORT) {
-    const tcpServer = createHttpServer(handlers, false);
-    listen(tcpServer, { port: PORT, host: HOST }, () => {
-      console.log(`[anirss] listening on http://${HOST}:${PORT}`);
-      if (HOST === '0.0.0.0') {
-        console.log(`[anirss] 浏览器访问：http://<NAS-IP>:${PORT}`);
-      } else {
-        console.log(`[anirss] 本机访问：http://127.0.0.1:${PORT}`);
-      }
-    });
-  }
-
-  if (SOCKET) {
-    try {
-      if (fs.existsSync(SOCKET)) fs.unlinkSync(SOCKET);
-    } catch (e) {
-      console.error(`[anirss] 无法清理旧 socket：${(e as Error).message}`);
-    }
-    const socketServer = createHttpServer(handlers, true);
-    listen(socketServer, SOCKET, () => {
-      try { fs.chmodSync(SOCKET, 0o660); } catch { /* ignore */ }
-      console.log(`[anirss] listening on ${SOCKET}`);
-      console.log(`[anirss] gateway prefix ${GATEWAY_PREFIX}`);
-    });
-  }
-
-  console.log(`[anirss] version ${APP_VERSION}`);
-  console.log(`[anirss] data dir ${DATA_DIR}`);
-  if (!auth.isCorrupt() && !auth.isInitialized()) {
-    console.log('[anirss] 尚未设置管理员密码，请首次打开页面完成初始化（或使用 ANIRSS_AUTH_PASS 预置）。');
-  }
-  engine.start();
-  engine.log('info', `HTTP 服务已启动（${SOCKET ? `socket ${SOCKET}` : `port ${PORT}`}）`);
-
   let closing = false;
-  const shutdown = async (signal: string) => {
+  const shutdown = async (signal: string, exitCode = 0) => {
     if (closing) return;
     closing = true;
     console.log(`[anirss] ${signal} received, shutting down`);
@@ -238,7 +190,7 @@ async function start() {
     destroyAgents();
     clearTimeout(deadline);
     // exit 钩子统一落盘，包括关闭期间完成的会话变更。
-    process.exit(0);
+    process.exit(exitCode);
   };
   const requestShutdown = (signal: string) => {
     shutdown(signal).catch((err: Error) => {
@@ -253,6 +205,45 @@ async function start() {
     store.flush();
     auth.flushSessions();
   });
+
+  const listen = async (target: { path: string } | { port: number; host: string }) => {
+    const server = createHttpServer(handlers, 'path' in target);
+    server.listen(target);
+    await once(server, 'listening');
+    servers.push(server);
+    server.on('error', (err) => console.error(`[anirss] HTTP 监听异常：${err.message}`));
+  };
+
+  try {
+    if (SOCKET && process.platform !== 'win32') await prepareSocket(SOCKET, '网关套接字');
+    if (PORT) {
+      await listen({ port: PORT, host: HOST });
+      console.log(`[anirss] listening on http://${HOST}:${PORT}`);
+      if (HOST === '0.0.0.0') {
+        console.log(`[anirss] 浏览器访问：http://<NAS-IP>:${PORT}`);
+      } else {
+        console.log(`[anirss] 本机访问：http://127.0.0.1:${PORT}`);
+      }
+    }
+    if (SOCKET) {
+      await listen({ path: SOCKET });
+      if (process.platform !== 'win32') fs.chmodSync(SOCKET, 0o660);
+      console.log(`[anirss] listening on ${SOCKET}`);
+      console.log(`[anirss] gateway prefix ${GATEWAY_PREFIX}`);
+    }
+  } catch (err) {
+    console.error(`[anirss] 监听失败：${(err as Error).message}`);
+    await shutdown('startup failure', 1);
+    return;
+  }
+
+  console.log(`[anirss] version ${APP_VERSION}`);
+  console.log(`[anirss] data dir ${DATA_DIR}`);
+  if (!auth.isCorrupt() && !auth.isInitialized()) {
+    console.log('[anirss] 尚未设置管理员密码，请首次打开页面完成初始化（或使用 ANIRSS_AUTH_PASS 预置）。');
+  }
+  engine.start();
+  engine.log('info', `HTTP 服务已启动（${SOCKET ? `socket ${SOCKET}` : `port ${PORT}`}）`);
 }
 
 start().catch((e) => {
