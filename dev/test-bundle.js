@@ -307,6 +307,19 @@ async function verifyListeners(context, headers, csrfToken) {
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
     const write = { ...headers, 'X-CSRF-Token': csrfToken, Origin: `http://127.0.0.1:${host.port}` };
+    const status = await fetch(`${write.Origin}/gateway/api/auth/status`);
+    assert.strictEqual(status.status, 200);
+    assert.ok(status.headers.get('set-cookie').includes('Path=/gateway'));
+    const pre = await status.json();
+    assert.ok(pre.csrfToken);
+    assert.strictEqual(pre.authenticated, false);
+    for (const action of ['setup', 'login', 'recover', 'bypass']) {
+      const denied = await fetch(`${write.Origin}/gateway/api/auth/${action}`, {
+        method: 'POST', headers: { Origin: write.Origin }, body: '{',
+      });
+      assert.strictEqual(denied.status, 403);
+      assert.strictEqual((await denied.json()).code, 'CSRF_FAILED');
+    }
     for (const method of ['PUT', 'POST']) {
       assert.strictEqual(await request(host, '/api/extras/a/hardlink', method, headers), 403);
       assert.strictEqual(await request(host, '/api/extras/a%2Fb/hardlink', method, write), 404);

@@ -1,3 +1,4 @@
+import { registerPublicAuth } from './account';
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
@@ -62,8 +63,10 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     });
   });
   api.setErrorHandler(sendError);
-  const authorize = createAuthorization(context, (req) =>
-    host?.requests.get(req)?.source ?? { isSocketGateway: false, gatewayPrefix: '' });
+  const sourceFor = (req: IncomingMessage) =>
+    host?.requests.get(req)?.source ?? { isSocketGateway: false, gatewayPrefix: '' };
+  const authorize = createAuthorization(context, sourceFor);
+  registerPublicAuth(api, context, sourceFor);
 
   api.setNotFoundHandler({ preHandler: authorize }, (request, reply) => {
     const path = request.url.split('?')[0];

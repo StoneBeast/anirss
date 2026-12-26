@@ -1,3 +1,4 @@
+import type { Account } from './account';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingMessage } from 'node:http';
 
@@ -8,7 +9,7 @@ export interface Source {
 
 export interface Access<C> {
   resolveContext(req: IncomingMessage, source: Source): C;
-  auth: {
+  auth: Account<C> & {
     isCorrupt(): boolean;
     corruptMessage(): string;
     isInitialized(): boolean;
@@ -16,7 +17,7 @@ export interface Access<C> {
       ok: boolean;
       session?: unknown;
     };
-    verifyWriteRequest(req: IncomingMessage, ctx: C, options: { session: unknown }): void;
+    verifyWriteRequest(req: IncomingMessage, ctx: C, options: { session: unknown } | { requirePreCsrf: true }): void;
   };
 }
 
