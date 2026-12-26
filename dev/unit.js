@@ -834,12 +834,17 @@ test('硬链接：正片/字幕识别与规划', () => {
     };
     try {
       open().flush();
-      assert.match(reset(file).stderr, /密码文件不存在/);
-      assert.match(reset(dir).stderr, /路径不是普通文件/);
+      const rejectFile = (source, message) => {
+        const result = reset(source);
+        assert.strictEqual(result.status, 1);
+        assert.match(result.stderr, message);
+      };
+      rejectFile(file, /密码文件不存在/);
+      rejectFile(dir, /路径不是普通文件/);
       fs.writeFileSync(file, `${password}\r\nignored`, { mode: 0o600 });
       if (process.platform !== 'win32') {
         fs.chmodSync(file, 0o644);
-        assert.match(reset(file).stderr, /权限过于宽松/);
+        rejectFile(file, /权限过于宽松/);
         fs.chmodSync(file, 0o600);
       }
       assert.strictEqual(open().data.auth.initialized, false);
