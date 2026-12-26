@@ -738,6 +738,15 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  test('下载器测试草稿：相同配置可复用，修改密码或 TLS 选项后指纹失效', () => {
+    const { qbFingerprint } = require('../app/server/connection-targets');
+    const draft = { baseUrl: 'https://box.local', username: 'admin', password: '', skipTlsVerify: false };
+    const fingerprint = qbFingerprint(draft);
+    assert.ok(qbFingerprint({ ...draft }) === fingerprint);
+    assert.ok(qbFingerprint({ ...draft, password: crypto.randomUUID() }) !== fingerprint);
+    assert.ok(qbFingerprint({ ...draft, skipTlsVerify: true }) !== fingerprint);
+  });
+
   test('引擎连接目标：规范化默认端口和主机名，保留路径及账号大小写', () => {
     const { qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = require('../app/server/engine');
     const qb = { baseUrl: 'https://BOX.local:443/Qb///', username: 'Admin' };
