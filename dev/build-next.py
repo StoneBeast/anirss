@@ -134,6 +134,8 @@ def main():
                             str(target / "server/index.js"), APP_VERSION], cwd=WEB, check=True)
         if (target / "www/index.html").read_bytes() != (WEB / "dist/index.html").read_bytes():
             raise ValueError("Wrong UI in FPK")
+        if os.name == "posix":
+            subprocess.run(["node", str(ROOT / "dev/test-shutdown.js")], cwd=target, check=True, timeout=30)
         subprocess.run(["node", "test.mjs"], cwd=WEB, check=True,
                        env={**os.environ, "NEXT_PACKAGED_SERVER": str(target / "server/index.js")})
         candidate.replace(output)
