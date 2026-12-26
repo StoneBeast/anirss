@@ -1206,6 +1206,11 @@ async function verifySessions() {
       const res = await create(credentials, '{');
       assert.strictEqual(res.status, status);
       assert.strictEqual((await res.json()).code, code);
+      const wrongMethod = await fetch(`${base}/api/bases/unknown`, {
+        method: 'POST', headers: credentials, body: '{',
+      });
+      assert.strictEqual(wrongMethod.status, status);
+      assert.strictEqual((await wrongMethod.json()).code, code);
     }
     allowCustomBases = true;
     assert.strictEqual((await create(writeHeaders, '{')).status, 400);
@@ -1263,6 +1268,14 @@ async function verifySessions() {
     assert.strictEqual(reads, 2);
     await verifyListeners(context, headers, record.csrfToken, password);
     assert.strictEqual(reads, 7);
+    const stale = auth.createSession();
+    stale.record.lastActiveAt = Date.now() - stale.record.idleMs;
+    const expired = await fetch(`${base}/api/unknown`, {
+      headers: { Cookie: `${COOKIE_SESSION}=${stale.rawToken}` },
+    });
+    assert.strictEqual(expired.status, 401);
+    assert.strictEqual((await expired.json()).code, 'AUTH_REQUIRED');
+    assert.ok(!auth.sessions.has(stale.record.idHash));
     record.lastActiveAt = Date.now() - record.idleMs;
     await denied(headers);
     assert.ok(!auth.sessions.has(record.idHash));
