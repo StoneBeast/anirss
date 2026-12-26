@@ -8,6 +8,15 @@ const { ESLint } = require('eslint');
 const header = '// Generated from server/src/ by npm run build:server. Do not edit.\n';
 const target = path.resolve('app/server');
 
+// 容器直接执行 CLI，生成标记只能放在解释器声明之后。
+function headerOffset(text) {
+  return text.startsWith('#!') ? text.indexOf('\n') + 1 : 0;
+}
+
+function isGenerated(text) {
+  return text.startsWith(header, headerOffset(text));
+}
+
 async function main() {
   const config = ts.getParsedCommandLineOfConfigFile(path.resolve('server/tsconfig.json'), {}, {
     ...ts.sys,
@@ -22,7 +31,8 @@ async function main() {
     if (relative.startsWith('..') || path.isAbsolute(relative) || !relative.endsWith('.js')) {
       throw new Error(`Unexpected server output: ${file}`);
     }
-    outputs.set(path.join(target, relative), header + text);
+    const offset = headerOffset(text);
+    outputs.set(path.join(target, relative), text.slice(0, offset) + header + text.slice(offset));
   });
   const errors = [...config.errors, ...result.diagnostics];
   if (errors.length || result.emitSkipped) {
@@ -39,7 +49,7 @@ async function main() {
     const [report] = await eslint.lintText(text, { filePath });
     if (report.errorCount) throw new Error(`${filePath}: ${JSON.stringify(report.messages)}`);
     const current = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
-    if (current !== null && !current.startsWith(header)) {
+    if (current !== null && !isGenerated(current)) {
       throw new Error(`Refusing to overwrite handwritten file: ${filePath}`);
     }
     const code = report.output ?? text;
@@ -47,7 +57,7 @@ async function main() {
   }
   for (const file of fs.readdirSync(target, { recursive: true })) {
     const full = path.join(target, file);
-    if (file.endsWith('.js') && !outputs.has(full) && fs.readFileSync(full, 'utf8').startsWith(header)) {
+    if (file.endsWith('.js') && !outputs.has(full) && isGenerated(fs.readFileSync(full, 'utf8'))) {
       throw new Error(`Generated file has no TypeScript source: ${file}`);
     }
   }
