@@ -224,9 +224,18 @@ class ExtrasService {
     const full = path.join(dir, ...rel.split('/'));
     if (!full.startsWith(dir + path.sep)) return null;
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, data, { mode: 0o644 });
+    const existing = extra.subs?.find((s) => s.name === rel);
+    // 同名字幕可能已硬链接入库，替换目录项，避免改写媒体库中的文件。
+    const output = existing ? path.join(path.dirname(full), uid('.subtitle-')) : full;
+    const fd = fs.openSync(output, 'wx', 0o644);
+    try {
+      try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+      if (existing) fs.renameSync(output, full);
+    } catch (error) {
+      try { fs.unlinkSync(output); } catch { /* 保留原始写入错误 */ }
+      throw error;
+    }
     extra.subs = Array.isArray(extra.subs) ? extra.subs : [];
-    const existing = extra.subs.find((s) => s.name === rel);
     const entry = { name: rel, size: data.length, at: nowMs(), label };
     if (existing) Object.assign(existing, entry);
     else extra.subs.push(entry);

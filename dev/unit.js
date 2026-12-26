@@ -1040,6 +1040,40 @@ test('硬链接：正片/字幕识别与规划', () => {
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
   });
 
+  await testAsync('补番：重新上传同名字幕不改写已入库的硬链接，替换失败保留原文件', async () => {
+    const { ExtrasService } = require('../app/server/extras');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extra-sub-'));
+    const rename = fs.renameSync;
+    try {
+      const extra = { id: 'x_demo', name: 'Demo', subs: [] };
+      const service = new ExtrasService({ dir, data: { extras: [extra] }, scheduleSave() {} }, { log() {} });
+      const name = 'Demo.srt';
+      const upload = (text) => service.addExtraSubsUpload(extra.id, {
+        files: [{ name, data: Buffer.from(text).toString('base64') }],
+      });
+      await upload('original');
+      const folder = service.subsDir(extra.id);
+      const source = path.join(folder, name);
+      const linked = path.join(dir, name);
+      fs.linkSync(source, linked);
+      await upload('second');
+      assert.strictEqual(fs.readFileSync(linked, 'utf8'), 'original');
+      assert.strictEqual(fs.readFileSync(source, 'utf8'), 'second');
+      const before = structuredClone(extra.subs);
+      fs.renameSync = (from, to) => {
+        if (to === source) throw new Error('simulated replacement failure');
+        return rename(from, to);
+      };
+      await assert.rejects(upload('third'), /simulated replacement failure/);
+      assert.deepStrictEqual(extra.subs, before);
+      assert.deepStrictEqual(fs.readdirSync(folder), [name]);
+      assert.strictEqual(fs.readFileSync(source, 'utf8'), 'second');
+    } finally {
+      fs.renameSync = rename;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('媒体工具：上传字幕内容变化使预览失效，目标冲突时保留已有文件', async () => {
     const { runMediaTool } = require('../app/server/media-tools');
     const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-sub-import-'));
