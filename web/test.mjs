@@ -1617,7 +1617,8 @@ try {
   await expect(page.locator('#hl-rename-pattern')).toHaveValue('${name} S${season}E${episode2}')
   await button('取消').click()
   // EX-007：单任务入库规则修改与手动立即入库（重复执行不覆盖）
-  extraTorrents.get(hashB).save_path = dlDir
+  // 保存规则后后台巡检也会自动入库。等首次手动请求发出时再让模拟下载完成。
+  Object.assign(extraTorrents.get(hashB), { save_path: dlDir, state: 'downloading', progress: 0.95 })
   extraFiles.set(hashB, [{ name: 'Show - 01.mkv', size: 13 }])
   await button('刷新状态').click()
   await cardB.locator('summary').click()
@@ -1631,6 +1632,11 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '保存' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   if (!(await cardB.locator('details').evaluate(el => el.open))) await cardB.locator('summary').click()
+  await page.route('**/api/extras/*/hardlink', async route => {
+    expect(route.request().method()).toBe('POST')
+    Object.assign(extraTorrents.get(hashB), { state: 'uploading', progress: 1 })
+    await route.fallback()
+  }, { times: 1 })
   await cardB.getByRole('button', { name: '立即入库' }).click()
   await expect(page.getByRole('status')).toContainText('新建 1 个')
   const linkedFiles = await readdir(join(linkedRoot, '补番乙系列', 'Season 2'))
