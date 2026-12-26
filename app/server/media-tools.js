@@ -72,6 +72,26 @@ function groupByVideo(planned) {
   return new Map(planned.map((item) => [item.src, item.pairedVideo || item.src]));
 }
 
+// 文字和正则替换会处理同集的所有版本，不能只按入库规划选中的正片分组。
+function replacementGroups(files, config) {
+  const groups = groupByVideo(planSeason({ ...config, files, subExts: subtitleExts }).files);
+  const stems = new Map();
+  for (const { name } of files) {
+    if (subtitleExts.has(extensionOf(name))) continue;
+    const stem = path.parse(name).name.toLowerCase();
+    if (!stems.has(stem)) stems.set(stem, name);
+    groups.set(name, stems.get(stem));
+  }
+  for (const { name } of files) {
+    if (!subtitleExts.has(extensionOf(name))) continue;
+    let stem = path.parse(name).name.toLowerCase();
+    // 优先同名，再尝试去掉点分隔的语言和版本后缀。
+    while (stem && !stems.has(stem) && stem.includes('.')) stem = stem.slice(0, stem.lastIndexOf('.'));
+    if (stems.has(stem)) groups.set(name, stems.get(stem));
+  }
+  return groups;
+}
+
 async function renameEntries(body, files, config) {
   if (body.rule === 'episode') {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -89,7 +109,7 @@ async function renameEntries(body, files, config) {
     throw badRequest('请填写要查找的文字，查找与替换内容均不能超过 240 个字符');
   }
   const names = body.rule === 'regex' ? await renameWithRegex(files.map((file) => file.name), body) : null;
-  const groups = groupByVideo(planSeason({ ...config, files, subExts: subtitleExts }).files);
+  const groups = replacementGroups(files, config);
   return files.map((file, index) => {
     const group = groups.get(file.name);
     if (names) return { file, group, name: names[index], reason: '替换后文件名为空' };

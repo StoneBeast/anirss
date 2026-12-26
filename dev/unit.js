@@ -1040,6 +1040,72 @@ test('硬链接：正片/字幕识别与规划', () => {
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
   });
 
+  await testAsync('媒体工具：上传字幕内容变化使预览失效，目标冲突时保留已有文件', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-sub-import-'));
+    try {
+      fs.writeFileSync(path.join(target, 'Demo - 01.mkv'), 'video');
+      const run = (text, token) => runMediaTool('subtitles', !!token, {
+        target, token, files: [{ name: 'Demo - 01.srt', data: Buffer.from(text).toString('base64') }],
+      }, { videoExts: 'mkv' }, null);
+      const preview = await run('first');
+      assert.strictEqual(preview.rows[0].status, 'ready');
+      const dest = path.join(target, 'Demo - 01.srt');
+      await assert.rejects(run('other', preview.token), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual(fs.existsSync(dest), false);
+      assert.strictEqual((await run('first', preview.token)).rows[0].status, 'done');
+      const conflict = await run('other');
+      assert.strictEqual((await run('other', conflict.token)).rows[0].status, 'conflict');
+      assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'first');
+    } finally {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('媒体工具：重命名冲突跳过配对字幕，删除原名失败时撤销新增链接', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const fsp = require('node:fs/promises');
+    const unlink = fsp.unlink;
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-rename-unit-'));
+    try {
+      const original = path.join(target, 'Demo - 01.mkv');
+      const subtitle = path.join(target, 'Demo - 01.srt');
+      const dest = path.join(target, 'New - 01.mkv');
+      fs.writeFileSync(original, 'video');
+      fs.writeFileSync(subtitle, 'subtitle');
+      fs.writeFileSync(dest, 'occupied');
+      const tagged = path.join(target, 'Demo - 01.zh.srt');
+      fs.writeFileSync(tagged, 'tagged');
+      const run = (token, rule = 'replace') => runMediaTool('rename', !!token, {
+        target, token, rule, find: 'Demo', replacement: 'New',
+      }, { videoExts: 'mkv' }, null);
+      const conflict = await run((await run()).token);
+      const status = (name) => conflict.rows.find((row) => row.source === path.basename(name)).status;
+      assert.strictEqual(status(original), 'conflict');
+      assert.strictEqual(status(subtitle), 'skipped');
+      assert.strictEqual(status(tagged), 'skipped');
+      const regex = await run(undefined, 'regex');
+      assert.strictEqual(regex.rows.find((row) => row.source === path.basename(tagged)).status, 'skipped');
+      fs.unlinkSync(tagged);
+      assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'occupied');
+      assert.strictEqual(fs.readFileSync(subtitle, 'utf8'), 'subtitle');
+      fs.unlinkSync(dest);
+      fs.unlinkSync(subtitle);
+      const preview = await run();
+      fsp.unlink = async (file) => {
+        if (path.basename(file) === path.basename(original)) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return unlink(file);
+      };
+      const result = await run(preview.token);
+      assert.strictEqual(result.rows[0].status, 'failed');
+      assert.strictEqual(fs.readFileSync(original, 'utf8'), 'video');
+      assert.strictEqual(fs.existsSync(dest), false);
+    } finally {
+      fsp.unlink = unlink;
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('媒体库：授权根、预览过期、目标冲突和重复入库', async () => {
     const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('../app/server/media-library');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-library-unit-'));
