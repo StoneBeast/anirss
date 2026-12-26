@@ -762,6 +762,8 @@ async function verifySessions() {
   const previews = [];
   const previewFailures = [];
   const extraInputs = [];
+  const magnets = [];
+  const torrents = [];
   const extras = [{ id: 'x', name: 'Demo', source: 'magnet' }];
   let extraReads = 0;
   let refreshes = 0;
@@ -778,6 +780,9 @@ async function verifySessions() {
   const context = {
     readJson: require('./server/json-body').readJson,
     readExtras() { extraReads++; return extras; },
+    readTorrentJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
+    async addMagnet(body) { magnets.push(body); return extras[0]; },
+    async addTorrentFile(body) { torrents.push(body); return { ...extras[0], source: 'file' }; },
     async refreshExtras() {
       refreshes++;
       if (refreshes === 2) return { ok: true, at: 2, missing: 0, hardlinked: 1, extras };
@@ -886,6 +891,14 @@ async function verifySessions() {
     assert.deepStrictEqual(await extraStatus.json(), { ok: false, error: '未连接', at: 1, missing: 0, hardlinked: 0, extras });
     assert.strictEqual(refreshes, 1);
     assert.deepStrictEqual(await (await refresh(validRefresh)).json(), { ok: true, at: 2, missing: 0, hardlinked: 1, extras });
+    for (const [path, requests, source] of [['/api/extras', magnets, 'magnet'], ['/api/extras/upload', torrents, 'file']]) {
+      const postExtra = await verifyWriteAccess(base, headers, record.csrfToken, requests, path, 'POST');
+      const input = source === 'file' ? { fileBase64: 'YQ==' } : { magnet: 'magnet:?dn=Demo' };
+      const createdExtra = await postExtra(input);
+      assert.strictEqual(createdExtra.status, 201);
+      assert.deepStrictEqual(await createdExtra.json(), { ok: true, extra: { ...extras[0], source } });
+      assert.deepStrictEqual(requests, [input]);
+    }
     const plan = await verifyWriteAccess(base, headers, record.csrfToken, extraInputs, '/api/extras/preview-paths', 'POST');
     const batch = { entries: [{ name: 'Demo', season: 2 }] };
     assert.deepStrictEqual(await (await plan(batch)).json(), { entries: [{ name: 'Demo', error: '路径无效' }] });

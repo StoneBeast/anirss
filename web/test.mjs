@@ -1537,11 +1537,21 @@ try {
   await button('添加下载').click()
   await expect(page.getByRole('dialog')).toContainText('有 1 个失败：broken')
   await expect(page.getByRole('dialog')).toContainText('种子文件解析失败')
+  const tooLarge = await page.request.post(api + 'extras/upload', {
+    headers:extraHeaders, data:{ fileBase64:Buffer.alloc(8 * 1024 * 1024 + 1).toString('base64') }
+  })
+  expect(tooLarge.status()).toBe(400)
+  expect((await tooLarge.json()).code).toBe('FILE_TOO_LARGE')
   const validTorrent = Buffer.from('d4:infod6:lengthi1024e4:name10:demo01.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee')
   await page.locator('#x-files').setInputFiles({ name: 'valid.torrent', mimeType: 'application/x-bittorrent', buffer: validTorrent })
   await button('添加下载').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.extra-card')).toHaveCount(3)
+  if (packaged) {
+    await expect.poll(() => handled.slice(extrasStart).filter(item => item.route === '/api/extras/upload')
+      .map(item => item.status)).toEqual([400, 400, 201])
+    await expect.poll(() => handled.slice(extrasStart).filter(item => item.route === '/api/extras' && item.status === 201)).toHaveLength(2)
+  }
   expect((await state()).extras.some(item => item.savePath === '/demo/valid')).toBeTruthy()
   const details = page.locator('.extra-card-details').first()
   await details.locator('summary').first().click()
