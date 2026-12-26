@@ -738,6 +738,24 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  test('引擎连接目标：规范化默认端口和主机名，保留路径及账号大小写', () => {
+    const { qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = require('../app/server/engine');
+    const qb = { baseUrl: 'https://BOX.local:443/Qb///', username: 'Admin' };
+    assert.strictEqual(qbTargetKey(qb), 'https://box.local:443/Qb|Admin');
+    assert.ok(sameQbTarget(qb, { ...qb, baseUrl: 'https://box.local/Qb' }));
+    for (const baseUrl of ['http://box.local/Qb', 'https://box.local:8443/Qb', 'https://box.local/qb']) {
+      assert.ok(!sameQbTarget(qb, { ...qb, baseUrl }));
+    }
+    assert.ok(!sameQbTarget(qb, { ...qb, username: 'admin' }));
+    assert.strictEqual(qbTargetKey(null), '|');
+    assert.strictEqual(qbTargetKey({ baseUrl: ' bad url ' }), 'bad url|');
+    const proxy = { type: 'http', host: 'BOX.local', port: '8080', username: 'Admin' };
+    assert.strictEqual(proxyTargetKey(proxy), 'http|box.local|8080|Admin');
+    assert.ok(sameProxyTarget(proxy, { ...proxy, host: 'box.local', port: 8080 }));
+    assert.ok(!sameProxyTarget(proxy, { ...proxy, port: 8081 }));
+    assert.ok(!sameProxyTarget(proxy, { ...proxy, username: 'admin' }));
+  });
+
   await testAsync('重置密码：终端不回显，确认和取消都恢复输入状态', async () => {
     const { readNewPassword } = require('../app/server/password-input');
     const { PassThrough } = require('stream');
