@@ -42,6 +42,7 @@ const health = Type.Object({
 interface Host {
   requests: WeakMap<IncomingMessage, { source: Source; originalUrl: string }>;
   routes: Set<string>;
+  idRoutes: Set<string>;
 }
 
 export function createApp<C>(context: Context<C>, host?: Host) {
@@ -52,7 +53,9 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   }).withTypeProvider<TypeBoxTypeProvider>();
   // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
   api.addHook('onRoute', ({ method, url }) => {
-    if (method === 'GET' || method === 'POST' || method === 'PUT' || method === 'DELETE') host?.routes.add(`${method} ${url}`);
+    if (!host) return;
+    const registry = url.split('/').includes(':id') ? host.idRoutes : host.routes;
+    registry.add(`${method} ${url}`);
   });
   api.addHook('onRequest', async ({ raw }, reply) => {
     const incoming = host?.requests.get(raw);
@@ -116,36 +119,21 @@ export function createApp<C>(context: Context<C>, host?: Host) {
 
 // 只接收宿主已解码并剥离网关前缀的路径。未接管的请求由宿主继续处理。
 export async function createDispatcher<C>(context: Context<C>) {
-  const host: Host = { requests: new WeakMap(), routes: new Set() };
+  const host: Host = { requests: new WeakMap(), routes: new Set(), idRoutes: new Set() };
   const api = createApp(context, host);
   await api.ready();
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
-      if (
-        (req.method === 'DELETE' && /^\/api\/extras\/[^/]+$/.test(pathname)) ||
-        ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths|subs)\/[^/]+$/.test(pathname)) ||
-        (req.method === 'GET' && /^\/api\/cover\/[^/]+$/.test(pathname))
-      ) {
-        // 宿主已解码一次。重新编码单个参数，避免路由器把 ID 中的 %、?、# 当作 URL 语法。
-        const start = pathname.lastIndexOf('/') + 1;
-        routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
-      } else if (req.method === 'POST' && /^\/api\/extras\/[^/]+\/subs\/(upload|fetch)$/.test(pathname)) {
-        const start = '/api/extras/'.length;
-        const end = pathname.indexOf('/', start);
-        routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start, end)) + pathname.slice(end);
-      } else if (
-        (req.method === 'DELETE' && /^\/api\/extras\/[^/]+\/subs$/.test(pathname)) ||
-        ((req.method === 'POST' || req.method === 'PUT') && /^\/api\/extras\/[^/]+\/hardlink$/.test(pathname)) ||
-        (req.method === 'POST' && /^\/api\/downloads\/[^/]+\/(retry|allow-redownload)$/.test(pathname)) ||
-        (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset|preview|check|download|download-existing|meta)$/.test(pathname)) ||
-        (req.method === 'PUT' && /^\/api\/subs\/[^/]+\/skip-item$/.test(pathname)) ||
-        (req.method === 'GET' && /^\/api\/subs\/[^/]+\/items$/.test(pathname))
-      ) {
-        const end = pathname.lastIndexOf('/');
-        const start = pathname.lastIndexOf('/', end - 1) + 1;
-        routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start, end)) + pathname.slice(end);
-      } else if (!host.routes.has(`${req.method} ${pathname}`)) return false;
+      if (!host.routes.has(`${req.method} ${pathname}`)) {
+        // 动态路径统一为 /api/资源/:id[/操作]，只匹配注册过的方法和完整后缀。
+        const match = /^(\/api\/[^/]+\/)([^/]+)(.*)$/s.exec(pathname);
+        if (!match) return false;
+        const [, prefix, id, suffix] = match;
+        if (!host.idRoutes.has(`${req.method} ${prefix}:id${suffix}`)) return false;
+        // 宿主已解码一次。只重新编码 ID，保留其中的 %、? 和 #。
+        routePath = prefix + encodeURIComponent(id) + suffix;
+      }
       const originalUrl = req.url ?? '/';
       host.requests.set(req, { source, originalUrl });
       const query = originalUrl.indexOf('?');
