@@ -46,7 +46,26 @@ export interface Subscription extends Record<string, unknown> {
   seriesName: string;
   category: string;
   tags: string;
-  meta: Record<string, unknown>;
+  meta?: Partial<import('./meta').HomeMeta> & { error?: string };
+  createdAt?: number;
+  updatedAt?: number;
+  needsSeed?: boolean;
+  lastRunAt?: number;
+  totalDownloads?: number;
+  lastDownloadAt?: number;
+  lastCheck?: {
+    at: number;
+    ok: boolean;
+    error: string;
+    newCount: number;
+    downloaded: number;
+    failed: number;
+    feedTitle?: string;
+    total?: number;
+    duplicates?: number;
+    seedOnly?: boolean;
+    durationMs?: number;
+  } | null;
 }
 
 export interface ExtraLink {
@@ -106,7 +125,8 @@ export interface StoreData extends Record<string, unknown> {
     password: string;
     skipTlsVerify: boolean;
     verifiedAt: number;
-    lastTest: object | null;
+    configured?: boolean;
+    lastTest: ({ at: number; ok: boolean } & Record<string, unknown>) | null;
   };
   proxy: ReturnType<typeof proxy.defaultProxy>;
   auth: AuthConfig;
@@ -125,6 +145,23 @@ export interface StoreData extends Record<string, unknown> {
   paths: LibraryEntry[];
   subs: Subscription[];
   extras: Extra[];
-  downloads: (Record<string, unknown> & { id: string; status: string; dedupe: boolean })[];
+  downloads: DownloadRecord[];
   logs: unknown[];
+}
+
+export interface DownloadRecord extends Record<string, unknown> {
+  id: string;
+  status: string;
+  dedupe: boolean;
+  subId?: string;
+  itemKey?: string;
+  title?: string;
+  torrentUrl?: string;
+  savePath?: string;
+  category?: string;
+  tags?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  mode?: string;
+  error?: string;
 }
