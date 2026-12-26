@@ -1,7 +1,6 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
-const { StringDecoder } = require('string_decoder');
-
+const string_decoder_1 = require('string_decoder');
 function readPasswordFromTty(promptText) {
   return new Promise((resolve, reject) => {
     const stdin = process.stdin;
@@ -10,7 +9,7 @@ function readPasswordFromTty(promptText) {
     const wasRaw = !!stdin.isRaw;
     stdin.setRawMode(true);
     stdin.resume();
-    const decoder = new StringDecoder('utf8');
+    const decoder = new string_decoder_1.StringDecoder('utf8');
     const value = [];
     const finish = (err) => {
       stdin.setRawMode(wasRaw);
@@ -19,8 +18,7 @@ function readPasswordFromTty(promptText) {
       stdin.removeListener('error', finish);
       stdin.removeListener('end', onEnd);
       stdout.write('\n');
-      if (err) reject(err);
-      else resolve(value.join(''));
+      if (err) {reject(err);} else {resolve(value.join(''));}
     };
     const onEnd = () => finish(new Error('已取消输入'));
     const onData = (buf) => {
@@ -35,7 +33,7 @@ function readPasswordFromTty(promptText) {
           value.pop();
           continue;
         }
-        if (value.length >= 4096) return finish(new Error('密码输入过长'));
+        if (value.length >= 4096) {return finish(new Error('密码输入过长'));}
         value.push(ch);
       }
     };
@@ -44,23 +42,21 @@ function readPasswordFromTty(promptText) {
     stdin.once('end', onEnd);
   });
 }
-
 async function readNewPassword({ fromStdin = false } = {}) {
   if (fromStdin) {
     const chunks = [];
     let size = 0;
     for await (const chunk of process.stdin) {
       size += chunk.length;
-      if (size > 4096) throw new Error('密码输入过长');
+      if (size > 4096) {throw new Error('密码输入过长');}
       chunks.push(chunk);
     }
     return Buffer.concat(chunks).toString('utf8').split(/\r?\n/)[0];
   }
-  if (!process.stdin.isTTY) throw new Error('请在交互式终端运行，或使用 --password-stdin');
+  if (!process.stdin.isTTY) {throw new Error('请在交互式终端运行，或使用 --password-stdin');}
   const first = await readPasswordFromTty('请输入新的管理员密码（至少 8 位）：');
   const second = await readPasswordFromTty('请再次输入以确认：');
-  if (first !== second) throw new Error('两次输入的密码不一致');
+  if (first !== second) {throw new Error('两次输入的密码不一致');}
   return first;
 }
-
 module.exports = { readNewPassword };
