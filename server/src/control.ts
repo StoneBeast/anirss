@@ -38,7 +38,7 @@ function createResetServer(resetPassword: ResetPassword) {
       const { username } = await resetPassword(input.password);
       return reply(200, { username });
     } catch (error) {
-      const err = error as NodeJS.ErrnoException & { status?: number };
+      const err = (error ?? new Error()) as NodeJS.ErrnoException & { status?: number };
       const status = Number(err.status);
       if (!res.destroyed) {
         if (status >= 400 && status < 500) return reply(status, { error: err.message });

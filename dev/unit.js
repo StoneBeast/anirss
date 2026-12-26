@@ -829,6 +829,7 @@ test('硬链接：正片/字幕识别与规划', () => {
         await gate;
         throw Object.assign(new Error('输入不符合要求'), { status: 400 });
       }
+      if (calls === 2) return Promise.reject();
       return { username: 'admin' };
     });
     await once(server.listen(0, '127.0.0.1'), 'listening');
@@ -851,10 +852,13 @@ test('硬链接：正片/字幕识别与规划', () => {
       const rejected = await first;
       assert.strictEqual(rejected.status, 400);
       assert.deepStrictEqual(await rejected.json(), { error: '输入不符合要求' });
+      const failed = await post(body);
+      assert.strictEqual(failed.status, 500);
+      assert.deepStrictEqual(await failed.json(), { error: '无法提交密码重置，请检查服务日志或重新登录确认状态' });
       const retry = await post(body);
       assert.strictEqual(retry.status, 200);
       assert.deepStrictEqual(await retry.json(), { username: 'admin' });
-      assert.strictEqual(calls, 2);
+      assert.strictEqual(calls, 3);
     } finally {
       release();
       await new Promise((resolve) => server.close(resolve));

@@ -35,7 +35,7 @@ function createResetServer(resetPassword) {
       const { username } = await resetPassword(input.password);
       return reply(200, { username });
     } catch (error) {
-      const err = error;
+      const err = (error ?? new Error());
       const status = Number(err.status);
       if (!res.destroyed) {
         if (status >= 400 && status < 500) {return reply(status, { error: err.message });}
