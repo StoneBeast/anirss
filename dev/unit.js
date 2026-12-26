@@ -1062,6 +1062,25 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('媒体工具：同名短标题不能抢走按集数配对的字幕', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-rename-season-'));
+    try {
+      for (const name of ['Demo.mkv', 'Demo.S01E02.1080p.mkv', 'Demo.S01E02.zh.srt']) {
+        fs.writeFileSync(path.join(target, name), 'sample');
+      }
+      fs.mkdirSync(path.join(target, 'New.S01E02.1080p.mkv'));
+      const body = { target, rule: 'replace', find: 'Demo', replacement: 'New' };
+      const { rows } = await runMediaTool('rename', false, body, { videoExts: 'mkv' }, null);
+      const status = (name) => rows.find((row) => row.source === name).status;
+      assert.strictEqual(status('Demo.S01E02.1080p.mkv'), 'conflict');
+      assert.strictEqual(status('Demo.S01E02.zh.srt'), 'skipped');
+      assert.strictEqual(status('Demo.mkv'), 'ready');
+    } finally {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('媒体工具：重命名冲突跳过配对字幕，删除原名失败时撤销新增链接', async () => {
     const { runMediaTool } = require('../app/server/media-tools');
     const fsp = require('node:fs/promises');
