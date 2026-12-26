@@ -225,7 +225,11 @@ class ExtrasService {
   }
   // ---------- 外挂字幕库 ----------
   subsDir(extraId) {
-    return path.join(this.store.dir, 'subtitles', String(extraId));
+    // 导入的记录也必须只指向字幕库下的单个任务目录。
+    if (!extraId || /[\\/:\0]|[. ]$/.test(extraId)) {
+      throw badRequest('补番记录标识无效', 'BAD_EXTRA_ID');
+    }
+    return path.join(this.store.dir, 'subtitles', extraId);
   }
   /** 字幕库接受哪些文件：硬链接设置里的字幕扩展名 + 常见字体 */
   extraSubAccepted(name) {
@@ -330,7 +334,14 @@ class ExtrasService {
         skipped.push({ name: relName, reason: '字幕路径已被其他标识占用' });
         return false;
       }
-      const storedEntry = this.writeExtraSubFile(extra, storedName, buf, label);
+      let storedEntry;
+      try {
+        storedEntry = this.writeExtraSubFile(extra, storedName, buf, label);
+      } catch (error) {
+        // 后续条目失败时不会进入 finishExtraSubs，仍须保存已落盘的条目。
+        if (added.length) {this.store.scheduleSave();}
+        throw error;
+      }
       if (storedEntry) {
         added.push({ name: storedEntry.name, size: storedEntry.size });
         return true;

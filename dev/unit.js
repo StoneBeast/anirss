@@ -1040,6 +1040,36 @@ test('硬链接：正片/字幕识别与规划', () => {
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
   });
 
+  await testAsync('补番：批量字幕部分失败后重启仍能识别成功项，任务目录限定为单层', async () => {
+    const { ExtrasService } = require('../app/server/extras');
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extra-batch-'));
+    const open = () => new Store(path.join(dir, 'config.json'), { secret: { env: {} } });
+    const store = open();
+    try {
+      const id = 'x_batch';
+      store.save(store.normalize({ ...store.data, extras: [{ id, name: 'Demo' }] }));
+      const service = new ExtrasService(store, { log() {} });
+      const write = service.writeExtraSubFile.bind(service);
+      service.writeExtraSubFile = (extra, name, ...rest) => {
+        if (name === 'second.srt') throw new Error('simulated write failure');
+        return write(extra, name, ...rest);
+      };
+      const files = ['first.srt', 'second.srt'].map((name) => ({ name, data: Buffer.from(name).toString('base64') }));
+      await assert.rejects(service.addExtraSubsUpload(id, { files }), /simulated write failure/);
+      store.flush();
+      const restored = open();
+      assert.deepStrictEqual(restored.data.extras[0].subs.map((sub) => sub.name), ['first.srt']);
+      assert.deepStrictEqual(fs.readdirSync(service.subsDir(id)), ['first.srt']);
+      for (const invalid of ['', '.', '..', 'a/b', 'a\\b']) {
+        assert.throws(() => service.subsDir(invalid), { code: 'BAD_EXTRA_ID' });
+      }
+    } finally {
+      store.flush();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('补番：重新上传同名字幕不改写已入库的硬链接，替换失败保留原文件', async () => {
     const { ExtrasService } = require('../app/server/extras');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extra-sub-'));
