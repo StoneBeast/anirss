@@ -208,27 +208,34 @@ async function start() {
   engine.start();
   engine.log('info', `HTTP 服务已启动（${SOCKET ? `socket ${SOCKET}` : `port ${PORT}`}）`);
   let closing = false;
-  const shutdown = (signal) => {
+  const shutdown = async (signal) => {
     if (closing) {return;}
     closing = true;
     console.log(`[anirss] ${signal} received, shutting down`);
+    // 在部署脚本的停止期限内给在途请求留出时间，避免慢连接无限阻塞退出。
+    const deadline = setTimeout(() => {
+      console.error('[anirss] 关闭服务超时');
+      process.exit(1);
+    }, 5000);
     engine.stop();
-    store.flush();
-    auth.flushSessions();
+    await Promise.all(servers.map((server) => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections?.();
+    })));
+    if ('nextApi' in handlers) {await handlers.nextApi.close();}
     (0, agents_1.destroyAll)();
-    for (const s of servers) {
-      try {
-        s.close();
-      } catch { /* ignore */ }
-    }
-    if ('nextApi' in handlers) {handlers.nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));}
-    try {
-      if (SOCKET && fs.existsSync(SOCKET)) {fs.unlinkSync(SOCKET);}
-    } catch { /* ignore */ }
-    setTimeout(() => process.exit(0), 300);
+    clearTimeout(deadline);
+    // exit 钩子统一落盘，包括关闭期间完成的会话变更。
+    process.exit(0);
   };
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  const requestShutdown = (signal) => {
+    shutdown(signal).catch((err) => {
+      console.error(`[anirss] 关闭服务失败：${err.message}`);
+      process.exit(1);
+    });
+  };
+  process.on('SIGTERM', () => requestShutdown('SIGTERM'));
+  process.on('SIGINT', () => requestShutdown('SIGINT'));
   // 兜底：非常规退出路径（未捕获异常等）也别丢掉排队的配置写入
   process.on('exit', () => {
     store.flush();
