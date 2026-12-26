@@ -966,7 +966,10 @@ async function verifySessions() {
   const createdBases = [];
   let allowCustomBases = false;
   const qbFailures = [];
+  const { findBase, findPath } = require('./server/api-operations').createApiOperations(store, { data: store.data }, false);
   const context = {
+    findBase,
+    findPath,
     readJson: require('./server/json-body').readJson,
     readMediaSubtitleJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
     async manageMediaTool(action, apply, body) {
@@ -1211,6 +1214,11 @@ async function verifySessions() {
       });
       assert.strictEqual(wrongMethod.status, status);
       assert.strictEqual((await wrongMethod.json()).code, code);
+    }
+    for (const [resource, code] of [['bases', 'BASE_NOT_FOUND'], ['paths', 'PATH_NOT_FOUND']]) {
+      const missing = await fetch(`${base}/api/${resource}/missing`, { headers });
+      assert.strictEqual(missing.status, 404);
+      assert.strictEqual((await missing.json()).code, code);
     }
     allowCustomBases = true;
     assert.strictEqual((await create(writeHeaders, '{')).status, 400);
