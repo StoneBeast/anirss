@@ -1420,6 +1420,16 @@ try {
   const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   await page.getByRole('navigation').getByRole('link', { name: '补番' }).click()
   await title('补番')
+  const extrasStart = handled.length
+  const extraHeaders = { 'X-CSRF-Token': (await (await page.request.get(api + 'auth/status')).json()).csrfToken }
+  const extraStatus = await page.request.post(api + 'extras/status', { headers:extraHeaders, data:'{' })
+  expect(extraStatus.status()).toBe(200)
+  expect(await extraStatus.json()).toMatchObject({ ok:true, extras:[], missing:0 })
+  const extraLimit = await page.request.post(api + 'extras/preview-paths', {
+    headers:extraHeaders, data:{ entries:Array(301).fill({}) }
+  })
+  expect(extraLimit.status()).toBe(400)
+  expect((await extraLimit.json()).error).toContain('300')
   async function revisitExtras() {
     await page.evaluate(() => { location.hash = '#/subs' })
     await expect(page.locator('#x-magnets')).toHaveCount(0)
@@ -1501,6 +1511,18 @@ try {
   await button('添加下载').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.extra-card')).toHaveCount(2)
+  {
+    const listed = await page.request.get(api + 'extras?limit=1')
+    expect(listed.status()).toBe(200)
+    const { extras } = await listed.json()
+    expect(extras).toHaveLength(2)
+    expect(extras.map(item => item.id)).toEqual((await state()).extras.map(item => item.id))
+    if (packaged) {
+      for (const route of ['/api/extras', '/api/extras/status', '/api/extras/preview-paths']) {
+        await expect.poll(() => handled.slice(extrasStart)).toContainEqual({ route, status:200 })
+      }
+    }
+  }
   await button('新增补番').click()
   await page.locator('#extra-download-options > summary').click()
   await page.locator('#x-download-library').selectOption('')

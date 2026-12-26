@@ -761,6 +761,10 @@ async function verifySessions() {
   const presets = [];
   const previews = [];
   const previewFailures = [];
+  const extraInputs = [];
+  const extras = [{ id: 'x', name: 'Demo', source: 'magnet' }];
+  let extraReads = 0;
+  let refreshes = 0;
   const previewResult = {
     url: 'https://example.invalid/feed', feedTitle: 'Demo', fetchedAt: 1, total: 0, matched: 0, truncated: false, items: [],
   };
@@ -773,6 +777,13 @@ async function verifySessions() {
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    readExtras() { extraReads++; return extras; },
+    async refreshExtras() {
+      refreshes++;
+      if (refreshes === 2) return { ok: true, at: 2, missing: 0, hardlinked: 1, extras };
+      return { ok: false, error: '未连接', at: 1, missing: 0, hardlinked: 0, extras };
+    },
+    previewExtraPaths(body) { extraInputs.push(body); return { entries: [{ name: 'Demo', error: '路径无效' }] }; },
     async testProxy(input) {
       proxyTests.push(input);
       return { ok: false, status: 0, error: 'timeout' };
@@ -859,6 +870,26 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    const extraUrl = `${base}/api/extras`;
+    assert.strictEqual((await fetch(extraUrl)).status, 401);
+    assert.strictEqual(extraReads, 0);
+    assert.deepStrictEqual(await (await fetch(`${extraUrl}?limit=0`, { headers })).json(), { extras });
+    assert.strictEqual(extraReads, 1);
+    const refresh = (credentials) => fetch(`${extraUrl}/status`, { method: 'POST', headers: credentials, body: '{' });
+    const validRefresh = { ...headers, Origin: base, 'X-CSRF-Token': record.csrfToken, 'Content-Type': 'application/json' };
+    assert.strictEqual((await refresh({})).status, 401);
+    assert.strictEqual((await refresh(headers)).status, 403);
+    assert.strictEqual((await refresh({ ...validRefresh, Origin: 'https://other.example.test' })).status, 403);
+    assert.strictEqual(refreshes, 0);
+    const extraStatus = await refresh(validRefresh);
+    assert.strictEqual(extraStatus.status, 200);
+    assert.deepStrictEqual(await extraStatus.json(), { ok: false, error: '未连接', at: 1, missing: 0, hardlinked: 0, extras });
+    assert.strictEqual(refreshes, 1);
+    assert.deepStrictEqual(await (await refresh(validRefresh)).json(), { ok: true, at: 2, missing: 0, hardlinked: 1, extras });
+    const plan = await verifyWriteAccess(base, headers, record.csrfToken, extraInputs, '/api/extras/preview-paths', 'POST');
+    const batch = { entries: [{ name: 'Demo', season: 2 }] };
+    assert.deepStrictEqual(await (await plan(batch)).json(), { entries: [{ name: 'Demo', error: '路径无效' }] });
+    assert.deepStrictEqual(extraInputs, [batch]);
     const preview = await verifyWriteAccess(base, headers, record.csrfToken, previews, '/api/preview', 'POST');
     const filters = { baseId: 'b_1', path: 'feed', include: 'Demo', exclude: '', ignoreCase: false };
     const previewed = await preview(filters);
