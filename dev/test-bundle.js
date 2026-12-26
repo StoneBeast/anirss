@@ -674,7 +674,7 @@ async function verifyListeners(context, headers, csrfToken) {
 async function verifyCli(auth, checkRevoked) {
   // Docker 将此文件直接链接为 anirss，解释器声明必须位于文件开头。
   assert.ok(fs.readFileSync(path.join(__dirname, 'server/cli.js'), 'utf8').startsWith('#!/usr/bin/env node\n'));
-  const { createResetServer } = require('./server/control');
+  const { createResetServer, requestPasswordReset } = require('./server/control');
   const { once } = require('node:events');
   const { randomBytes } = require('node:crypto');
   const socketPath = process.platform === 'win32'
@@ -682,6 +682,16 @@ async function verifyCli(auth, checkRevoked) {
     : path.join(__dirname, 'reset.sock');
   const server = createResetServer((password) => auth.resetPassword(password, { source: '容器终端' }));
   const password = randomBytes(24).toString('hex');
+  const invalid = require('node:http').createServer((req, res) => {
+    req.resume();
+    res.end('{}');
+  });
+  await once(invalid.listen(socketPath), 'listening');
+  try {
+    await assert.rejects(requestPasswordReset(socketPath, password), /无法解析的响应/);
+  } finally {
+    await new Promise((resolve) => invalid.close(resolve));
+  }
   try {
     await once(server.listen(socketPath), 'listening');
     await new Promise((resolve, reject) => {
