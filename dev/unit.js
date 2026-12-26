@@ -1675,6 +1675,35 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('安全：会话写入失败时回滚创建和退出，全部吊销仍以已保存版本为准', async () => {
+    const { Store } = require('../app/server/store');
+    const { AuthManager, COOKIE_SESSION } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-session-failure-'));
+    try {
+      const config = path.join(dir, 'config.json');
+      const restart = () => new AuthManager(new Store(config, { secret: { env: {} } }));
+      const auth = restart();
+      const ctx = { clientIp: '127.0.0.1' };
+      const password = require('node:crypto').randomBytes(24).toString('hex');
+      const { rawToken, record } = await auth.setup({ password }, ctx);
+      const request = { headers: { cookie: COOKIE_SESSION + '=' + rawToken } };
+      const accepted = (manager) => manager.authenticateRequest(request, ctx, { isPoll: true }).ok;
+      const before = fs.readFileSync(auth.sessionsFile, 'utf8');
+      auth.sessionWriter.write = () => { throw new Error('simulated session write failure'); };
+      assert.throws(() => auth.createSession(), /simulated session write failure/);
+      assert.strictEqual(auth.sessions.size, 1);
+      assert.throws(() => auth.logout(record.idHash, record), /simulated session write failure/);
+      assert.strictEqual(accepted(auth), true);
+      assert.strictEqual(accepted(restart()), true);
+      await assert.rejects(auth.revokeAllSessions({ currentPassword: password }, ctx), /simulated session write failure/);
+      assert.ok(fs.readFileSync(auth.sessionsFile, 'utf8') === before);
+      assert.strictEqual(accepted(auth), false);
+      assert.strictEqual(accepted(restart()), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('安全：恢复码免重复验证限当前会话、限时且重启失效', async () => {
     const { Store } = require('../app/server/store');
     const { AuthManager } = require('../app/server/auth');
