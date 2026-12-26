@@ -40,7 +40,7 @@ const health = Type.Object({
 });
 
 interface Host {
-  requests: WeakMap<IncomingMessage, { source: Source; originalUrl: string }>;
+  requests: WeakMap<IncomingMessage, { source: Source; originalUrl: string; pathname: string }>;
   routes: Set<string>;
   idRoutes: Set<string>;
 }
@@ -51,7 +51,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     // 与宿主 url.parse(url, true) 保持相同的重复参数和数量上限。
     routerOptions: { querystringParser: parse, maxParamLength: 16384 },
   }).withTypeProvider<TypeBoxTypeProvider>();
-  // 只接管已注册的方法与精确路径，同路径的其他方法仍由原生入口处理。
+  // 只接管已注册的方法与精确路径，其余 API 走统一鉴权。
   api.addHook('onRoute', ({ method, url }) => {
     if (!host) return;
     const registry = url.split('/').includes(':id') ? host.idRoutes : host.routes;
@@ -70,13 +70,28 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   const sourceFor = (req: IncomingMessage) =>
     host?.requests.get(req)?.source ?? { isSocketGateway: false, gatewayPrefix: '' };
   const authorize = createAuthorization(context, sourceFor);
+  // 未匹配的方法也先鉴权。原生入口不会读取这些请求的正文。
+  api.addHook('onRequest', async (request, reply) => {
+    if (!request.is404) return;
+    const path = host?.requests.get(request.raw)?.pathname ?? request.url.split('?')[0];
+    await authorize(request, reply);
+    if (reply.sent) return;
+    const method = request.method;
+    // 原生入口在方法判断前执行站点限制和资源查找。
+    const base = /^\/api\/bases\/([^/]+)$/.exec(path);
+    if ((base || path === '/api/bases') && ['POST', 'PUT', 'DELETE'].includes(method)) {
+      context.requireCustomBases();
+    }
+    if (base) context.findBase(base[1]);
+    const preset = /^\/api\/paths\/([^/]+)$/.exec(path);
+    if (preset) context.findPath(preset[1]);
+    const sub = /^\/api\/subs\/([^/]+)(?:\/(?:check|preview|reset|toggle|download|download-existing|meta|items|skip-item))?$/.exec(path);
+    if (sub) context.findSub(sub[1]);
+    return reply.code(404).send({ error: `接口不存在：${method} ${path}`, code: 'API_NOT_FOUND' });
+  });
   registerPublicAuth(api, context, sourceFor);
   registerSessionAuth(api, context, sourceFor);
 
-  api.setNotFoundHandler({ preHandler: authorize }, (request, reply) => {
-    const path = request.url.split('?')[0];
-    return reply.code(404).send({ error: `接口不存在：${request.method} ${path}`, code: 'API_NOT_FOUND' });
-  });
   api.get('/api/health', { schema: { response: { 200: health } } }, async () => ({
     ok: true as const,
     app: context.app,
@@ -117,25 +132,28 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   return api;
 }
 
-// 只接收宿主已解码并剥离网关前缀的路径。未接管的请求由宿主继续处理。
+// 只接收宿主已解码并剥离网关前缀的路径。非 API 请求由宿主继续处理。
 export async function createDispatcher<C>(context: Context<C>) {
   const host: Host = { requests: new WeakMap(), routes: new Set(), idRoutes: new Set() };
   const api = createApp(context, host);
   await api.ready();
   return {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
+      if (!pathname.startsWith('/api/')) return false;
       let routePath = pathname;
       if (!host.routes.has(`${req.method} ${pathname}`)) {
         // 动态路径统一为 /api/资源/:id[/操作]，只匹配注册过的方法和完整后缀。
         const match = /^(\/api\/[^/]+\/)([^/]+)(.*)$/s.exec(pathname);
-        if (!match) return false;
-        const [, prefix, id, suffix] = match;
-        if (!host.idRoutes.has(`${req.method} ${prefix}:id${suffix}`)) return false;
-        // 宿主已解码一次。只重新编码 ID，保留其中的 %、? 和 #。
-        routePath = prefix + encodeURIComponent(id) + suffix;
+        if (match && host.idRoutes.has(`${req.method} ${match[1]}:id${match[3]}`)) {
+          // 宿主已解码一次。只重新编码 ID，保留其中的 %、? 和 #。
+          routePath = match[1] + encodeURIComponent(match[2]) + match[3];
+        } else {
+          // 避免路由器再次解释已解码的问号、百分号或网关前缀。
+          routePath = '/';
+        }
       }
       const originalUrl = req.url ?? '/';
-      host.requests.set(req, { source, originalUrl });
+      host.requests.set(req, { source, originalUrl, pathname });
       const query = originalUrl.indexOf('?');
       req.url = routePath + (query < 0 ? '' : originalUrl.slice(query));
       api.routing(req, res);

@@ -76,6 +76,11 @@ async function verify() {
       ['anonymous', 401, 'AUTH_REQUIRED'],
     ]) {
       state = mode;
+      const unknown = await fetch(`${base}/api/unknown`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{',
+      });
+      assert.strictEqual(unknown.status, status);
+      assert.strictEqual((await unknown.json()).code, code);
       const subs = await fetch(`${base}/api/subs`);
       assert.strictEqual(subs.status, status);
       checkHeaders(subs);
@@ -707,24 +712,40 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual(await request({ socketPath }, '/gateway/api/health'), 200);
     assert.strictEqual(await request(host, '/api%252Flogs'), 404);
     assert.strictEqual(await request(host, '/api/%ZZ'), 400);
-    assert.strictEqual(await request(host, '/api/subs/'), 404);
-    assert.strictEqual(await request(host, '/api/subs', 'HEAD'), 404);
-    assert.strictEqual(await request(host, '/api/subs', 'PUT', write), 404);
-    assert.strictEqual(await request(host, '/api/logs/'), 404);
-    assert.strictEqual(await request(host, '/api/logs', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/paths', 'PUT'), 404);
-    assert.strictEqual(await request(host, '/api/bases', 'DELETE'), 404);
-    assert.strictEqual(await request(host, '/api/downloads', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
-    assert.strictEqual(await request(host, '/api/proxy', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/proxy/test', 'PUT'), 404);
-    assert.strictEqual(await request(host, '/api/qb/config', 'POST'), 404);
-    assert.strictEqual(await request(host, '/api/qb/test', 'PUT'), 404);
     assert.deepStrictEqual(seen, [
       [prefixed, false, '/gateway/', false],
       ['/api/logs', true, '/gateway/', true],
       ['/api%2Flogs', false, '/', false],
     ]);
+    seen.length = 0;
+    const unknown = '/gateway/api/unknown%3Fid?query=1';
+    assert.strictEqual(await request(host, unknown, 'GET', {}), 401);
+    assert.strictEqual(await request({ socketPath }, '/api/auth/login', 'GET', {}), 401);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      assert.strictEqual(await request(host, unknown, method), 403);
+    }
+    const miss = await fetch(`${write.Origin}${unknown}`, {
+      method: 'PATCH', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
+    });
+    assert.strictEqual(miss.status, 404);
+    assert.deepStrictEqual(await miss.json(), { error: '接口不存在：PATCH /api/unknown?id', code: 'API_NOT_FOUND' });
+    assert.strictEqual(seen.length, 7);
+    const missingSub = await fetch(`${write.Origin}/api/subs/missing/check`, { headers });
+    assert.strictEqual(missingSub.status, 404);
+    assert.strictEqual((await missingSub.json()).code, 'SUB_NOT_FOUND');
+    assert.strictEqual(await request(host, '/api/subs/'), 404);
+    assert.strictEqual(await request(host, '/api/subs', 'HEAD'), 404);
+    assert.strictEqual(await request(host, '/api/subs', 'PUT', write), 404);
+    assert.strictEqual(await request(host, '/api/logs/'), 404);
+    assert.strictEqual(await request(host, '/api/logs', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/paths', 'PUT', write), 404);
+    assert.strictEqual(await request(host, '/api/bases', 'DELETE', write), 404);
+    assert.strictEqual(await request(host, '/api/downloads', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/updates/check', 'GET'), 404);
+    assert.strictEqual(await request(host, '/api/proxy', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/proxy/test', 'PUT', write), 404);
+    assert.strictEqual(await request(host, '/api/qb/config', 'POST', write), 404);
+    assert.strictEqual(await request(host, '/api/qb/test', 'PUT', write), 404);
     seen.length = 0;
     assert.deepStrictEqual(await Promise.all([
       request(host, '/api/logs?tcp', 'GET', {}),
