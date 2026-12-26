@@ -859,6 +859,11 @@ async function verifySessions() {
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    readMediaSubtitleJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
+    async manageMediaTool(action, apply, body) {
+      mediaReads.push({ action, apply, body });
+      return { rows: [] };
+    },
     async manageMediaLibrary(body, apply) {
       mediaReads.push({ body, apply });
       return { rows: [], ...(apply ? {} : { token: 'preview' }) };
@@ -985,6 +990,16 @@ async function verifySessions() {
       const body = { token: 'preview', apply: !apply };
       assert.deepStrictEqual(await (await submit(body)).json(), apply ? { rows: [] } : { rows: [], token: 'preview' });
       assert.deepStrictEqual(mediaReads, [{ body, apply }]);
+    }
+    for (const tool of ['subtitles', 'rename']) {
+      for (const action of ['preview', 'apply']) {
+        mediaReads.length = 0;
+        const path = `/api/media-library/${tool}/${action}`;
+        const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, path, 'POST');
+        const body = { action: 'ignored', apply: action !== 'apply', token: 'preview' };
+        assert.deepStrictEqual(await (await submit(body)).json(), { rows: [] });
+        assert.deepStrictEqual(mediaReads, [{ action: tool, apply: action === 'apply', body }]);
+      }
     }
     const extraUrl = `${base}/api/extras`;
     const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;

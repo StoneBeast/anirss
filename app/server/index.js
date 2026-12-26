@@ -359,6 +359,11 @@ function normalizePathBody(body, existing) {
   return { name, ...directory };
 }
 
+function manageMediaTool(action, apply, body) {
+  const library = body.libraryId ? getLibrary(engine.data.paths, body.libraryId) : null;
+  return runMediaTool(action, apply, body, engine.extras.publicHardlinkConfig(), library);
+}
+
 function manageMediaLibrary(body, apply) {
   const config = engine.extras.publicHardlinkConfig();
   const manage = apply ? applyMediaLibrary : previewMediaLibrary;
@@ -643,8 +648,7 @@ async function handleApi(req, res, pathname, query, ctx) {
   if (method === 'POST' && mediaTool) {
     const [action, operation] = mediaTool.slice(1);
     const body = await readJson(req, action === 'subtitles' ? 12 * 1024 * 1024 : BODY_LIMIT);
-    const library = body.libraryId ? getLibrary(engine.data.paths, body.libraryId) : null;
-    return sendJson(res, 200, await runMediaTool(action, operation === 'apply', body, engine.extras.publicHardlinkConfig(), library));
+    return sendJson(res, 200, await manageMediaTool(action, operation === 'apply', body));
   }
 
   if (method === 'POST' && pathname === '/api/media-library/directories') {
@@ -1001,6 +1005,8 @@ async function start() {
       getCover: (id) => engine.getCover(id),
       fetchImage: (url) => engine.fetchImage(url),
       manageMediaLibrary,
+      manageMediaTool,
+      readMediaSubtitleJson: (stream) => readJson(stream, 12 * 1024 * 1024),
       resolveMediaPaths,
       listMediaDirectories,
       readPublicSubs,

@@ -1857,6 +1857,7 @@ try {
   // MEDIA-004：导入字幕配对（多版本 + 未匹配项 + 实际写入）
   await button('导入字幕').click()
   await page.locator('#media-tool-target').fill(season1Dir)
+  const subImportRequest = page.waitForRequest(api + 'media-library/subtitles/preview')
   await page.locator('#media-tool-files').setInputFiles([
     { name: '01.sc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\nsc') },
     { name: '01.tc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\ntc') },
@@ -1865,6 +1866,8 @@ try {
   await button('生成预览').click()
   await expect(page.locator('#media-tool-report')).toContainText('待执行 2 项')
   await expect(page.locator('#media-tool-report')).toContainText('已跳过 1 项')
+  await staleMedia('subtitles/apply', subImportRequest)
+  expect((await readdir(season1Dir)).sort()).toEqual(intakeFiles)
   await page.getByRole('button', { name: /确认导入 2 项/ }).click()
   await expect(page.locator('#media-tool-report')).toContainText('已完成 2 项')
   const afterSubs = (await readdir(season1Dir)).sort()
@@ -1880,12 +1883,21 @@ try {
   await page.locator('#media-tool-form input[name="find"]').fill('[')
   await expect(page.locator('#media-tool-regex-error')).toContainText('正则表达式无效')
   await page.locator('#media-tool-form input[name="find"]').fill('(S1E\\d+)')
+  const renameRequest = page.waitForRequest(api + 'media-library/rename/preview')
   await page.locator('#media-tool-form input[name="replacement"]').fill('[$1]')
   await expect(page.locator('#media-tool-report')).toContainText('整理测试 [S1E01].mkv')
+  await staleMedia('rename/apply', renameRequest)
+  expect((await readdir(season1Dir)).sort()).toEqual(afterSubs)
   await page.getByRole('button', { name: /确认重命名/ }).click()
   await expect(page.locator('#media-tool-report')).toContainText('已完成')
   expect((await readdir(season1Dir)).some(f => f === '整理测试 [S1E01].mkv')).toBe(true)
 
+  if (packaged) {
+    for (const tool of ['subtitles', 'rename']) {
+      await expect.poll(() => mediaCodes(tool + '/preview')).toContain(200)
+      await expect.poll(() => mediaCodes(tool + '/apply')).toEqual([409, 200])
+    }
+  }
   // UI-006、UI-007：草稿切页恢复与取消清理、移动端无横向溢出、弹层不占历史
   const histBefore = await page.evaluate(() => history.length)
   await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
