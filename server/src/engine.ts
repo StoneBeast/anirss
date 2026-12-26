@@ -1318,7 +1318,7 @@ class Engine {
     }
   }
 
-  async findSubItem(sub: Subscription, key: string) {
+  async findSubItem(sub: Subscription, key: unknown) {
     if (!key) throw badRequest('缺少条目 key', 'EMPTY_KEY');
     const cached = this.cache.get(sub.id);
     let item = cached ? cached.items.find((it) => it.key === key) : null;
@@ -1333,7 +1333,7 @@ class Engine {
     return item;
   }
 
-  async setSubItemSkipped(sub: Subscription, key: string, skipped: boolean) {
+  async setSubItemSkipped(sub: Subscription, key: unknown, skipped: unknown) {
     if (typeof key !== 'string' || !key || typeof skipped !== 'boolean') throw badRequest('请选择要更新的条目和跳过状态');
     const item = await this.findSubItem(sub, key);
     if (!item.torrentUrl) throw badRequest('该条目没有种子链接', 'NO_TORRENT');
@@ -1353,11 +1353,11 @@ class Engine {
     return { key, skipped, seen };
   }
 
-  async downloadFromSub(subId: string, key: string, opts?: { force?: boolean }) {
+  async downloadFromSub(subId: string, key: unknown, opts?: { force?: boolean }) {
     const sub = this.findSub(subId);
     const item = await this.findSubItem(sub, key);
     if (!item.torrentUrl) throw badRequest('该条目没有种子链接，无法下载', 'NO_TORRENT');
-    if (sub.skippedItemKeys.includes(key)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
+    if (sub.skippedItemKeys.includes(item.key)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
 
     sub.seen[item.key] = nowMs();
     const record = await this.downloadItem(sub, item, { force: !!(opts && opts.force) });
@@ -2080,7 +2080,7 @@ class Engine {
   }
 
   /** 同源代理远程图片（仅允许配置站点与 Mikan/bgm 域名），用于搜索结果封面 */
-  async fetchImage(rawUrl: string) {
+  async fetchImage(rawUrl: unknown) {
     const target = String(rawUrl || '').trim();
     if (!/^https?:\/\//i.test(target)) throw badRequest('图片地址无效', 'BAD_IMAGE_URL');
     if (!this.isAllowedImageHost(target)) throw badRequest('该图片域名不在允许列表内', 'IMAGE_HOST_DENIED');

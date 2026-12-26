@@ -1173,7 +1173,7 @@ class Engine {
     const sub = this.findSub(subId);
     const item = await this.findSubItem(sub, key);
     if (!item.torrentUrl) {throw badRequest('该条目没有种子链接，无法下载', 'NO_TORRENT');}
-    if (sub.skippedItemKeys.includes(key)) {throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');}
+    if (sub.skippedItemKeys.includes(item.key)) {throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');}
     sub.seen[item.key] = nowMs();
     const record = await this.downloadItem(sub, item, { force: !!(opts && opts.force) });
     item.seen = true;
