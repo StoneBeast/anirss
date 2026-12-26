@@ -352,7 +352,12 @@ class ExtrasService {
     if (kind) {
       let entries;
       try {
-        entries = kind === '7z' ? await require('./seven').extractSeven(data) : extractArchive(name, data).entries;
+        if (kind === '7z') {
+          const seven = require('./seven');
+          entries = await seven.extractSeven(data);
+        } else {
+          entries = extractArchive(name, data).entries;
+        }
       } catch (e) {
         skipped.push({ name, reason: e.message });
         return;
