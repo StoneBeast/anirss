@@ -43,6 +43,7 @@ async function main() {
       ANIRSS_DATA: DATA_DIR,
       ANIRSS_PORT: String(PORT),
       ANIRSS_HOST: '127.0.0.1',
+      TRIM_APPNAME: 'anirss-perf',
       ANIRSS_AUTH_USER: 'admin',
       ANIRSS_AUTH_PASS: 'perf-secret-123',
     },
@@ -63,6 +64,23 @@ async function main() {
   await waitHealth();
 
   try {
+    const prefix = '/app/anirss-perf';
+    const redirect = await fetch(APP + prefix, { redirect: 'manual' });
+    if (redirect.status !== 302 || redirect.headers.get('location') !== `${prefix}/`) fail('网关入口缺少尾斜杠跳转');
+    for (const [suffix, method, expected] of [
+      ['/api/health', 'GET', 200],
+      ['/api/state', 'GET', 401],
+      ['/app.js', 'HEAD', 200],
+      ['/app.js', 'POST', 405],
+      ['/%ZZ', 'GET', 400],
+      ['-other/api/health', 'GET', 404],
+    ]) {
+      const response = await fetch(APP + prefix + suffix, { method });
+      if (response.status !== expected) fail(`${method} ${suffix} 期望 ${expected}，实际 ${response.status}`);
+      await response.arrayBuffer();
+    }
+    console.log('✓ 网关前缀边界、鉴权、静态方法限制和无效编码');
+
     // --- 静态资源：gzip + ETag + 304 ---
     let res = await fetch(`${APP}/`);
     const htmlEtag = res.headers.get('etag');
