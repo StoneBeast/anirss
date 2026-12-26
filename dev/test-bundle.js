@@ -672,6 +672,8 @@ async function verifyListeners(context, headers, csrfToken) {
 }
 
 async function verifyCli(auth, checkRevoked) {
+  // Docker 将此文件直接链接为 anirss，解释器声明必须位于文件开头。
+  assert.ok(fs.readFileSync(path.join(__dirname, 'server/cli.js'), 'utf8').startsWith('#!/usr/bin/env node\n'));
   const { createResetServer } = require('./server/control');
   const { once } = require('node:events');
   const { randomBytes } = require('node:crypto');

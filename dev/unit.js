@@ -815,6 +815,52 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('容器改密：拒绝无效命令和超限正文，互斥执行并在失败后释放', async () => {
+    const { createResetServer } = require('../app/server/control');
+    const { once } = require('node:events');
+    let release;
+    let entered;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const started = new Promise((resolve) => { entered = resolve; });
+    let calls = 0;
+    const server = createResetServer(async () => {
+      if (++calls === 1) {
+        entered();
+        await gate;
+        throw Object.assign(new Error('输入不符合要求'), { status: 400 });
+      }
+      return { username: 'admin' };
+    });
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/reset-password`;
+      const post = (body) => fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(5000),
+      });
+      assert.strictEqual((await fetch(url)).status, 404);
+      assert.strictEqual((await fetch(url, { method: 'POST', body: '{}' })).status, 415);
+      assert.strictEqual((await post('{')).status, 400);
+      assert.strictEqual((await post('{"password":123}')).status, 400);
+      const body = JSON.stringify({ password: crypto.randomUUID() }).padEnd(4096);
+      assert.strictEqual((await post(`${body} `)).status, 413);
+      assert.strictEqual(calls, 0);
+      const first = post(body);
+      await Promise.race([started, first.then(() => assert.fail('限额内请求应进入改密回调'))]);
+      assert.strictEqual((await post(body)).status, 409);
+      release();
+      const rejected = await first;
+      assert.strictEqual(rejected.status, 400);
+      assert.deepStrictEqual(await rejected.json(), { error: '输入不符合要求' });
+      const retry = await post(body);
+      assert.strictEqual(retry.status, 200);
+      assert.deepStrictEqual(await retry.json(), { username: 'admin' });
+      assert.strictEqual(calls, 2);
+    } finally {
+      release();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   await testAsync('重置密码：终端不回显，确认和取消都恢复输入状态', async () => {
     const { readNewPassword } = require('../app/server/password-input');
     const { PassThrough } = require('stream');
