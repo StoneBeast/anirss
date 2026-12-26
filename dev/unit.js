@@ -1372,6 +1372,24 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  test('存储：迁移旧版硬链接扩展名并优先保留显式的新字段', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extensions-unit-'));
+    try {
+      const file = path.join(dir, 'config.json');
+      const options = { secret: { env: {} } };
+      for (const [videoExts, expected] of [[undefined, 'mkv'], [null, 'mkv'], ['mp4', 'mp4'], ['', '']]) {
+        fs.writeFileSync(file, JSON.stringify({ hardlink: { extensions: 'mkv', videoExts } }));
+        assert.strictEqual(new Store(file, options).data.hardlink.videoExts, expected);
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8')).hardlink;
+        assert.strictEqual(Object.hasOwn(saved, 'extensions'), false);
+        assert.strictEqual(new Store(file, options).data.hardlink.videoExts, expected);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('存储：同步写入失败保留原配置和修订号，重试成功后再提交', () => {
     const { Store } = require('../app/server/store');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-store-unit-'));

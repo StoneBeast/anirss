@@ -168,8 +168,9 @@ class Store {
     };
     if (!merged.hardlink || typeof merged.hardlink !== 'object') {merged.hardlink = { ...base.hardlink };}
     const legacy = merged.hardlink;
-    // 兼容 1.8.0 的 extensions 字段
-    if (merged.hardlink.videoExts == null && legacy.extensions != null) {
+    // 合并后已有默认 videoExts，须从原始配置判断是否沿用 1.8.0 的 extensions。
+    const rawHardlink = data.hardlink;
+    if (rawHardlink?.videoExts == null && legacy.extensions != null) {
       merged.hardlink.videoExts = legacy.extensions;
     }
     merged.hardlink.mode = merged.hardlink.mode === 'mirror' ? 'mirror' : 'season';
