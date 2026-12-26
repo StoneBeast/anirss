@@ -994,6 +994,7 @@ async function start() {
       readTorrentJson: (stream) => readJson(stream, 12 * 1024 * 1024),
       addMagnet: (body) => engine.extras.addExtra(body),
       addTorrentFile: (body) => engine.extras.addExtraFile(body),
+      deleteExtra: (id, options) => engine.extras.deleteExtra(id, options),
       refreshExtras: () => engine.extras.extrasStatus(),
       previewExtraPaths: (body) => engine.extras.previewPaths(body),
       checkAll: () => engine.checkAll(),

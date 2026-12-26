@@ -1685,6 +1685,7 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '删除任务和文件' }).click()
   await expect(page.locator('.extra-card')).toHaveCount(1)
   expect(extraDeleted).toEqual([{ hashes: hashB, deleteFiles: 'true' }])
+  if (packaged) await expect.poll(() => handled.slice(extrasStart).filter(item => item.route === '/api/extras/:id' && item.status === 200)).toHaveLength(2)
   await page.getByRole('navigation').getByRole('link', { name: '总览' }).click()
   await title('总览')
   await expect(page.locator('#overview-qb-card')).toContainText('v5.0')

@@ -114,6 +114,7 @@ export async function createDispatcher<C>(context: Context<C>) {
     dispatch(req: IncomingMessage, res: ServerResponse, pathname: string, source: Source) {
       let routePath = pathname;
       if (
+        (req.method === 'DELETE' && /^\/api\/extras\/[^/]+$/.test(pathname)) ||
         ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/(?:bases|paths|subs)\/[^/]+$/.test(pathname)) ||
         (req.method === 'GET' && /^\/api\/cover\/[^/]+$/.test(pathname))
       ) {

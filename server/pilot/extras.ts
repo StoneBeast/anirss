@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
+import type { ParsedUrlQuery } from 'node:querystring';
 
 type Body = Record<string, unknown>;
 type PublicExtra = { id: string; name: string; source: string };
@@ -10,6 +11,7 @@ export interface ExtraQueries {
   readTorrentJson(stream: Readable): Promise<Body>;
   addMagnet(input: Body): Promise<PublicExtra>;
   addTorrentFile(input: Body): Promise<PublicExtra>;
+  deleteExtra(id: string, options: { deleteTorrent: boolean; deleteFiles: boolean }): Promise<{ ok: true; deletedTorrent: boolean }>;
   readExtras(): readonly PublicExtra[];
   previewExtraPaths(input: Body): { entries: PathEntry[] };
   refreshExtras(): Promise<{
@@ -42,5 +44,10 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
     withoutBody.post('/api/extras/status', async () => context.refreshExtras());
+    withoutBody.delete<{ Params: { id: string }; Querystring: ParsedUrlQuery }>('/api/extras/:id',
+      async ({ params, query }) => context.deleteExtra(params.id, {
+        deleteTorrent: query.deleteTorrent === '1' || query.deleteTorrent === 'true',
+        deleteFiles: query.deleteFiles === '1' || query.deleteFiles === 'true',
+      }));
   });
 }

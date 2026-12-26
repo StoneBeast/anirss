@@ -174,6 +174,7 @@ async function verifyListeners(context, headers, csrfToken) {
   const seen = [];
   const deleted = [];
   const ids = [];
+  const extraDeletes = [];
   const pictures = [];
   const imageData = { buffer: Buffer.from([0, 255, 128, 10]), contentType: 'image/webp' };
   const retried = [];
@@ -245,6 +246,10 @@ async function verifyListeners(context, headers, csrfToken) {
     toggleSub(id, enabled) { return { id, enabled }; },
     updateSub(id, body) { return { id, ...body }; },
     deleteSub(id) { deleted.push(id); },
+    async deleteExtra(id, options) {
+      extraDeletes.push({ id, ...options });
+      return { ok: true, deletedTorrent: options.deleteTorrent };
+    },
     findPath(id) { return { id }; },
     updatePath(item) { ids.push(item.id); return item; },
     deletePath(item) { deleted.push(item.id); },
@@ -289,6 +294,23 @@ async function verifyListeners(context, headers, csrfToken) {
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
     const write = { ...headers, 'X-CSRF-Token': csrfToken, Origin: `http://127.0.0.1:${host.port}` };
+    assert.strictEqual(await request(host, '/api/extras/a', 'DELETE', headers), 403);
+    assert.strictEqual(await request(host, '/api/extras/a%2Fb', 'DELETE', write), 404);
+    assert.strictEqual(await request(host, '/api/extras/a', 'PUT', write), 404);
+    assert.deepStrictEqual(extraDeletes, []);
+    for (const [query, deleteTorrent, deleteFiles] of [
+      ['', false, false], ['deleteTorrent=true&deleteFiles=1', true, true],
+      ['deleteFiles=true', false, true],
+      ['deleteTorrent=1&deleteFiles=false', true, false],
+      ['deleteTorrent=1&deleteTorrent=true&deleteFiles=TRUE', false, false],
+    ]) {
+      const deletedExtra = await fetch(`${write.Origin}/gateway/api/extras/a%252Fb%3F?${query}`, {
+        method: 'DELETE', headers: write, body: '{',
+      });
+      assert.strictEqual(deletedExtra.status, 200);
+      assert.deepStrictEqual(await deletedExtra.json(), { ok: true, deletedTorrent: deleteTorrent });
+      assert.deepStrictEqual(extraDeletes.at(-1), { id: 'a%2Fb?', deleteTorrent, deleteFiles });
+    }
     for (const id of ['b_1', 'a%2Fb', 'a?#b', '站点', 'x'.repeat(120)]) {
       assert.strictEqual(await request(host, `/gateway/api/bases/${encodeURIComponent(id)}?a=1`, 'PUT', write), 200);
     }
