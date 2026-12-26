@@ -1644,6 +1644,17 @@ try {
     await expect.poll(() => codes('/api/extras/:id/hardlink')).toEqual([200, 200, 200])
   }
   // EX-008、EX-009：外挂字幕上传、链接抓取、中文名、单项删除与清空隔离
+  const subtitleStart = handled.length
+  const subtitleId = (await state()).extras.find(item => item.hash === hashB).id
+  const subtitleApi = api + 'extras/' + encodeURIComponent(subtitleId) + '/subs'
+  const tooManySubs = await page.request.post(subtitleApi + '/upload', {
+    headers:extraHeaders, data:{ files:Array(21).fill({}), padding:'x'.repeat(2 * 1024 * 1024) }
+  })
+  expect(tooManySubs.status()).toBe(400)
+  expect((await tooManySubs.json()).code).toBe('TOO_MANY_FILES')
+  const invalidUrl = await page.request.post(subtitleApi + '/fetch', { headers:extraHeaders, data:{ url:'file:///invalid' } })
+  expect(invalidUrl.status()).toBe(400)
+  expect((await invalidUrl.json()).code).toBe('BAD_SUBS_URL')
   const cardValid = page.locator('.extra-card').filter({ hasText: 'valid' })
   await cardValid.locator('summary').click()
   await checkEscape(cardValid.getByRole('button', { name: /字幕管理/ }))
@@ -1684,6 +1695,12 @@ try {
   await button('全部删除').click()
   await clearSubs.getByRole('button', { name: '全部删除' }).click()
   await expect(page.locator('.subs-list')).toHaveCount(0)
+  if (packaged) {
+    const codes = suffix => handled.slice(subtitleStart).filter(e => e.route === '/api/extras/:id/subs' + suffix).map(e => e.status)
+    await expect.poll(() => codes('/upload')).toEqual([400, 200, 200, 200, 200])
+    await expect.poll(() => codes('/fetch')).toEqual([400, 200])
+    await expect.poll(() => codes('')).toEqual([200, 200])
+  }
   await button('关闭').click()
   await cardValid.getByRole('button', { name: /字幕管理/ }).click()
   await expect(page.locator('.subs-list')).toContainText('保留字幕01.ass')

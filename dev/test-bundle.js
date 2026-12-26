@@ -176,6 +176,8 @@ async function verifyListeners(context, headers, csrfToken) {
   const ids = [];
   const extraDeletes = [];
   const linkActions = [];
+  const subtitleActions = [];
+  const subtitleResult = { ok: true, added: [{ name: '01.ass' }], skipped: [], link: null };
   const pictures = [];
   const imageData = { buffer: Buffer.from([0, 255, 128, 10]), contentType: 'image/webp' };
   const retried = [];
@@ -252,6 +254,10 @@ async function verifyListeners(context, headers, csrfToken) {
       return { ok: true, deletedTorrent: options.deleteTorrent };
     },
     updateExtraHardlink(id, body) { linkActions.push({ id, body }); return { id }; },
+    readSubtitleJson(stream) { return this.readJson(stream, 64 * 1024 * 1024); },
+    async uploadSubtitles(id, body) { subtitleActions.push(['upload', id, body]); return subtitleResult; },
+    async fetchSubtitles(id, body) { subtitleActions.push(['fetch', id, body]); return subtitleResult; },
+    removeSubtitles(id, options) { subtitleActions.push(['delete', id, options]); return { ok: true, removed: 1 }; },
     async linkExtra(id) {
       linkActions.push({ id });
       if (id === 'busy') throw Object.assign(new Error('正在入库'), { status: 409, code: 'HARDLINK_BUSY' });
@@ -321,6 +327,28 @@ async function verifyListeners(context, headers, csrfToken) {
     const linkBusy = await link('busy', 'POST', '');
     assert.strictEqual(linkBusy.status, 409);
     assert.strictEqual((await linkBusy.json()).code, 'HARDLINK_BUSY');
+    const subtitleUrl = `${write.Origin}/gateway/api/extras/${encodeURIComponent(linkId)}/subs`;
+    for (const [method, suffix] of [['POST', '/upload'], ['POST', '/fetch'], ['DELETE', '']]) {
+      assert.strictEqual(await request(host, `/api/extras/a/subs${suffix}`, method, headers), 403);
+      assert.strictEqual(await request(host, `/api/extras/a%2Fb/subs${suffix}`, method, write), 404);
+    }
+    assert.deepStrictEqual(subtitleActions, []);
+    for (const [action, input] of [['upload', { files: [], label: '组.V2' }], ['fetch', { url: 'https://example.invalid/sub' }]]) {
+      const post = (body) => fetch(`${subtitleUrl}/${action}`, { method: 'POST', headers: write, body });
+      const before = subtitleActions.length;
+      assert.strictEqual((await post('{')).status, 400);
+      assert.strictEqual(subtitleActions.length, before);
+      assert.deepStrictEqual(await (await post(JSON.stringify(input))).json(), subtitleResult);
+      assert.deepStrictEqual(subtitleActions.at(-1), [action, linkId, input]);
+    }
+    for (const [query, name, all] of [
+      ['name=01%2B%23.ass', '01+#.ass', false], ['all=1', '', true], ['all=true', '', true],
+      ['all=true&all=1', '', false], ['name=a&name=b', ['a', 'b'], false],
+    ]) {
+      const response = await fetch(`${subtitleUrl}?${query}`, { method: 'DELETE', headers: write, body: '{' });
+      assert.deepStrictEqual(await response.json(), { ok: true, removed: 1 });
+      assert.deepStrictEqual(subtitleActions.at(-1), ['delete', linkId, { name, all }]);
+    }
     assert.strictEqual(await request(host, '/api/extras/a', 'DELETE', headers), 403);
     assert.strictEqual(await request(host, '/api/extras/a%2Fb', 'DELETE', write), 404);
     assert.strictEqual(await request(host, '/api/extras/a', 'PUT', write), 404);
