@@ -18,6 +18,10 @@ function isGenerated(text) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length && !['--write', '--list'].includes(args[0]))) {
+    throw new Error('Usage: node dev/build-server.js [--write|--list]');
+  }
   const config = ts.getParsedCommandLineOfConfigFile(path.resolve('server/tsconfig.json'), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic(error) {
@@ -61,8 +65,14 @@ async function main() {
       throw new Error(`Generated file has no TypeScript source: ${file}`);
     }
   }
-  if (changes.size && !process.argv.includes('--write')) {
+  if (changes.size && args[0] !== '--write') {
     throw new Error(`Run npm run build:server to update: ${[...changes.keys()].join(', ')}`);
+  }
+  if (args[0] === '--list') {
+    // 仅在仓库产物与编译结果一致时提供清单，打包不得顺带改写工作区。
+    const files = [...outputs.keys()].map((file) => path.relative(target, file).split(path.sep).join('/'));
+    console.log(JSON.stringify(files.sort()));
+    return;
   }
   for (const [file, code] of changes) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
