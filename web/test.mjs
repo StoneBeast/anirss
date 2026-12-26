@@ -1799,6 +1799,13 @@ try {
   await page.locator('#default-download-form button').click()
   await expect(page.getByText('默认下载目录已更新')).toBeVisible()
   // MEDIA-001：目录选择器（无效起始目录降级 + 进入子目录 + 返回上级 + 选中）
+  const mediaStart = handled.length
+  const mediaCodes = route => handled.slice(mediaStart).filter(e => e.route === '/api/media-library/' + route).map(e => e.status)
+  const mediaHeaders = { 'X-CSRF-Token': (await (await page.request.get(api + 'auth/status')).json()).csrfToken }
+  const mediaPost = (route, data) => page.request.post(api + 'media-library/' + route, { headers:mediaHeaders, data })
+  const unknownLibrary = await mediaPost('resolve', { libraryId:'missing' })
+  expect(unknownLibrary.status()).toBe(400)
+  expect((await unknownLibrary.json()).code).toBe('MEDIA_LIBRARY_NOT_FOUND')
   await page.locator('#media-source').fill(join(dir, 'missing-folder'))
   await checkEscape(page.getByRole('button', { name: '浏览源目录' }))
   await page.getByRole('button', { name: '浏览源目录' }).click()
@@ -1818,6 +1825,10 @@ try {
   await page.locator('#media-library-form input[name="season"]').fill('2')
   await expect(page.locator('#media-tree')).toContainText('测试新番')
   await expect(page.locator('#media-tree')).toContainText('Season 2')
+  if (packaged) {
+    await expect.poll(() => mediaCodes('directories')).toContain(200)
+    await expect.poll(() => mediaCodes('resolve')).toEqual(expect.arrayContaining([400, 200]))
+  }
   // MEDIA-003：预览、未确认不写盘、确认入库与重复检测
   await page.locator('#media-library-selected').selectOption('')
   await page.locator('#media-library-root').fill(mediaDest)

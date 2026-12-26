@@ -359,6 +359,15 @@ function normalizePathBody(body, existing) {
   return { name, ...directory };
 }
 
+function resolveMediaPaths(body) {
+  return previewLibraryPaths(getLibrary(engine.data.paths, body?.libraryId), body);
+}
+
+function listMediaDirectories(body) {
+  const authorizedPaths = IS_FNOS ? (process.env.TRIM_DATA_ACCESSIBLE_PATHS || '').split(path.delimiter).filter(Boolean) : null;
+  return browseMediaDirectories(body?.path ?? '', authorizedPaths);
+}
+
 function readPublicSubs() {
   return engine.data.subs.map((sub) => engine.publicSub(sub));
 }
@@ -623,8 +632,7 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   if (method === 'POST' && pathname === '/api/media-library/resolve') {
     const body = await readJson(req);
-    const library = getLibrary(engine.data.paths, body?.libraryId);
-    return sendJson(res, 200, previewLibraryPaths(library, body));
+    return sendJson(res, 200, resolveMediaPaths(body));
   }
 
   const mediaTool = pathname.match(/^\/api\/media-library\/(subtitles|rename)\/(preview|apply)$/);
@@ -637,8 +645,7 @@ async function handleApi(req, res, pathname, query, ctx) {
 
   if (method === 'POST' && pathname === '/api/media-library/directories') {
     const body = await readJson(req);
-    const authorizedPaths = IS_FNOS ? (process.env.TRIM_DATA_ACCESSIBLE_PATHS || '').split(path.delimiter).filter(Boolean) : null;
-    return sendJson(res, 200, await browseMediaDirectories(body?.path ?? '', authorizedPaths));
+    return sendJson(res, 200, await listMediaDirectories(body));
   }
 
   const extraHardlinkMatch = pathname.match(/^\/api\/extras\/([^/]+)\/hardlink$/);
@@ -989,6 +996,8 @@ async function start() {
       readState,
       getCover: (id) => engine.getCover(id),
       fetchImage: (url) => engine.fetchImage(url),
+      resolveMediaPaths,
+      listMediaDirectories,
       readPublicSubs,
       readExtras: () => engine.extras.extrasPublic(),
       probeHardlinkPath: (target) => engine.extras.probeHardlinkPath(target),

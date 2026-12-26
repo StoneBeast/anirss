@@ -2,6 +2,7 @@ import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
 import { registerSubs, type SubQueries } from './subs';
+import { registerMedia, type MediaQueries } from './media';
 import { registerExtras, type ExtraQueries } from './extras';
 import { registerPaths, type PathQueries } from './paths';
 import { registerBases, type BaseQueries } from './bases';
@@ -17,7 +18,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
-interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, ExtraQueries, ImageQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
+interface Context<C> extends Access<C>, BaseQueries, DownloadQueries, ExtraQueries, ImageQueries, MediaQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
   app: string;
   version: string;
   socket: boolean;
@@ -91,6 +92,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     });
     registerSubs(routes, context);
     registerExtras(routes, context);
+    registerMedia(routes, context);
     routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
     registerBases(routes, context);
     registerPaths(routes, context);

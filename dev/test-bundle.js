@@ -838,6 +838,7 @@ async function verifySessions() {
   const presets = [];
   const previews = [];
   const previewFailures = [];
+  const mediaReads = [];
   const extraInputs = [];
   const probes = [];
   const hardlinkSaves = [];
@@ -858,6 +859,14 @@ async function verifySessions() {
   const qbFailures = [];
   const context = {
     readJson: require('./server/json-body').readJson,
+    async listMediaDirectories(body) {
+      mediaReads.push(body);
+      return { current: '', parent: null, authorized: true, directories: [] };
+    },
+    resolveMediaPaths(body) {
+      mediaReads.push(body);
+      return { root: '/demo', import: { error: '缺少季号' } };
+    },
     readExtras() { extraReads++; return extras; },
     probeHardlinkPath(target) { probes.push(target); return { path: target, writable: false }; },
     saveHardlink(body) { hardlinkSaves.push(body); return body; },
@@ -956,6 +965,15 @@ async function verifySessions() {
     const { rawToken, record } = await auth.setup({ password }, { clientIp: '127.0.0.1' });
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
+    for (const [route, input, expected] of [
+      ['directories', { path: '' }, { current: '', parent: null, authorized: true, directories: [] }],
+      ['resolve', { libraryId: 'demo', season: 0 }, { root: '/demo', import: { error: '缺少季号' } }],
+    ]) {
+      mediaReads.length = 0;
+      const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, `/api/media-library/${route}`, 'POST');
+      assert.deepStrictEqual(await (await submit(input)).json(), expected);
+      assert.deepStrictEqual(mediaReads, [input]);
+    }
     const extraUrl = `${base}/api/extras`;
     const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;
     assert.strictEqual((await fetch(probeUrl)).status, 401);
