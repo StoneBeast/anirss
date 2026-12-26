@@ -1040,6 +1040,34 @@ test('硬链接：正片/字幕识别与规划', () => {
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
   });
 
+  await testAsync('硬链接：跨分区复制仅限允许的文件，且不得覆盖并发创建的目标', async () => {
+    const { runHardlink } = require('../app/server/hardlink');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-link-copy-'));
+    const link = fs.linkSync;
+    try {
+      const destRoot = path.join(dir, 'dest');
+      const files = ['copy.srt', 'race.srt', 'video.mkv'].map((name) => {
+        fs.writeFileSync(path.join(dir, name), 'source');
+        return { name, size: 6, allowCopy: name.endsWith('.srt') };
+      });
+      fs.linkSync = (src, target) => {
+        if (path.basename(src) === 'race.srt') fs.writeFileSync(target, 'other');
+        throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+      };
+      const result = await runHardlink({ mode: 'mirror', savePath: dir, destRoot, files });
+      assert.strictEqual(fs.readFileSync(path.join(destRoot, 'race.srt'), 'utf8'), 'other');
+      assert.strictEqual(fs.readFileSync(path.join(destRoot, 'copy.srt'), 'utf8'), 'source');
+      assert.strictEqual(fs.existsSync(path.join(destRoot, 'video.mkv')), false);
+      assert.strictEqual(result.copied, 1);
+      assert.strictEqual(result.failed, 1);
+      assert.strictEqual(result.conflicts, 1);
+      assert.match(result.error, /跨文件系统/);
+    } finally {
+      fs.linkSync = link;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('硬链接：季目录真实文件、幂等与冲突', async () => {
     const { runHardlink } = require('../app/server/hardlink');
     const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-dl-'));

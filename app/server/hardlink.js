@@ -744,6 +744,7 @@ async function runHardlink(input) {
   }
 
   const destPrefix = destRoot.endsWith(path.sep) ? destRoot : destRoot + path.sep;
+  let firstFailure = '';
   for (const file of plan.files) {
     // abs：字幕库里的外挂字幕等自带绝对源路径，不来自 savePath
     const src = file.abs && path.isAbsolute(file.abs)
@@ -752,13 +753,17 @@ async function runHardlink(input) {
     const target = path.join(destRoot, ...file.dest.split('/'));
     if (!target.startsWith(destPrefix)) {
       summary.failed++;
-      if (summary.samples.length < 5) summary.samples.push(`跳过越界路径：${file.dest}`);
+      const reason = `跳过越界路径：${file.dest}`;
+      firstFailure ||= reason;
+      if (summary.samples.length < 5) summary.samples.push(reason);
       continue;
     }
     const srcStat = statOrNull(src);
     if (!srcStat || !srcStat.isFile()) {
       summary.missing++;
-      if (summary.samples.length < 5) summary.samples.push(`源文件不存在或没有访问权限：${file.src}`);
+      const reason = `源文件不存在或没有访问权限：${file.src}`;
+      firstFailure ||= reason;
+      if (summary.samples.length < 5) summary.samples.push(reason);
       continue;
     }
     const existing = statOrNull(target);
@@ -779,8 +784,15 @@ async function runHardlink(input) {
       } catch (e) {
         // 外挂字幕存在应用数据目录，可能和媒体库不在同一分区：小文件直接复制兜底
         if (file.allowCopy && (e.code === 'EXDEV' || e.code === 'EACCES' || e.code === 'EPERM')) {
-          fs.copyFileSync(src, target);
-          summary.copied++;
+          try {
+            fs.copyFileSync(src, target, fs.constants.COPYFILE_EXCL);
+            summary.copied++;
+          } catch (copyError) {
+            if (copyError.code !== 'EEXIST') throw copyError;
+            summary.conflicts++;
+            if (summary.samples.length < 5) summary.samples.push(`目标已存在（未覆盖）：${file.dest}`);
+            continue;
+          }
         } else {
           throw e;
         }
@@ -788,14 +800,16 @@ async function runHardlink(input) {
       summary.bytes += srcStat.size || file.size || 0;
     } catch (e) {
       summary.failed++;
-      if (summary.samples.length < 5) summary.samples.push(errorText(e, file.dest));
+      const reason = errorText(e, file.dest);
+      firstFailure ||= reason;
+      if (summary.samples.length < 5) summary.samples.push(reason);
     }
   }
 
   summary.durationMs = Date.now() - startedAt;
   if (summary.failed || summary.missing) {
     summary.ok = false;
-    summary.error = `部分文件失败：${summary.failed} 个错误、${summary.missing} 个源文件缺失${summary.samples[0] ? `（${summary.samples[0]}）` : ''}`;
+    summary.error = `部分文件失败：${summary.failed} 个错误、${summary.missing} 个源文件缺失${firstFailure ? `（${firstFailure}）` : ''}`;
   } else {
     summary.ok = true;
     const bits = [];
