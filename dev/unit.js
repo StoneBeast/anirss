@@ -738,6 +738,52 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  await testAsync('重置密码：终端不回显，确认和取消都恢复输入状态', async () => {
+    const { readNewPassword } = require('../app/server/password-input');
+    const { PassThrough } = require('stream');
+    const stdin = new PassThrough();
+    stdin.isTTY = true;
+    stdin.setRawMode = (raw) => { stdin.isRaw = raw; };
+    const input = Object.getOwnPropertyDescriptor(process, 'stdin');
+    const output = Object.getOwnPropertyDescriptor(process, 'stdout');
+    let prompts = '';
+    const checkCleanup = (raw) => {
+      assert.strictEqual(stdin.isRaw, raw);
+      assert.ok(stdin.isPaused());
+      for (const event of ['data', 'error', 'end']) assert.strictEqual(stdin.listenerCount(event), 0);
+    };
+    try {
+      Object.defineProperty(process, 'stdin', { value: stdin, configurable: true });
+      Object.defineProperty(process, 'stdout', { value: { write(s) { prompts += s; } }, configurable: true });
+      const confirmed = readNewPassword();
+      assert.ok(stdin.isRaw);
+      const sample = Buffer.from('模拟输入🙂abcd');
+      stdin.write(sample.subarray(0, 2));
+      stdin.write(sample.subarray(2));
+      stdin.write('x\x7f\r');
+      await new Promise((resolve) => setImmediate(resolve));
+      stdin.write(Buffer.concat([sample, Buffer.from('\n')]));
+      assert.ok(await confirmed === sample.toString());
+      checkCleanup(false);
+      assert.ok(prompts === '请输入新的管理员密码（至少 8 位）：\n请再次输入以确认：\n');
+      stdin.isRaw = true;
+      for (const cancel of ['\x03', '\x04']) {
+        const pending = readNewPassword();
+        stdin.write(cancel);
+        await assert.rejects(pending, /已取消输入/);
+        checkCleanup(true);
+      }
+      stdin.isTTY = false;
+      await assert.rejects(readNewPassword(), /--password-stdin/);
+      stdin.end('first-line\r\nignored');
+      assert.ok(await readNewPassword({ fromStdin: true }) === 'first-line');
+    } finally {
+      Object.defineProperty(process, 'stdin', input);
+      Object.defineProperty(process, 'stdout', output);
+      stdin.destroy();
+    }
+  });
+
   await testAsync('HTTP 代理请求方案与直连分流', async () => {
     const proxy = normalizeProxy({ enabled: true, host: 'proxy.invalid:8080', noProxy: 'local.invalid' });
     assert.strictEqual(await prepareProxyRequest(proxy, 'https://local.invalid/'), null);
