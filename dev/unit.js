@@ -815,6 +815,49 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('离线改密：校验密码文件权限、仅使用首行，重载后可用新账号登录', async () => {
+    const { spawnSync } = require('node:child_process');
+    const { Store } = require('../app/server/store');
+    const { AuthManager } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-offline-'));
+    const file = path.join(dir, 'password');
+    const config = path.join(dir, 'config.json');
+    const password = crypto.randomUUID();
+    const open = () => new Store(config, { secret: { env: {} } });
+    const reset = (source) => {
+      const result = spawnSync(process.execPath, [
+        require.resolve('../app/server/index.js'), '--reset-auth', '--username', 'offline-admin', '--password-file', source,
+      ], { env: { ANIRSS_DATA: dir }, windowsHide: true, encoding: 'utf8', timeout: 10000 });
+      if (result.error) throw result.error;
+      assert.ok(!result.stdout.includes(password) && !result.stderr.includes(password));
+      return result;
+    };
+    try {
+      open().flush();
+      assert.match(reset(file).stderr, /密码文件不存在/);
+      assert.match(reset(dir).stderr, /路径不是普通文件/);
+      fs.writeFileSync(file, `${password}\r\nignored`, { mode: 0o600 });
+      if (process.platform !== 'win32') {
+        fs.chmodSync(file, 0o644);
+        assert.match(reset(file).stderr, /权限过于宽松/);
+        fs.chmodSync(file, 0o600);
+      }
+      assert.strictEqual(open().data.auth.initialized, false);
+      assert.strictEqual(reset(file).status, 0);
+      const store = open();
+      const auth = new AuthManager(store);
+      try {
+        const login = await auth.login({ username: 'offline-admin', password }, { clientIp: '127.0.0.1' });
+        assert.ok(login.record);
+      } finally {
+        auth.flushSessions();
+        store.flush();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('容器改密：拒绝无效命令和超限正文，互斥执行并在失败后释放', async () => {
     const { createResetServer } = require('../app/server/control');
     const { once } = require('node:events');
