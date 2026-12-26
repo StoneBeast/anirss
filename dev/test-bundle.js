@@ -306,6 +306,35 @@ async function verifyListeners(context, headers, csrfToken, password) {
     await once(tcp.listen(0, '127.0.0.1'), 'listening');
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
+    // 独立于 Fastify 注册表，按 native-api 的方法和路径核对匿名请求的入口。
+    const protectedPaths = {
+      GET: [
+        'auth/security', 'bases', 'cover/id', 'downloads', 'export', 'extras', 'hardlink/probe',
+        'image', 'logs', 'paths', 'qb/status', 'search', 'state', 'subs', 'subs/id/items',
+      ],
+      POST: [
+        'auth/logout', 'auth/logout-all', 'auth/recovery-code', 'bases', 'check-all',
+        'downloads/id/allow-redownload', 'downloads/id/retry', 'extras', 'extras/id/hardlink',
+        'extras/id/subs/fetch', 'extras/id/subs/upload', 'extras/preview-paths', 'extras/status',
+        'extras/upload', 'guess-episode', 'import', 'media-library/apply', 'media-library/directories',
+        'media-library/preview', 'media-library/rename/apply', 'media-library/rename/preview',
+        'media-library/resolve', 'media-library/subtitles/apply', 'media-library/subtitles/preview',
+        'paths', 'preview', 'proxy/test', 'qb/test', 'resolve', 'subs', 'subs/id/check',
+        'subs/id/download', 'subs/id/download-existing', 'subs/id/meta', 'subs/id/preview',
+        'subs/id/reset', 'subs/id/toggle', 'updates/check',
+      ],
+      PUT: [
+        'auth/password', 'auth/security', 'bases/id', 'extras/id/hardlink', 'hardlink', 'paths/id',
+        'paths/default-download', 'proxy', 'qb/config', 'subs/id', 'subs/id/skip-item',
+      ],
+      DELETE: ['bases/id', 'downloads', 'extras/id', 'extras/id/subs', 'paths/id', 'subs/id'],
+    };
+    for (const [method, paths] of Object.entries(protectedPaths)) {
+      for (const route of paths) {
+        assert.strictEqual(await request(host, `/gateway/api/${route}`, method, {}), 401, `${method} ${route}`);
+      }
+    }
+    assert.strictEqual(await request(host, '/gateway/api/health', 'GET', {}), 200);
     const write = { ...headers, 'X-CSRF-Token': csrfToken, Origin: `http://127.0.0.1:${host.port}` };
     const status = await fetch(`${write.Origin}/gateway/api/auth/status`);
     assert.strictEqual(status.status, 200);
