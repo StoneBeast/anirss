@@ -51,8 +51,8 @@ export interface Subscription extends Record<string, unknown> {
 
 export interface ExtraLink {
   dest: string;
-  layout: string;
-  lastDest: string;
+  layout?: string;
+  lastDest?: string;
   season: number;
   enabled: boolean;
   rename: boolean;
@@ -73,7 +73,7 @@ export interface ExtraLink {
   retryAt: number;
 }
 
-interface Extra extends Record<string, unknown> {
+export interface Extra extends Record<string, unknown> {
   id: string;
   name: string;
   source: 'file' | 'magnet';
@@ -89,8 +89,8 @@ interface Extra extends Record<string, unknown> {
   ok: boolean;
   error: string;
   createdAt: number;
-  qb: object | null;
-  subs: { name: string; label?: string; size: number; at: number }[];
+  qb: { progress?: number; savePath?: string; [key: string]: unknown } | null;
+  subs?: { name: string; label?: string; size: number; at: number }[];
   hardlink: ExtraLink;
 }
 

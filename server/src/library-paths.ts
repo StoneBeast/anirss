@@ -76,10 +76,10 @@ export function migrateLibraryPath(entry: LegacyPath): LibraryPath {
   return normalizeLibraryPath({ root, layout });
 }
 
-export function getLibrary<T extends LibraryPath & { id: string }>(paths: readonly T[], id: string): T {
+export function getLibrary<T extends Omit<LibraryPath, 'root'> & { id: string; root?: string }>(paths: readonly T[], id: string): T & LibraryPath {
   const library = paths.find((entry) => entry.id === id && entry.root);
   if (!library) throw badRequest('选中的媒体库不存在，请重新选择', 'MEDIA_LIBRARY_NOT_FOUND');
-  return library;
+  return library as T & LibraryPath;
 }
 
 function expand(template: string, context: DirectoryContext, download = false) {
