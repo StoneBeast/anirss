@@ -30,8 +30,10 @@ def patch(path, pattern, replacement):
 def stage(root, package_version):
     for name in ("LICENSE", "ICON.PNG", "ICON_256.PNG", "manifest"):
         shutil.copyfile(ROOT / name, root / name)
-    for name in ("config", "cmd", "wizard", "app/ui", "app/server"):
+    for name in ("config", "cmd", "wizard", "app/ui"):
         shutil.copytree(ROOT / name, root / name)
+    shutil.copytree(ROOT / "app/server", root / "app/server",
+                    ignore=shutil.ignore_patterns("native-api.js"))
     shutil.copytree(WEB / "dist", root / "app/www")
     subprocess.run(["node", "dev/bundle-server.js", str((root / "app/server").resolve())],
                    cwd=ROOT, check=True)
@@ -118,6 +120,8 @@ def main():
         target = root / "unpacked"
         if unpack(candidate, target) != args.version:
             raise ValueError("Wrong FPK package version")
+        if (target / "server/native-api.js").exists():
+            raise ValueError("Next FPK includes the native API dispatcher")
         for name in ("api.bundle.js", "libarchive/libarchive.wasm", "libarchive/index.js", "THIRD-PARTY.txt", "cli.js", "media-rename-regex.js"):
             if (target / "server" / name).read_bytes() != (root / "app/server" / name).read_bytes():
                 raise ValueError(f"Wrong server file in FPK: {name}")
