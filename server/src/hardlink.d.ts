@@ -1,2 +1,6 @@
-// hardlink.js 迁移前仅声明压缩包条目使用的路径清理函数。
 export function safeRelPath(rel: string): string;
+export function subtitleLabel(value: unknown): string;
+export const DEFAULT_EXTENSIONS: string;
+export const DEFAULT_SUB_EXTENSIONS: string;
+export const DEFAULT_EXCLUDE_DIRS: string;
+export const DEFAULT_EXCLUDE_TAGS: string;

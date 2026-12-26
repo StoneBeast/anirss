@@ -1372,6 +1372,34 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  test('存储：同步写入失败保留原配置和修订号，重试成功后再提交', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-store-unit-'));
+    try {
+      const file = path.join(dir, 'config.json');
+      const store = new Store(file, { secret: { env: {} } });
+      const { data, rev } = store;
+      const disk = fs.readFileSync(file, 'utf8');
+      const candidate = { ...data, updatedAt: 0, qb: { ...data.qb, username: 'retry' } };
+      const write = store.writer.write;
+      store.writer.write = () => { throw new Error('simulated write failure'); };
+      assert.throws(() => store.save(candidate), /simulated write failure/);
+      assert.strictEqual(store.data, data);
+      assert.strictEqual(store.rev, rev);
+      assert.strictEqual(candidate.updatedAt, 0);
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), disk);
+
+      store.writer.write = write;
+      store.save(candidate);
+      assert.strictEqual(store.data, candidate);
+      assert.strictEqual(store.rev, rev + 1);
+      assert.ok(candidate.updatedAt > 0);
+      assert.strictEqual(new Store(file, { secret: { env: {} } }).data.qb.username, 'retry');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('安全：损坏配置和丢失的已初始化配置禁止重新初始化', () => {
     const { Store } = require('../app/server/store');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-config-unit-'));

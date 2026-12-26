@@ -1,16 +1,21 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.Store = void 0;
+exports.defaultData = defaultData;
+const util = require('./util');
+const proxy = require('./proxy');
+const secret = require('./secret');
 const fs = require('fs');
 const path = require('path');
-const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = require('./util');
-const { defaultProxy, normalizeProxy } = require('./proxy');
-const { defaultAuthConfig } = require('./auth');
-const { parseIpList } = require('./ip');
-const { SecretManager } = require('./secret');
-const { AtomicFile } = require('./atomic-file');
-const { subtitleLabel, DEFAULT_EXTENSIONS, DEFAULT_SUB_EXTENSIONS, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_TAGS } = require('./hardlink');
-const { migrateLibraryPath, resolveDownloadDirectory } = require('./library-paths');
-
+const { APP_VERSION, uid, nowMs, deepMerge, composeUrl, ALLOW_CUSTOM_BASES } = util;
+const { defaultProxy, normalizeProxy } = proxy;
+const auth_1 = require('./auth');
+const ip_1 = require('./ip');
+const { SecretManager } = secret;
+const atomic_file_1 = require('./atomic-file');
+const hardlink_1 = require('./hardlink');
+const library_paths_1 = require('./library-paths');
 // 内置站点：当前所有功能都围绕蜜柑计划展开，暂不支持自定义站点基础地址，
 // 软件直接内置这两个站点（「站点与媒体库」里只读展示，接口层禁止增删改）。
 function builtinBases(ts) {
@@ -19,12 +24,10 @@ function builtinBases(ts) {
     { id: 'b_mikan_overseas', name: '蜜柑计划(境外)', url: 'https://mikanani.me', note: '内置站点 · 境外线路', createdAt: ts },
   ];
 }
-
 /** 内置站点里 URL 主机名对应的 id（用于把旧站点迁移到内置站点） */
 function builtinBaseIdForHost(host) {
   return String(host || '').toLowerCase() === 'mikanani.me' ? 'b_mikan_overseas' : 'b_mikan';
 }
-
 function hostOfUrl(url) {
   try {
     return new URL(String(url || '')).hostname.toLowerCase();
@@ -32,7 +35,6 @@ function hostOfUrl(url) {
     return '';
   }
 }
-
 function defaultData() {
   const ts = nowMs();
   return {
@@ -49,14 +51,14 @@ function defaultData() {
       lastTest: null,
     },
     proxy: defaultProxy(),
-    auth: defaultAuthConfig(),
+    auth: (0, auth_1.defaultAuthConfig)(),
     // 补番硬链接：正片/字幕筛选、排除规则、默认目标模板
     hardlink: {
       mode: 'season',
-      videoExts: DEFAULT_EXTENSIONS,
-      subExts: DEFAULT_SUB_EXTENSIONS,
-      excludeDirs: DEFAULT_EXCLUDE_DIRS,
-      excludeTags: DEFAULT_EXCLUDE_TAGS,
+      videoExts: hardlink_1.DEFAULT_EXTENSIONS,
+      subExts: hardlink_1.DEFAULT_SUB_EXTENSIONS,
+      excludeDirs: hardlink_1.DEFAULT_EXCLUDE_DIRS,
+      excludeTags: hardlink_1.DEFAULT_EXCLUDE_TAGS,
       includeFonts: false,
       stripRoot: false,
       renamePattern: '${name} - ${episode2}',
@@ -70,14 +72,20 @@ function defaultData() {
     logs: [],
   };
 }
-
 class Store {
+  file;
+  dir;
+  writer;
+  secrets;
+  secretInfo;
+  rev;
+  data;
   constructor(file, options) {
     const opts = options || {};
     this.file = path.resolve(file);
     this.dir = path.dirname(this.file);
     this.rev = 0;
-    this.writer = new AtomicFile(this.file, (err) => console.error(`[store] 延迟写入配置失败：${err.message}`));
+    this.writer = new atomic_file_1.AtomicFile(this.file, (err) => console.error(`[store] 延迟写入配置失败：${err.message}`));
     fs.mkdirSync(this.dir, { recursive: true });
     const raw = this._load();
     this.secrets = new SecretManager(this.dir, opts.secret);
@@ -92,24 +100,23 @@ class Store {
     }
     this.save(this.normalize(working));
   }
-
   _load() {
     let raw;
     try {
       raw = fs.readFileSync(this.file, 'utf8');
     } catch (err) {
-      if (err.code === 'ENOENT' && !fs.existsSync(path.join(this.dir, 'sessions.json'))) return defaultData();
-      throw new Error(`无法读取配置文件 ${this.file}，请检查访问权限或恢复配置备份（${err.code || '读取失败'}）`, { cause: err });
+      const code = err.code;
+      if (code === 'ENOENT' && !fs.existsSync(path.join(this.dir, 'sessions.json'))) {return defaultData();}
+      throw new Error(`无法读取配置文件 ${this.file}，请检查访问权限或恢复配置备份（${code || '读取失败'}）`, { cause: err });
     }
     try {
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid config object');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {throw new Error('invalid config object');}
       return parsed;
     } catch (err) {
       throw new Error(`配置文件损坏：${this.file}。请恢复有效配置后再启动 AniRSS。`, { cause: err });
     }
   }
-
   normalize(data) {
     const current = this.data;
     const base = defaultData();
@@ -128,7 +135,7 @@ class Store {
     merged.extras = Array.isArray(data.extras) ? data.extras : [];
     merged.downloads = Array.isArray(data.downloads) ? data.downloads : [];
     merged.logs = Array.isArray(data.logs) ? data.logs : [];
-    if (!merged.qb || typeof merged.qb !== 'object') merged.qb = base.qb;
+    if (!merged.qb || typeof merged.qb !== 'object') {merged.qb = base.qb;}
     merged.qb.baseUrl = String(merged.qb.baseUrl || '');
     merged.qb.username = String(merged.qb.username || '');
     merged.qb.password = String(merged.qb.password || '');
@@ -136,11 +143,10 @@ class Store {
     merged.qb.verifiedAt = Number(merged.qb.verifiedAt) || 0;
     merged.qb.lastTest = merged.qb.lastTest && typeof merged.qb.lastTest === 'object' ? merged.qb.lastTest : null;
     merged.proxy = normalizeProxy(data.proxy, base.proxy);
-
     // 保留鉴权状态原貌：已初始化或带密码哈希时不得静默清空，交由 AuthManager 校验完整性
-    const rawAuth = data.auth || {};
+    const rawAuth = (data.auth || {});
     const invalidAuth = Object.hasOwn(data, 'auth') &&
-      (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
+            (typeof rawAuth.initialized !== 'boolean' && !rawAuth.passwordHash);
     const rawBypass = rawAuth.bypass && typeof rawAuth.bypass === 'object' ? rawAuth.bypass : {};
     const recoveryCodeHash = typeof rawAuth.recoveryCodeHash === 'string' && /^[a-f0-9]{64}$/.test(rawAuth.recoveryCodeHash)
       ? rawAuth.recoveryCodeHash : '';
@@ -150,21 +156,21 @@ class Store {
       passwordHash: typeof rawAuth.passwordHash === 'string' ? rawAuth.passwordHash : '',
       recoveryCodeHash,
       recoveryCodeMask: recoveryCodeHash && typeof rawAuth.recoveryCodeMask === 'string'
-        && /^[a-f0-9]{4}\*{24}[a-f0-9]{4}$/.test(rawAuth.recoveryCodeMask) ? rawAuth.recoveryCodeMask : '',
+                && /^[a-f0-9]{4}\*{24}[a-f0-9]{4}$/.test(rawAuth.recoveryCodeMask) ? rawAuth.recoveryCodeMask : '',
       recoveryCodePrompt: !recoveryCodeHash && rawAuth.recoveryCodePrompt === true,
       sessionVersion: Math.max(1, Math.trunc(Number(rawAuth.sessionVersion) || 1)),
       updatedAt: Number(rawAuth.updatedAt) || 0,
       bypass: {
         enabled: !!rawBypass.enabled,
-        allowlist: parseIpList(rawBypass.allowlist || []).map((e) => e.raw),
+        allowlist: (0, ip_1.parseIpList)(rawBypass.allowlist || []).map((e) => e.raw),
       },
-      trustedProxies: parseIpList(rawAuth.trustedProxies || []).map((e) => e.raw),
+      trustedProxies: (0, ip_1.parseIpList)(rawAuth.trustedProxies || []).map((e) => e.raw),
     };
-
-    if (!merged.hardlink || typeof merged.hardlink !== 'object') merged.hardlink = { ...base.hardlink };
+    if (!merged.hardlink || typeof merged.hardlink !== 'object') {merged.hardlink = { ...base.hardlink };}
+    const legacy = merged.hardlink;
     // 兼容 1.8.0 的 extensions 字段
-    if (merged.hardlink.videoExts == null && merged.hardlink.extensions != null) {
-      merged.hardlink.videoExts = merged.hardlink.extensions;
+    if (merged.hardlink.videoExts == null && legacy.extensions != null) {
+      merged.hardlink.videoExts = legacy.extensions;
     }
     merged.hardlink.mode = merged.hardlink.mode === 'mirror' ? 'mirror' : 'season';
     merged.hardlink.videoExts = String(merged.hardlink.videoExts == null ? base.hardlink.videoExts : merged.hardlink.videoExts).slice(0, 300);
@@ -175,8 +181,7 @@ class Store {
     merged.hardlink.stripRoot = !!merged.hardlink.stripRoot;
     merged.hardlink.renamePattern = String(merged.hardlink.renamePattern || '${name} - ${episode2}').slice(0, 200);
     merged.hardlink.defaultDest = String(merged.hardlink.defaultDest || '').slice(0, 800);
-    delete merged.hardlink.extensions;
-
+    delete legacy.extensions;
     // 站点不再支持自定义：默认使用内置站点；旧配置文件里的站点会被替换，
     // 追番按原站点主机名映射到对应内置站点（认不出就落到默认站点）。
     // dev/smoke/demo 等本地测试用 ANIRSS_DEV_ALLOW_CUSTOM_BASES=1 保留配置文件里的站点。
@@ -191,16 +196,17 @@ class Store {
         return old && Number(old.createdAt) ? { ...b, createdAt: Number(old.createdAt) } : b;
       });
       for (const s of normalizeSubs ? merged.subs : []) {
-        if (!s.baseId) continue; // 完整 URL 追番不依赖站点
+        if (!s.baseId) {continue;} // 完整 URL 追番不依赖站点
         const prev = prevBases.find((b) => b && b.id === s.baseId);
         s.baseId = builtinBaseIdForHost(hostOfUrl(prev && prev.url));
         if (s.path && !/^https?:\/\//i.test(s.path)) {
           const next = merged.bases.find((b) => b.id === s.baseId);
-          try { s.url = composeUrl(next.url, s.path); } catch { /* 保留原值 */ }
+          try {
+            s.url = composeUrl(next.url, s.path);
+          } catch { /* 保留原值 */ }
         }
       }
     }
-
     for (const b of merged.bases) {
       b.id = String(b.id || uid('b_'));
       b.name = String(b.name || '未命名站点');
@@ -211,7 +217,7 @@ class Store {
     merged.paths = merged.paths.filter(Boolean).map((entry) => {
       let directory;
       try {
-        directory = migrateLibraryPath(entry);
+        directory = (0, library_paths_1.migrateLibraryPath)(entry);
       } catch {
         directory = { path: String(entry.root || entry.path || entry.template || ''), layout: String(entry.layout || '') };
       }
@@ -224,7 +230,6 @@ class Store {
       };
     });
     merged.paths.filter((entry) => entry.isDefault).slice(1).forEach((entry) => { entry.isDefault = false; });
-
     for (const s of normalizeSubs ? merged.subs : []) {
       s.id = String(s.id || uid('s_'));
       s.seen = s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen) ? s.seen : {};
@@ -241,13 +246,13 @@ class Store {
       s.librarySeason = Number(s.librarySeason) || 0;
       const previous = previousPaths.get(s.libraryId);
       const oldBinding = s.downloadToLibrary === false
-        || (s.downloadToLibrary === undefined && s.seriesName === undefined && previous?.downloadDir !== undefined);
+                || (s.downloadToLibrary === undefined && s.seriesName === undefined && previous?.downloadDir !== undefined);
       s.seriesName = String(s.seriesName || '');
       if (previous?.root && oldBinding) {
         const template = String(previous.downloadDir || '').trim();
         if (!s.savePath && template) {
           try {
-            s.savePath = resolveDownloadDirectory(template, { name: s.name, seriesName: s.seriesName, season: s.librarySeason });
+            s.savePath = (0, library_paths_1.resolveDownloadDirectory)(template, { name: s.name, seriesName: s.seriesName, season: s.librarySeason });
           } catch {
             s.savePath = template;
           }
@@ -271,7 +276,6 @@ class Store {
       s.meta.error = String(s.meta.error || '');
       delete s.meta.subgroups;
     }
-
     for (const x of normalizeExtras ? merged.extras : []) {
       x.id = String(x.id || uid('x_'));
       x.name = String(x.name || '未命名补番');
@@ -292,7 +296,7 @@ class Store {
       // 外挂字幕库（应用数据目录 subtitles/<id>/ 下的相对路径清单）
       x.subs = Array.isArray(x.subs)
         ? x.subs.slice(0, 1000)
-          .map((s) => ({ name: String(s && s.name || '').replace(/\\/g, '/').slice(0, 400), label: s?.label == null ? undefined : subtitleLabel(s.label), size: Number(s && s.size) || 0, at: Number(s && s.at) || 0 }))
+          .map((s) => ({ name: String(s && s.name || '').replace(/\\/g, '/').slice(0, 400), label: s?.label == null ? undefined : (0, hardlink_1.subtitleLabel)(s.label), size: Number(s && s.size) || 0, at: Number(s && s.at) || 0 }))
           .filter((s) => s.name && !s.name.split('/').includes('..'))
         : [];
       const hl = x.hardlink && typeof x.hardlink === 'object' ? x.hardlink : {};
@@ -329,16 +333,13 @@ class Store {
       };
       delete x.buffer;
     }
-
     for (const d of normalizeDownloads ? merged.downloads : []) {
       d.id = String(d.id || uid('d_'));
       d.status = String(d.status || 'failed');
       d.dedupe = d.dedupe !== false;
     }
-
     return merged;
   }
-
   snapshot(data) {
     const updatedAt = nowMs();
     const diskPayload = this.secrets.prepareForDisk({ ...data, updatedAt });
@@ -351,41 +352,38 @@ class Store {
       },
     };
   }
-
   save(data = this.data) {
     const { contents, commit } = this.snapshot(data);
     this.writer.write(contents);
     commit();
   }
-
   /** 只递增 rev（不写盘）：内存态变化（如日志）要反映到 /api/state 的 ETag 上 */
   bump() {
     this.rev++;
   }
-
   /**
-   * 合并写：rev 立即递增（保证 /api/state 的 ETag 感知到变化），
-   * 磁盘写入按 SCHEDULE_SAVE_MS 合并成一次。
-   * 用于下载循环 / 后台巡检这类一次动作里连续改多次数据的热点路径；
-   * 用户主动修改配置仍走 save() 同步落盘。
-   */
+     * 合并写：rev 立即递增（保证 /api/state 的 ETag 感知到变化），
+     * 磁盘写入按 SCHEDULE_SAVE_MS 合并成一次。
+     * 用于下载循环 / 后台巡检这类一次动作里连续改多次数据的热点路径；
+     * 用户主动修改配置仍走 save() 同步落盘。
+     */
   scheduleSave() {
     this.rev++;
     this.writer.schedule(() => this.snapshot(this.data));
   }
-
   /** 有排队的合并写时立即落盘（进程退出前调用） */
   flush() {
-    try { this.writer.flush(); } catch (e) {
+    try {
+      this.writer.flush();
+    } catch (e) {
       console.error(`[store] 退出前写入配置失败：${e.message}`);
     }
   }
-
   pruneSeen(sub, maxEntries, maxAgeDays) {
     const max = maxEntries || 2500;
     const cutoff = nowMs() - (maxAgeDays || 180) * 86400000;
     const entries = Object.entries(sub.seen || {});
-    if (entries.length <= max && entries.every(([, ts]) => Number(ts) >= cutoff)) return;
+    if (entries.length <= max && entries.every(([, ts]) => Number(ts) >= cutoff)) {return;}
     const kept = entries
       .filter(([, ts]) => Number(ts) >= cutoff)
       .sort((a, b) => Number(b[1]) - Number(a[1]))
@@ -393,5 +391,4 @@ class Store {
     sub.seen = Object.fromEntries(kept);
   }
 }
-
-module.exports = { Store, defaultData };
+exports.Store = Store;
