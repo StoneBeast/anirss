@@ -1040,6 +1040,48 @@ test('硬链接：正片/字幕识别与规划', () => {
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
   });
 
+  await testAsync('媒体库：授权根、预览过期、目标冲突和重复入库', async () => {
+    const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('../app/server/media-library');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-library-unit-'));
+    try {
+      const source = path.join(root, 'source');
+      const library = path.join(root, 'library');
+      fs.mkdirSync(source);
+      fs.mkdirSync(library);
+      const input = { source, library, name: 'Demo', season: 1 };
+      const config = { videoExts: 'mkv' };
+      const video = path.join(source, 'Demo - 01.mkv');
+      fs.writeFileSync(video, 'original');
+      const roots = await browseMediaDirectories('', [source, source]);
+      assert.deepStrictEqual(roots.directories.map((d) => d.path), [fs.realpathSync.native(source)]);
+      assert.strictEqual((await browseMediaDirectories(source, [source])).parent, '');
+      await assert.rejects(browseMediaDirectories(library, [source]), /已授权目录/);
+      await assert.rejects(browseMediaDirectories(source, []), /已授权目录/);
+
+      const preview = () => previewMediaLibrary(input, config);
+      const apply = ({ token }) => applyMediaLibrary({ ...input, token }, config);
+      const initial = await preview();
+      assert.strictEqual(initial.rows[0].status, 'ready');
+      fs.appendFileSync(video, ' changed');
+      await assert.rejects(apply(initial), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual(fs.existsSync(initial.destRoot), false);
+
+      const current = await preview();
+      const target = path.join(current.destRoot, current.rows[0].target);
+      fs.mkdirSync(current.destRoot, { recursive: true });
+      fs.writeFileSync(target, 'other');
+      await assert.rejects(apply(current), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'conflict');
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), 'other');
+      fs.unlinkSync(target);
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'linked');
+      assert.strictEqual(fs.statSync(target, { bigint: true }).ino, fs.statSync(video, { bigint: true }).ino);
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'existing');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('硬链接：跨分区复制仅限允许的文件，且不得覆盖并发创建的目标', async () => {
     const { runHardlink } = require('../app/server/hardlink');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-link-copy-'));
