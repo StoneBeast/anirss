@@ -12,7 +12,7 @@ const SERVER_TIMEOUTS = {
   connectionsCheckingInterval: 10 * 1000,
 };
 function handleRequest(req, res, handlers, isSocketGateway) {
-  const { gatewayPrefix, auth, engine, nextApi, handleApi } = handlers;
+  const { gatewayPrefix } = handlers;
   let pathname;
   let parsed;
   try {
@@ -35,7 +35,13 @@ function handleRequest(req, res, handlers, isSocketGateway) {
   }
   if (pathname.startsWith('/api/')) {
     const source = { isSocketGateway, gatewayPrefix: matchedGatewayPrefix };
-    if (nextApi && nextApi.dispatch(req, res, pathname, source)) {return;}
+    if ('nextApi' in handlers) {
+      if (!handlers.nextApi.dispatch(req, res, pathname, source)) {
+        return (0, http_response_1.sendJson)(res, 500, { error: '服务器内部错误', code: 'INTERNAL' });
+      }
+      return;
+    }
+    const { auth, engine, handleApi } = handlers;
     const ctx = auth.resolveContext(req, source);
     handleApi(req, res, pathname, parsed.query || {}, ctx)
       .catch((e) => {

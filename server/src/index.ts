@@ -3,8 +3,7 @@ import fs = require('node:fs');
 import path = require('node:path');
 import type { Server } from 'node:http';
 import type { Readable } from 'node:stream';
-import { createHttpServer } from './http-dispatch';
-import { createNativeApi } from './native-api';
+import { createHttpServer, type NextDispatcher } from './http-dispatch';
 
 import { Store } from './store';
 import engineModule = require('./engine');
@@ -58,10 +57,6 @@ function migrateLegacyData(dir: string) {
   }
 }
 
-type Dispatcher = NonNullable<Parameters<typeof createHttpServer>[0]['nextApi']> & {
-  close(): Promise<void>;
-};
-
 async function start() {
   migrateLegacyData(DATA_DIR);
   const store = new Store(path.join(DATA_DIR, 'config.json'));
@@ -84,7 +79,7 @@ async function start() {
   await auth.initFromEnv();
 
   // 仅 Next 组装包配送 Fastify。缺包或初始化失败时在监听前退出。
-  let nextApi: Dispatcher | undefined;
+  let handlers: Parameters<typeof createHttpServer>[0];
   if (APP_NAME === 'anirss-next') {
     const context = {
       app: APP_NAME,
@@ -154,12 +149,14 @@ async function start() {
       checkForUpdates,
       logUpdateFailure: (message: string) => engine.log('error', `POST /api/updates/check -> ${message}`),
     };
-    const api: { createDispatcher(input: typeof context): Promise<Dispatcher> } = require('./api.bundle.js');
-    nextApi = await api.createDispatcher(context);
+    const api: { createDispatcher(input: typeof context): Promise<NextDispatcher> } = require('./api.bundle.js');
+    handlers = { gatewayPrefix: GATEWAY_PREFIX, nextApi: await api.createDispatcher(context) };
+  } else {
+    const { createNativeApi }: typeof import('./native-api') = require('./native-api');
+    const handleApi = createNativeApi({ engine, auth, operations, readState, checkForUpdates, socket: !!SOCKET, port: PORT });
+    handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, handleApi };
   }
 
-  const handleApi = createNativeApi({ engine, auth, operations, readState, checkForUpdates, socket: !!SOCKET, port: PORT });
-  const handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, nextApi, handleApi };
   const servers: Server[] = [];
   if (process.env.ANIRSS_PASSWORD_SOCKET) {
     try {
@@ -234,7 +231,7 @@ async function start() {
     for (const s of servers) {
       try { s.close(); } catch { /* ignore */ }
     }
-    if (nextApi) nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));
+    if ('nextApi' in handlers) handlers.nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));
     try {
       if (SOCKET && fs.existsSync(SOCKET)) fs.unlinkSync(SOCKET);
     } catch { /* ignore */ }

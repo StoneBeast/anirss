@@ -8,13 +8,18 @@ type Context = ReturnType<AuthManager['resolveContext']>;
 type Request = http.IncomingMessage;
 type Response = http.ServerResponse;
 
-interface Handlers {
-  gatewayPrefix: string;
+export interface NextDispatcher {
+  dispatch(req: Request, res: Response, pathname: string, source: Source): boolean;
+  close(): Promise<void>;
+}
+
+interface NativeHandlers {
   auth: Pick<AuthManager, 'resolveContext'>;
   engine: { log(level: 'error', message: string): void };
-  nextApi?: { dispatch(req: Request, res: Response, pathname: string, source: Source): boolean };
   handleApi(req: Request, res: Response, pathname: string, query: urlmod.UrlWithParsedQuery['query'], ctx: Context): Promise<unknown>;
 }
+
+type Handlers = { gatewayPrefix: string } & (NativeHandlers | { nextApi: NextDispatcher });
 
 const SERVER_TIMEOUTS = {
   headersTimeout: 20 * 1000,
@@ -24,7 +29,7 @@ const SERVER_TIMEOUTS = {
 };
 
 function handleRequest(req: Request, res: Response, handlers: Handlers, isSocketGateway: boolean) {
-  const { gatewayPrefix, auth, engine, nextApi, handleApi } = handlers;
+  const { gatewayPrefix } = handlers;
   let pathname;
   let parsed;
   try {
@@ -49,7 +54,13 @@ function handleRequest(req: Request, res: Response, handlers: Handlers, isSocket
 
   if (pathname.startsWith('/api/')) {
     const source = { isSocketGateway, gatewayPrefix: matchedGatewayPrefix };
-    if (nextApi && nextApi.dispatch(req, res, pathname, source)) return;
+    if ('nextApi' in handlers) {
+      if (!handlers.nextApi.dispatch(req, res, pathname, source)) {
+        return sendJson(res, 500, { error: '服务器内部错误', code: 'INTERNAL' });
+      }
+      return;
+    }
+    const { auth, engine, handleApi } = handlers;
     const ctx = auth.resolveContext(req, source);
     handleApi(req, res, pathname, parsed.query || {}, ctx)
       .catch((e: Error & { status?: number; code?: string; retryAfter?: number }) => {

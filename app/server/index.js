@@ -5,7 +5,6 @@ Object.defineProperty(exports, '__esModule', { value: true });
 const fs = require('node:fs');
 const path = require('node:path');
 const http_dispatch_1 = require('./http-dispatch');
-const native_api_1 = require('./native-api');
 const store_1 = require('./store');
 const engineModule = require('./engine');
 const { Engine } = engineModule;
@@ -74,7 +73,7 @@ async function start() {
   // 在启动 HTTP 监听前完成环境变量管理员初始化，确保首个请求即看到已初始化状态
   await auth.initFromEnv();
   // 仅 Next 组装包配送 Fastify。缺包或初始化失败时在监听前退出。
-  let nextApi;
+  let handlers;
   if (APP_NAME === 'anirss-next') {
     const context = {
       app: APP_NAME,
@@ -145,10 +144,12 @@ async function start() {
       logUpdateFailure: (message) => engine.log('error', `POST /api/updates/check -> ${message}`),
     };
     const api = require('./api.bundle.js');
-    nextApi = await api.createDispatcher(context);
+    handlers = { gatewayPrefix: GATEWAY_PREFIX, nextApi: await api.createDispatcher(context) };
+  } else {
+    const { createNativeApi } = require('./native-api');
+    const handleApi = createNativeApi({ engine, auth, operations, readState, checkForUpdates, socket: !!SOCKET, port: PORT });
+    handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, handleApi };
   }
-  const handleApi = (0, native_api_1.createNativeApi)({ engine, auth, operations, readState, checkForUpdates, socket: !!SOCKET, port: PORT });
-  const handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, nextApi, handleApi };
   const servers = [];
   if (process.env.ANIRSS_PASSWORD_SOCKET) {
     try {
@@ -220,7 +221,7 @@ async function start() {
         s.close();
       } catch { /* ignore */ }
     }
-    if (nextApi) {nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));}
+    if ('nextApi' in handlers) {handlers.nextApi.close().catch((err) => console.error(`[anirss] 关闭 API 失败：${err.message}`));}
     try {
       if (SOCKET && fs.existsSync(SOCKET)) {fs.unlinkSync(SOCKET);}
     } catch { /* ignore */ }

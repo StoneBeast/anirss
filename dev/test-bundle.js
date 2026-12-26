@@ -280,21 +280,10 @@ async function verifyListeners(context, headers, csrfToken, password) {
       return ctx;
     },
   });
-  const listen = (isSocketGateway) => http.createServer((req, res) => {
-    let pathname;
-    try {
-      pathname = decodeURIComponent(req.url.split('?')[0]);
-    } catch {
-      return res.writeHead(400).end();
-    }
-    const prefixed = pathname.startsWith('/gateway/');
-    const accepted = dispatcher.dispatch(req, res, prefixed ? pathname.slice(8) : pathname, {
-      isSocketGateway, gatewayPrefix: prefixed || isSocketGateway ? '/gateway' : '',
-    });
-    if (!accepted) res.writeHead(404).end();
-  });
-  const tcp = listen(false);
-  const socket = listen(true);
+  const { createHttpServer } = require('./server/http-dispatch');
+  const handlers = { gatewayPrefix: '/gateway', nextApi: dispatcher };
+  const tcp = createHttpServer(handlers, false);
+  const socket = createHttpServer(handlers, true);
   const socketPath = process.platform === 'win32'
     ? `\\\\.\\pipe\\anirss-pilot-${process.pid}`
     : path.join(__dirname, 'pilot.sock');
