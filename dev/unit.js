@@ -1686,12 +1686,16 @@ test('硬链接：正片/字幕识别与规划', () => {
       const ctx = { clientIp: '127.0.0.1' };
       const password = require('node:crypto').randomBytes(24).toString('hex');
       const { rawToken, record } = await auth.setup({ password }, ctx);
-      const request = { headers: { cookie: COOKIE_SESSION + '=' + rawToken } };
+      const request = { headers: { cookie: `${COOKIE_SESSION}=${rawToken}` } };
       const accepted = (manager) => manager.authenticateRequest(request, ctx, { isPoll: true }).ok;
+      // 固定最旧记录，满额时创建失败必须恢复被淘汰的原会话。
+      record.lastActiveAt -= 1000;
+      for (let i = 1; i < 64; i++) auth.createSession();
       const before = fs.readFileSync(auth.sessionsFile, 'utf8');
       auth.sessionWriter.write = () => { throw new Error('simulated session write failure'); };
       assert.throws(() => auth.createSession(), /simulated session write failure/);
-      assert.strictEqual(auth.sessions.size, 1);
+      assert.strictEqual(auth.sessions.size, 64);
+      assert.ok(auth.sessions.get(record.idHash) === record);
       assert.throws(() => auth.logout(record.idHash, record), /simulated session write failure/);
       assert.strictEqual(accepted(auth), true);
       assert.strictEqual(accepted(restart()), true);
