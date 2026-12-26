@@ -1,7 +1,7 @@
 'use strict';
 
 const { defaultData } = require('./store');
-const { createHmac, randomBytes } = require('node:crypto');
+const { qbFingerprint, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = require('./connection-targets');
 const {
   APP_NAME, APP_VERSION,
   uid,
@@ -33,53 +33,11 @@ const { QBClient } = require('./qb');
 const { ExtrasService } = require('./extras');
 const { getLibrary, resolveSubscriptionDownload, resolveDownloadDirectory } = require('./library-paths');
 const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
-const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, defaultProxy, proxyLabel } = require('./proxy');
+const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = require('./proxy');
 const {
   fetchSubMeta, deriveHomeUrl, cleanFeedTitle, parseMikanHome, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } = require('./meta');
-
-// 只在当前进程内比对测试草稿，不保存草稿密码或把指纹写入配置。
-const qbTestKey = randomBytes(32);
-function qbFingerprint(cfg) {
-  return createHmac('sha256', qbTestKey)
-    .update(JSON.stringify([cfg.baseUrl, cfg.username, cfg.password, !!cfg.skipTlsVerify]))
-    .digest('hex');
-}
-
-function qbTargetKey(cfg) {
-  const raw = String((cfg && cfg.baseUrl) || '').trim();
-  const user = String((cfg && cfg.username) || '');
-  if (!raw) return `|${user}`;
-  let u;
-  try {
-    u = new URL(normalizeBaseUrl(raw));
-  } catch {
-    return `${raw}|${user}`;
-  }
-  const proto = u.protocol.toLowerCase();
-  const host = u.hostname.toLowerCase();
-  const port = u.port || (proto === 'https:' ? '443' : '80');
-  const basePath = (u.pathname || '/').replace(/\/+$/, '') || '/';
-  return `${proto}//${host}:${port}${basePath}|${user}`;
-}
-
-function sameQbTarget(a, b) {
-  return qbTargetKey(a) === qbTargetKey(b);
-}
-
-function proxyTargetKey(cfg) {
-  const p = normalizeProxy(cfg || {}, defaultProxy());
-  const type = String(p.type || 'http').toLowerCase();
-  const host = String(p.host || '').trim().toLowerCase();
-  const port = Number(p.port) || 0;
-  const user = String(p.username || '');
-  return `${type}|${host}|${port}|${user}`;
-}
-
-function sameProxyTarget(a, b) {
-  return proxyTargetKey(a) === proxyTargetKey(b);
-}
 
 const MAX_PREVIEW_ITEMS = 150;
 const MAX_DOWNLOADS = 1500;
