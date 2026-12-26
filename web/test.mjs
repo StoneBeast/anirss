@@ -1594,6 +1594,10 @@ try {
   expect(extraDeleted).toHaveLength(0)
   const cardB = page.locator('.extra-card').filter({ hasText: '补番乙' })
   // EX-006：全局入库设置与目录探测
+  const hardlinkStart = handled.length
+  const relativeProbe = await page.request.get(api + 'hardlink/probe?path=relative')
+  expect(relativeProbe.status()).toBe(400)
+  expect((await relativeProbe.json()).code).toBe('BAD_HARDLINK_DEST')
   const dlDir = join(dir, 'dl')
   const linkedRoot = join(dir, 'linked')
   await mkdir(dlDir, { recursive: true })
@@ -1633,6 +1637,12 @@ try {
   expect(linkedFiles).toEqual(['补番乙 S2E01.mkv'])
   await cardB.getByRole('button', { name: '立即入库' }).click()
   await expect(page.getByRole('status')).toContainText('1 个已存在')
+  if (packaged) {
+    const codes = route => handled.slice(hardlinkStart).filter(event => event.route === route).map(event => event.status)
+    await expect.poll(() => codes('/api/hardlink/probe')).toEqual([400, 200])
+    await expect.poll(() => codes('/api/hardlink')).toEqual([200])
+    await expect.poll(() => codes('/api/extras/:id/hardlink')).toEqual([200, 200, 200])
+  }
   // EX-008、EX-009：外挂字幕上传、链接抓取、中文名、单项删除与清空隔离
   const cardValid = page.locator('.extra-card').filter({ hasText: 'valid' })
   await cardValid.locator('summary').click()

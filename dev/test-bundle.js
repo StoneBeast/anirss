@@ -175,6 +175,7 @@ async function verifyListeners(context, headers, csrfToken) {
   const deleted = [];
   const ids = [];
   const extraDeletes = [];
+  const linkActions = [];
   const pictures = [];
   const imageData = { buffer: Buffer.from([0, 255, 128, 10]), contentType: 'image/webp' };
   const retried = [];
@@ -250,6 +251,12 @@ async function verifyListeners(context, headers, csrfToken) {
       extraDeletes.push({ id, ...options });
       return { ok: true, deletedTorrent: options.deleteTorrent };
     },
+    updateExtraHardlink(id, body) { linkActions.push({ id, body }); return { id }; },
+    async linkExtra(id) {
+      linkActions.push({ id });
+      if (id === 'busy') throw Object.assign(new Error('正在入库'), { status: 409, code: 'HARDLINK_BUSY' });
+      return { ok: false, result: { conflicts: 1 }, extra: { id } };
+    },
     findPath(id) { return { id }; },
     updatePath(item) { ids.push(item.id); return item; },
     deletePath(item) { deleted.push(item.id); },
@@ -294,6 +301,26 @@ async function verifyListeners(context, headers, csrfToken) {
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
     const write = { ...headers, 'X-CSRF-Token': csrfToken, Origin: `http://127.0.0.1:${host.port}` };
+    for (const method of ['PUT', 'POST']) {
+      assert.strictEqual(await request(host, '/api/extras/a/hardlink', method, headers), 403);
+      assert.strictEqual(await request(host, '/api/extras/a%2Fb/hardlink', method, write), 404);
+    }
+    const link = (id, method, body) => fetch(`${write.Origin}/gateway/api/extras/${id}/hardlink`, {
+      method, headers: { ...write, 'Content-Type': 'application/json' }, body,
+    });
+    assert.strictEqual((await link('missing', 'PUT', '{')).status, 400);
+    assert.deepStrictEqual(linkActions, []);
+    const linkId = 'a%2Fb?';
+    const settings = { season: 0, enabled: false, offset: -1 };
+    const edited = await link(encodeURIComponent(linkId), 'PUT', JSON.stringify(settings));
+    assert.deepStrictEqual(await edited.json(), { ok: true, extra: { id: linkId } });
+    const linkConflict = await link(encodeURIComponent(linkId), 'POST', '{');
+    assert.strictEqual(linkConflict.status, 200);
+    assert.deepStrictEqual(await linkConflict.json(), { ok: false, result: { conflicts: 1 }, extra: { id: linkId } });
+    assert.deepStrictEqual(linkActions, [{ id: linkId, body: settings }, { id: linkId }]);
+    const linkBusy = await link('busy', 'POST', '');
+    assert.strictEqual(linkBusy.status, 409);
+    assert.strictEqual((await linkBusy.json()).code, 'HARDLINK_BUSY');
     assert.strictEqual(await request(host, '/api/extras/a', 'DELETE', headers), 403);
     assert.strictEqual(await request(host, '/api/extras/a%2Fb', 'DELETE', write), 404);
     assert.strictEqual(await request(host, '/api/extras/a', 'PUT', write), 404);
@@ -784,6 +811,8 @@ async function verifySessions() {
   const previews = [];
   const previewFailures = [];
   const extraInputs = [];
+  const probes = [];
+  const hardlinkSaves = [];
   const magnets = [];
   const torrents = [];
   const extras = [{ id: 'x', name: 'Demo', source: 'magnet' }];
@@ -802,6 +831,8 @@ async function verifySessions() {
   const context = {
     readJson: require('./server/json-body').readJson,
     readExtras() { extraReads++; return extras; },
+    probeHardlinkPath(target) { probes.push(target); return { path: target, writable: false }; },
+    saveHardlink(body) { hardlinkSaves.push(body); return body; },
     readTorrentJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
     async addMagnet(body) { magnets.push(body); return extras[0]; },
     async addTorrentFile(body) { torrents.push(body); return { ...extras[0], source: 'file' }; },
@@ -898,6 +929,17 @@ async function verifySessions() {
     await denied({});
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
     const extraUrl = `${base}/api/extras`;
+    const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;
+    assert.strictEqual((await fetch(probeUrl)).status, 401);
+    assert.deepStrictEqual(probes, []);
+    assert.deepStrictEqual(await (await fetch(probeUrl, { headers })).json(), {
+      ok: true, probe: { path: '/a+b c#d', writable: false },
+    });
+    assert.deepStrictEqual(probes, ['/a+b c#d']);
+    const saveLink = await verifyWriteAccess(base, headers, record.csrfToken, hardlinkSaves, '/api/hardlink');
+    const linkInput = { mode: 'mirror', stripRoot: false };
+    assert.deepStrictEqual(await (await saveLink(linkInput)).json(), { ok: true, hardlink: linkInput });
+    assert.deepStrictEqual(hardlinkSaves, [linkInput]);
     assert.strictEqual((await fetch(extraUrl)).status, 401);
     assert.strictEqual(extraReads, 0);
     assert.deepStrictEqual(await (await fetch(`${extraUrl}?limit=0`, { headers })).json(), { extras });

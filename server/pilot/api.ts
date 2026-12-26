@@ -122,6 +122,7 @@ export async function createDispatcher<C>(context: Context<C>) {
         const start = pathname.lastIndexOf('/') + 1;
         routePath = pathname.slice(0, start) + encodeURIComponent(pathname.slice(start));
       } else if (
+        ((req.method === 'POST' || req.method === 'PUT') && /^\/api\/extras\/[^/]+\/hardlink$/.test(pathname)) ||
         (req.method === 'POST' && /^\/api\/downloads\/[^/]+\/(retry|allow-redownload)$/.test(pathname)) ||
         (req.method === 'POST' && /^\/api\/subs\/[^/]+\/(toggle|reset|preview|check|download|download-existing|meta)$/.test(pathname)) ||
         (req.method === 'PUT' && /^\/api\/subs\/[^/]+\/skip-item$/.test(pathname)) ||

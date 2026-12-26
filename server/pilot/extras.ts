@@ -7,6 +7,10 @@ type PublicExtra = { id: string; name: string; source: string };
 type PathEntry = { name: string } & ({ savePath: string; destResolved: string } | { error: string });
 
 export interface ExtraQueries {
+  probeHardlinkPath(path: ParsedUrlQuery['path']): { path: string; writable: boolean; message: string };
+  saveHardlink(input: Body): { mode: string; defaultDest: string; renamePattern: string };
+  updateExtraHardlink(id: string, input: Body): PublicExtra;
+  linkExtra(id: string): Promise<{ ok: boolean; result: unknown; extra: PublicExtra }>;
   readJson(stream: Readable): Promise<Body>;
   readTorrentJson(stream: Readable): Promise<Body>;
   addMagnet(input: Body): Promise<PublicExtra>;
@@ -20,10 +24,16 @@ export interface ExtraQueries {
 }
 
 export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/hardlink/probe', async ({ query }) =>
+    ({ ok: true, probe: context.probeHardlinkPath(query.path) }));
   routes.get('/api/extras', async () => ({ extras: context.readExtras() }));
   routes.register(async (json) => {
     json.removeAllContentTypeParsers();
     json.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
+    json.put<{ Body: Body }>('/api/hardlink', async ({ body }) =>
+      ({ ok: true, hardlink: context.saveHardlink(body ?? {}) }));
+    json.put<{ Params: { id: string }; Body: Body }>('/api/extras/:id/hardlink', async ({ params, body }) =>
+      ({ ok: true, extra: context.updateExtraHardlink(params.id, body ?? {}) }));
     json.post<{ Body: Body }>('/api/extras/preview-paths',
       async (request) => context.previewExtraPaths(request.body ?? {}));
     json.post<{ Body: Body }>('/api/extras', async (request, reply) => {
@@ -44,6 +54,8 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
     withoutBody.post('/api/extras/status', async () => context.refreshExtras());
+    withoutBody.post<{ Params: { id: string } }>('/api/extras/:id/hardlink', async ({ params }) =>
+      context.linkExtra(params.id));
     withoutBody.delete<{ Params: { id: string }; Querystring: ParsedUrlQuery }>('/api/extras/:id',
       async ({ params, query }) => context.deleteExtra(params.id, {
         deleteTorrent: query.deleteTorrent === '1' || query.deleteTorrent === 'true',
