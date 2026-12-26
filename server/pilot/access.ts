@@ -1,4 +1,3 @@
-import type { Account } from './account';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingMessage } from 'node:http';
 
@@ -7,21 +6,26 @@ export interface Source {
   gatewayPrefix: string;
 }
 
+export type Session = { type: string; csrfToken: string };
+
 export interface Access<C> {
   resolveContext(req: IncomingMessage, source: Source): C;
-  auth: Account<C> & {
+  auth: {
     isCorrupt(): boolean;
     corruptMessage(): string;
     isInitialized(): boolean;
     authenticateRequest(req: IncomingMessage, ctx: C, options: { isPoll: boolean }): {
       ok: boolean;
-      session?: unknown;
+      session?: Session | null;
+      idHash?: string;
     };
     verifyWriteRequest(req: IncomingMessage, ctx: C, options: { session: unknown } | { requirePreCsrf: true }): void;
   };
 }
 
-export function createAuthorization<C>(context: Access<C>, sourceFor: (req: IncomingMessage) => Source) {
+export function createAuthorization<C>(context: Access<C>, sourceFor: (req: IncomingMessage) => Source,
+  capture?: (req: IncomingMessage, ctx: C, session: Session, idHash: string) => void,
+) {
   return async function authorize({ raw }: FastifyRequest, reply: FastifyReply) {
     const { auth } = context;
     const ctx = context.resolveContext(raw, sourceFor(raw));
@@ -37,6 +41,10 @@ export function createAuthorization<C>(context: Access<C>, sourceFor: (req: Inco
     }
     if (raw.method && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(raw.method)) {
       auth.verifyWriteRequest(raw, ctx, { session: result.session });
+    }
+    if (capture) {
+      if (!result.idHash) return reply.code(401).send({ error: '请先登录', code: 'AUTH_REQUIRED' });
+      capture(raw, ctx, result.session, result.idHash);
     }
   };
 }

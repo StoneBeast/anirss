@@ -167,7 +167,7 @@ async function verify() {
   }
 }
 
-async function verifyListeners(context, headers, csrfToken) {
+async function verifyListeners(context, headers, csrfToken, password) {
   const http = require('node:http');
   const { once } = require('node:events');
   const { createDispatcher } = require('./api.bundle.js');
@@ -313,6 +313,37 @@ async function verifyListeners(context, headers, csrfToken) {
     const pre = await status.json();
     assert.ok(pre.csrfToken);
     assert.strictEqual(pre.authenticated, false);
+    const postAuth = (action, cookies, token, body) => fetch(`${write.Origin}/gateway/api/auth/${action}`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: {
+        Origin: write.Origin, 'X-CSRF-Token': token, 'Content-Type': 'application/json',
+        Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; '),
+      },
+    });
+    const login = await postAuth('login', status.headers.getSetCookie(), pre.csrfToken, { username: 'admin', password });
+    assert.strictEqual(login.status, 200);
+    const cookies = login.headers.getSetCookie();
+    assert.strictEqual(cookies.length, 2);
+    assert.ok(cookies.every((cookie) => /Path=\/gateway\/?(;|$)/.test(cookie)));
+    const logout = await postAuth('logout', cookies, (await login.json()).csrfToken);
+    assert.strictEqual(logout.status, 200);
+    assert.ok(logout.headers.getSetCookie().some((cookie) => /Path=\/gateway\/?(;|$)/.test(cookie) && cookie.includes('Max-Age=0')));
+    assert.strictEqual(await request(host, '/api/auth/security', 'GET', {}), 401);
+    assert.strictEqual(await request(host, '/api/auth/security'), 200);
+    assert.strictEqual(await request({ socketPath }, '/api/auth/security'), 200);
+    for (const [method, action] of [
+      ['PUT', 'security'], ['PUT', 'password'], ['POST', 'recovery-code'],
+      ['POST', 'logout-all'], ['POST', 'logout'],
+    ]) {
+      const url = `${write.Origin}/gateway/api/auth/${action}`;
+      const denied = await fetch(url, { method, headers, body: '{' });
+      assert.strictEqual(denied.status, 403);
+      assert.strictEqual((await denied.json()).code, 'CSRF_FAILED');
+      if (action === 'logout') continue;
+      const invalid = await fetch(url, { method, headers: write, body: '{' });
+      assert.strictEqual(invalid.status, 400);
+      assert.strictEqual((await invalid.json()).code, 'BAD_BODY');
+    }
     for (const action of ['setup', 'login', 'recover', 'bypass']) {
       const denied = await fetch(`${write.Origin}/gateway/api/auth/${action}`, {
         method: 'POST', headers: { Origin: write.Origin }, body: '{',
@@ -1180,7 +1211,7 @@ async function verifySessions() {
     assert.strictEqual((await logs(headers)).status, 200);
     assert.ok(record.lastActiveAt > previous);
     assert.strictEqual(reads, 2);
-    await verifyListeners(context, headers, record.csrfToken);
+    await verifyListeners(context, headers, record.csrfToken, password);
     assert.strictEqual(reads, 7);
     record.lastActiveAt = Date.now() - record.idleMs;
     await denied(headers);

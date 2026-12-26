@@ -1,4 +1,4 @@
-import { registerPublicAuth } from './account';
+import { registerPublicAuth, registerSessionAuth, type Account } from './account';
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
@@ -21,6 +21,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
 interface Context<C> extends Access<C>, BackupQueries, BaseQueries, DownloadQueries, ExtraQueries, ImageQueries, MediaQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
+  auth: Access<C>['auth'] & Account<C>;
   app: string;
   version: string;
   socket: boolean;
@@ -67,6 +68,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     host?.requests.get(req)?.source ?? { isSocketGateway: false, gatewayPrefix: '' };
   const authorize = createAuthorization(context, sourceFor);
   registerPublicAuth(api, context, sourceFor);
+  registerSessionAuth(api, context, sourceFor);
 
   api.setNotFoundHandler({ preHandler: authorize }, (request, reply) => {
     const path = request.url.split('?')[0];
