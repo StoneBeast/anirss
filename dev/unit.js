@@ -765,6 +765,56 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.ok(!sameProxyTarget(proxy, { ...proxy, username: 'admin' }));
   });
 
+  await testAsync('追番调度：按到期时间限流、重复检查去重，失败后继续出队并落盘', async () => {
+    const { Engine } = require('../app/server/engine');
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-scheduler-'));
+    const file = path.join(dir, 'config.json');
+    const options = { secret: { env: {} } };
+    const store = new Store(file, options);
+    try {
+      const engine = new Engine(store);
+      const now = Date.now();
+      // 使用本地就会被拒绝的无效 RSS 地址，验证失败路径且不发起网络请求。
+      store.data.subs = ['fourth', 'third', 'second', 'first', 'disabled', 'later'].map((id, i) => ({
+        id, name: id, enabled: id !== 'disabled', intervalMin: 10,
+        createdAt: id === 'later' ? now : now - (20 + i) * 60000,
+        url: 'invalid', seen: {}, skippedItemKeys: [], include: '', exclude: '',
+      }));
+      store.data.qb.baseUrl = '';
+      engine.tick();
+      assert.strictEqual(engine.checking.size, 0);
+      store.data.qb.baseUrl = 'http://127.0.0.1:1';
+      engine.tick();
+      assert.deepStrictEqual([...engine.checking], ['first', 'second']);
+      assert.ok(engine.publicSub(engine.findSub('third')).queued);
+      assert.ok(!engine.publicSub(engine.findSub('fourth')).queued);
+      engine.tick();
+      assert.ok(engine.publicSub(engine.findSub('fourth')).queued);
+      assert.ok(!engine.publicSub(engine.findSub('later')).queued);
+      assert.deepStrictEqual(engine.checkAll(), { started: 1, total: 5, queued: 3, checking: 2 });
+      assert.deepStrictEqual(engine.checkAll(), { started: 0, total: 5, queued: 3, checking: 2 });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(engine.checking.size, 0);
+      assert.ok(store.data.subs.every((sub) => !engine.publicSub(sub).queued));
+      store.flush();
+      const reloaded = new Store(file, options);
+      assert.strictEqual(reloaded.data.subs.length, 6);
+      for (const sub of reloaded.data.subs) {
+        if (sub.enabled) {
+          assert.strictEqual(sub.lastCheck.ok, false);
+          assert.match(sub.lastCheck.error, /无效的地址/);
+        } else {
+          assert.ok(!sub.lastCheck);
+        }
+      }
+    } finally {
+      await new Promise((resolve) => setImmediate(resolve));
+      store.flush();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await testAsync('重置密码：终端不回显，确认和取消都恢复输入状态', async () => {
     const { readNewPassword } = require('../app/server/password-input');
     const { PassThrough } = require('stream');
