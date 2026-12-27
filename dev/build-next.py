@@ -27,13 +27,39 @@ def patch(path, pattern, replacement):
     path.write_bytes(text.encode())
 
 
+def stage_server(target):
+    result = subprocess.run(["node", "dev/build-server.js", "--list"], cwd=ROOT,
+                            check=True, stdout=subprocess.PIPE)
+    for name in json.loads(result.stdout):
+        if name == "native-api.js":
+            continue
+        dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "app/server" / name, dest)
+
+
+def verify_server(source, unpacked):
+    expected = {file.relative_to(source) for file in source.rglob("*") if file.is_file()}
+    actual = {file.relative_to(unpacked) for file in unpacked.rglob("*") if file.is_file()}
+    if Path("native-api.js") in actual:
+        raise ValueError("Next FPK includes the native API dispatcher")
+    required = {Path(name) for name in ("api.bundle.js", "libarchive/libarchive.wasm", "libarchive/index.js",
+                                       "THIRD-PARTY.txt", "index.js", "cli.js", "media-rename-regex.js")}
+    if required - actual:
+        raise ValueError(f"Missing required server files: {sorted(required - actual)}")
+    if expected != actual:
+        raise ValueError(f"Unexpected FPK server file list: {sorted(expected ^ actual)}")
+    for name in sorted(expected):
+        if (unpacked / name).read_bytes() != (source / name).read_bytes():
+            raise ValueError(f"Wrong server file in FPK: {name}")
+
+
 def stage(root, package_version):
     for name in ("LICENSE", "ICON.PNG", "ICON_256.PNG", "manifest"):
         shutil.copyfile(ROOT / name, root / name)
     for name in ("config", "cmd", "wizard", "app/ui"):
         shutil.copytree(ROOT / name, root / name)
-    shutil.copytree(ROOT / "app/server", root / "app/server",
-                    ignore=shutil.ignore_patterns("native-api.js"))
+    stage_server(root / "app/server")
     shutil.copytree(WEB / "dist", root / "app/www")
     subprocess.run(["node", "dev/bundle-server.js", str((root / "app/server").resolve())],
                    cwd=ROOT, check=True)
@@ -120,11 +146,7 @@ def main():
         target = root / "unpacked"
         if unpack(candidate, target) != args.version:
             raise ValueError("Wrong FPK package version")
-        if (target / "server/native-api.js").exists():
-            raise ValueError("Next FPK includes the native API dispatcher")
-        for name in ("api.bundle.js", "libarchive/libarchive.wasm", "libarchive/index.js", "THIRD-PARTY.txt", "cli.js", "media-rename-regex.js"):
-            if (target / "server" / name).read_bytes() != (root / "app/server" / name).read_bytes():
-                raise ValueError(f"Wrong server file in FPK: {name}")
+        verify_server(root / "app/server", target / "server")
         if args.upgrade_from:
             previous = root / "previous"
             old_version = unpack(args.upgrade_from, previous)

@@ -1,9 +1,12 @@
 """Exercise the shared server build in a disposable source tree."""
 import json
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +52,39 @@ class ServerBuildTest(unittest.TestCase):
         cli.write_bytes(original)
         (self.out / "orphan.js").write_bytes(original)
         self.assertIn("no TypeScript source", self.build("--list").stderr)
+
+    def test_stage_server(self):
+        stage = runpy.run_path(str(ROOT / "dev/build-next.py"))["stage_server"]
+        target = self.root / "stage"
+        for name in ("cli.js", "native-api.js", "local.js"):
+            (self.out / name).write_bytes(name.encode())
+        manifest = subprocess.CompletedProcess([], 0, stdout=b'["cli.js", "native-api.js"]')
+        with patch.dict(stage.__globals__, ROOT=self.root), patch.object(subprocess, "run", return_value=manifest):
+            stage(target)
+        self.assertEqual(list(target.iterdir()), [target / "cli.js"])
+        self.assertEqual((target / "cli.js").read_bytes(), b"cli.js")
+
+    def test_unpacked_server(self):
+        verify = runpy.run_path(str(ROOT / "dev/build-next.py"))["verify_server"]
+        for name in ("index.js", "cli.js", "media-rename-regex.js", "api.bundle.js", "THIRD-PARTY.txt",
+                     "libarchive/libarchive.wasm", "libarchive/index.js", "engine.js"):
+            file = self.out / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(name.encode())
+        unpacked = self.root / "unpacked"
+        shutil.copytree(self.out, unpacked)
+        verify(self.out, unpacked)
+        extra = unpacked / "local.js"
+        extra.write_bytes(b"local")
+        with self.assertRaisesRegex(ValueError, "local.js"):
+            verify(self.out, unpacked)
+        extra.unlink()
+        (unpacked / "engine.js").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Wrong server file.*engine.js"):
+            verify(self.out, unpacked)
+        (unpacked / "engine.js").unlink()
+        with self.assertRaisesRegex(ValueError, "engine.js"):
+            verify(self.out, unpacked)
 
 
 if __name__ == "__main__":
