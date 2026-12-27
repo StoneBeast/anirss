@@ -19,6 +19,23 @@ function cleanText(value) {
   }).replace(/\s+/g, ' ').trim();
 }
 
+function extractGroups(html) {
+  // Independently find labeled group blocks and their publisher links, without parsing
+  // torrent/magnet links or fetching any content pointed to by the page.
+  const marks = [...html.matchAll(/<[a-z][^>]*\bclass=["'][^"']*\bsubgroup-text\b[^"']*["'][^>]*>/gi)];
+  const groups = [];
+  for (let i = 0; i < marks.length; i++) {
+    const id = /\bid=["'](\d+)["']/i.exec(marks[i][0])?.[1];
+    if (!id || groups.some((group) => group.id === id)) continue;
+    const block = html.slice(marks[i].index, marks[i + 1]?.index ?? html.length);
+    const publisher = /<a\b[^>]*href=["'][^"']*\/Home\/PublishGroup\/\d+[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block)?.[1];
+    const directHeading = /^([^<]*)/.exec(block.slice(marks[i][0].length))?.[1] || '';
+    const rssLabel = /<a\b[^>]*href=["'][^"']*\/RSS\/Bangumi[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block)?.[1];
+    groups.push({ id, name: cleanText(publisher ?? rssLabel ?? '') || cleanText(directHeading) });
+  }
+  return groups;
+}
+
 async function directGroups(id) {
   assert.match(id, /^\d+$/);
   const url = `${base}/Home/Bangumi/${id}`;
@@ -33,19 +50,7 @@ async function directGroups(id) {
       chunks.push(Buffer.from(chunk));
     }
     const html = Buffer.concat(chunks).toString('utf8');
-    // Independently find labeled group blocks and their publisher links, without parsing
-    // torrent/magnet links or fetching any content pointed to by the page.
-    const marks = [...html.matchAll(/<[a-z][^>]*\bclass=["'][^"']*\bsubgroup-text\b[^"']*["'][^>]*>/gi)];
-    const groups = [];
-    for (let i = 0; i < marks.length; i++) {
-      const id = /\bid=["'](\d+)["']/i.exec(marks[i][0])?.[1];
-      if (!id || groups.some((group) => group.id === id)) continue;
-      const block = html.slice(marks[i].index, marks[i + 1]?.index ?? html.length);
-      const publisher = /<a\b[^>]*href=["'][^"']*\/Home\/PublishGroup\/\d+[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block)?.[1] || '';
-      const directHeading = /^([^<]*)/.exec(block.slice(marks[i][0].length))?.[1] || '';
-      const rssLabel = /<a\b[^>]*href=["'][^"']*\/RSS\/Bangumi[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block)?.[1] || '';
-      groups.push({ id, name: cleanText(publisher) || cleanText(directHeading) || cleanText(rssLabel) });
-    }
+    const groups = extractGroups(html);
     return { url, status: response.status, groups };
   } catch (error) {
     return { url, error: error.name, groups: [] };
@@ -63,7 +68,7 @@ function summary(phase, response, elapsedMs) {
           episodeCount: group.episodeCount, rssPresent: !!group.rssUrl, rssItems: group.rssItems, exact: group.exact })) })) }) };
 }
 
-async function searchCase(session, q, knownId) {
+async function searchCase(session, q) {
   const fetchPhase = async (phase) => {
     const start = performance.now();
     const response = await session.request(`/api/search?q=${encodeURIComponent(q)}&baseId=b_mikan&limit=12&phase=${phase}`,
@@ -81,13 +86,18 @@ async function searchCase(session, q, knownId) {
     if (i === 0) await delay(2000);
   }
   const final = attempts.at(-1).full;
-  const candidates = final.status === 200 ? final.results.filter((item) => /odd\s*taxi|奇巧[计計]程[车車]|奇巧出租[车車]/i.test(item.title)) : [];
-  const ids = knownId ? [knownId] : candidates.length ? candidates.map((item) => item.id) : final.results?.length === 1 ? [final.results[0].id] : [];
-  if (!ids.length) return { query: q, complete: false, reason: 'target ID not returned' };
+  const comparisons = await compareTargets(q, final, directGroups);
+  return { query: q, comparisons, complete: comparisons.every((comparison) => comparison.complete),
+    finalPartial: final.partial, finalPending: final.pending, finalEnriched: final.enriched, attempts: attempts.length };
+}
+
+// Always compare the fixed reference pages, even when search omits one of them.
+const targets = new Map([['久留美', ['4059']], ['Odd Taxi', ['2789', '2431']]]);
+async function compareTargets(q, final, getGroups) {
   const comparisons = [];
-  for (const id of ids) {
+  for (const id of targets.get(q)) {
     assert.match(id, /^\d+$/);
-    const page = await directGroups(id);
+    const page = await getGroups(id);
     const found = final.status === 200 && final.results.find((item) => item.id === id);
     const matches = found && page.status === 200 && page.groups.length > 0
       && JSON.stringify(sortedIds(found.groups)) === JSON.stringify(sortedIds(page.groups));
@@ -96,8 +106,7 @@ async function searchCase(session, q, knownId) {
     const complete = !!(namesMatch && !final.partial && !final.pending && !final.homePending && final.enriched && found.groups.every((group) => group.rssPresent));
     comparisons.push({ id, page, apiGroups: found?.groups || [], matches: !!matches, namesMatch: !!namesMatch, complete });
   }
-  return { query: q, comparisons, complete: comparisons.every((comparison) => comparison.complete),
-    finalPartial: final.partial, finalPending: final.pending, finalEnriched: final.enriched, attempts: attempts.length };
+  return comparisons;
 }
 
 async function main() {
@@ -111,8 +120,8 @@ async function main() {
     await withService(root, async ({ session }) => {
       await session.api('/api/auth/status');
       await session.api('/api/auth/setup', { method: 'POST', expected: 201, body: { username: 'live-metadata-test', password: `${randomUUID()}-Aa1!` } });
-      for (const [q, id] of [['久留美', '4059'], ['Odd Taxi', null]]) {
-        const result = await searchCase(session, q, id);
+      for (const q of targets.keys()) {
+        const result = await searchCase(session, q);
         console.log(JSON.stringify({ liveMetadata: result }));
       }
       assert.deepEqual((await session.api('/api/subs')).subs, []);
@@ -121,4 +130,6 @@ async function main() {
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 }
 
-main().catch((error) => { console.error(error.stack); process.exitCode = 1; });
+if (require.main === module) main().catch((error) => { console.error(error.stack); process.exitCode = 1; });
+
+module.exports = { compareTargets, extractGroups };

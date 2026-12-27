@@ -808,6 +808,24 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('真实搜索验收要求 Odd Taxi 电影和 TV 均命中指定 ID，按链接优先读取字幕组名称', async () => {
+    const { compareTargets, extractGroups } = require('./test-mikan-live');
+    const groups = extractGroups(`
+      <div class="subgroup-text" id="1">标题<a href="/RSS/Bangumi">RSS 组</a></div>
+      <div class="subgroup-text" id="2">直属文字<a href="/RSS/Bangumi"><i></i></a></div>
+      <div class="subgroup-text" id="3">标题<a href="/RSS/Bangumi">RSS</a><a href="/Home/PublishGroup/3">发布组</a></div>`);
+    assert.deepStrictEqual(groups.map((group) => group.name), ['RSS 组', '直属文字', '发布组']);
+    const compare = async (...ids) => {
+      const results = ids.map((id) => ({ id, groups: groups.map((group) => ({ ...group, rssPresent: true })) }));
+      const comparisons = await compareTargets('Odd Taxi', { status: 200, enriched: true, results },
+        async () => ({ status: 200, groups }));
+      return comparisons.map(({ id, complete }) => [id, complete]);
+    };
+    assert.deepStrictEqual(await compare('999'), [['2789', false], ['2431', false]]);
+    assert.deepStrictEqual(await compare('2431'), [['2789', false], ['2431', true]]);
+    assert.deepStrictEqual(await compare('2431', '2789'), [['2789', true], ['2431', true]]);
+  });
+
   await testAsync('追番调度：按到期时间限流、重复检查去重，失败后继续出队并落盘', async () => {
     const { Engine } = require('../app/server/engine');
     const { Store } = require('../app/server/store');
