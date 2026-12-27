@@ -2,18 +2,18 @@ import { registerPublicAuth, registerSessionAuth, type Account } from './account
 import fastify from 'fastify';
 import { createAuthorization, protectedRoutes, type Access, type Source } from './access';
 import { sendError } from './errors';
-import { registerSubs, type SubQueries } from './subs';
+import { publicSub, registerSubs, type SubQueries } from './subs';
 import { registerMedia, type MediaQueries } from './media';
 import { registerBackup, type BackupQueries } from './backup';
-import { registerExtras, type ExtraQueries } from './extras';
-import { registerPaths, type PathQueries } from './paths';
-import { registerBases, type BaseQueries } from './bases';
+import { hardlinkConfig, publicExtra, registerExtras, type ExtraQueries } from './extras';
+import { preset, registerPaths, type PathQueries } from './paths';
+import { site, registerBases, type BaseQueries } from './bases';
 import { registerPreview, type PreviewQueries } from './preview';
 import { registerSearch, type SearchQueries } from './search';
 import { registerImages, type ImageQueries } from './images';
-import { registerDownloads, type DownloadQueries } from './downloads';
-import { registerProxy, type ProxyQueries } from './proxy';
-import { registerQb, type QbQueries } from './qb';
+import { downloadHistory, registerDownloads, type DownloadQueries } from './downloads';
+import { publicProxy, registerProxy, type ProxyQueries } from './proxy';
+import { publicQb, registerQb, type QbQueries } from './qb';
 import { registerUpdates, type UpdateQueries } from './updates';
 import { parse } from 'node:querystring';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -51,6 +51,20 @@ const logs = Type.Array(Type.Union([
   Type.Unknown(),
 ]));
 const logPage = Type.Object({ logs });
+const state = Type.Object({
+  app: Type.Object({
+    name: Type.String(), version: Type.String(), startedAt: Type.Number(), serverTime: Type.Number(),
+    dataDir: Type.String(), revision: Type.Number(),
+  }),
+  qb: publicQb, proxy: publicProxy, hardlink: hardlinkConfig, bases: Type.Array(site), paths: Type.Array(preset),
+  subs: Type.Array(publicSub), extras: Type.Array(publicExtra), downloads: downloadHistory, logs,
+  checkingIds: Type.Array(Type.String()),
+  stats: Type.Object({
+    subs: Type.Integer(), enabled: Type.Integer(), due: Type.Integer(), downloadsToday: Type.Integer(),
+    downloadsTotal: Type.Integer(), failed: Type.Integer(), pending: Type.Integer(), checking: Type.Integer(),
+    queued: Type.Integer(), bases: Type.Integer(), paths: Type.Integer(),
+  }),
+});
 
 export function createApp<C>(context: Context<C>, host?: Host) {
   const api = fastify({
@@ -109,7 +123,10 @@ export function createApp<C>(context: Context<C>, host?: Host) {
   }));
 
   api.register(protectedRoutes(authorize, (routes) => {
-    routes.get('/api/state', async ({ headers }, reply) => {
+    // 缓存已经编码 JSON 和 gzip，直接发送原始字节，304 没有实体。
+    routes.get('/api/state', {
+      schema: { response: { 200: state, 304: Type.Null() } },
+    }, async ({ headers }, reply) => {
       const gzip = /\bgzip\b/i.test(headers['accept-encoding'] || '');
       const { etag, body } = context.readState(headers['if-none-match'], gzip);
       reply.header('ETag', etag).header('Vary', 'Accept-Encoding');

@@ -1638,6 +1638,8 @@ async function verifySessions() {
     assert.strictEqual(checks, 0);
     const hit = await state(conditional);
     assert.strictEqual(hit.status, 304);
+    const snapshot = JSON.parse(JSON.stringify(isolated.state()));
+    assert.deepEqual(JSON.parse(serializers.get('/api/state')(snapshot)), snapshot);
     assert.strictEqual(hit.headers.get('etag'), '"rev-1"');
     assert.strictEqual(hit.headers.get('vary'), 'Accept-Encoding');
     assert.strictEqual(hit.headers.get('content-encoding'), null);

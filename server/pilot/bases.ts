@@ -6,7 +6,7 @@ import { Type, type Static } from 'typebox';
 type JsonObject = Record<string, unknown>;
 
 // 自定义站点在加载时保留扩展字段，不强制转换旧记录的创建时间。
-const site = Type.Object({
+export const site = Type.Object({
   id: Type.String(), name: Type.String(), url: Type.String(), note: Type.String(),
   createdAt: Type.Optional(Type.Unknown()),
 }, { additionalProperties: true });

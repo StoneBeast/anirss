@@ -25,7 +25,7 @@ const checkResult = Type.Object({
 type CheckResult = Static<typeof checkResult>;
 const checked = { response: { 200: checkResult } };
 // 存储层会规范化筛选和调度配置，旧记录的名称、地址和历史时间则按原值输出。
-const publicSub = Type.Object({
+export const publicSub = Type.Object({
   id: Type.String(), name: Type.Optional(Type.Unknown()), url: Type.Optional(Type.Unknown()),
   include: Type.String(), exclude: Type.String(), ignoreCase: Type.Boolean(),
   savePath: Type.String(), libraryId: Type.String(), librarySeason: Type.Number(), seriesName: Type.String(),
