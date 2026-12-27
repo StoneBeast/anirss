@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { STATUS_CODES } = require('node:http');
 const { bundleServer } = require('./bundle-server');
+const { describeContract, securitySchemes, errorSchema } = require('./openapi-contracts');
 
 // 只在离线构建进程中观察 Fastify 注册，不监听端口，不加载应用数据。
 async function collectRoutes() {
@@ -15,6 +16,7 @@ async function collectRoutes() {
   const channel = diagnostics.channel('fastify.initialization');
   const observe = ({ fastify }) => {
     fastify.addHook('onRoute', ({ method, url, schema }) => {
+      assert.deepEqual(Object.keys(schema || {}), ['response'], 'Runtime schema must remain response-only');
       routes.push({ method, url, response: schema?.response });
     });
   };
@@ -65,13 +67,15 @@ async function openapi() {
     const responses = {};
     for (const [code, schema] of Object.entries(response)) responses[code] = describeResponse(code, schema);
     item[verb] = parameters.length ? { parameters, responses } : { responses };
+    describeContract(method, key, item[verb]);
   }
   return {
     openapi: '3.1.0',
     info: {
       title: 'AniRSS Next API', version: '2.0.0',
-      description: '描述路由、路径参数及已声明的响应。请求体、查询参数、鉴权和通用错误尚未完整建模。',
+      description: '离线描述 Next 路由、响应、鉴权、通用错误及部分已建模输入；不启用 Fastify 请求 Schema 校验。',
     },
+    components: { securitySchemes, schemas: { ApiError: errorSchema } },
     paths: Object.fromEntries(Object.keys(paths).sort().map((key) => [key, paths[key]])),
   };
 }
