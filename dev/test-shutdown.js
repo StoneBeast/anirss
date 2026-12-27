@@ -26,7 +26,7 @@ async function verifyStatic(socketPath) {
   const index = fs.readFileSync('www/index.html');
   const script = index.toString().match(/src="\.\/(assets\/[^"]+\.js)"/)[1];
   const asset = fs.readFileSync(path.join('www', script));
-  for (const prefix of ['', '/app/' + (process.argv[2] || 'anirss-next')]) {
+  for (const prefix of ['', `/app/${process.argv[2] || 'anirss-next'}`]) {
     const home = await request(`${prefix}/`);
     assert.strictEqual(home.status, 200);
     assert.deepStrictEqual(home.body, index);

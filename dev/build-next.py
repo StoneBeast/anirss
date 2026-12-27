@@ -1,4 +1,4 @@
-"""Package the compiled Vue UI with an isolated fnOS identity, then test the actual archive."""
+"""Package and test Vue for an isolated Next installation or the stable fnOS identity."""
 import argparse
 import io
 import json
@@ -117,13 +117,15 @@ def unpack(package, target, identity=APP):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="2.0.1")
+    parser.add_argument("--version")
     parser.add_argument("--upgrade-from", type=Path, help="Trusted earlier Next FPK for isolated upgrade testing")
     parser.add_argument("--docker-context", type=Path, help="Create a new isolated Docker build directory instead of an FPK")
     parser.add_argument("--stable", action="store_true", help="Build official anirss using the release manifest")
     parser.add_argument("--previous-server", type=Path, help="Trusted 1.16.2 server entry for stable upgrade tests")
     args = parser.parse_args()
     identity = "anirss" if args.stable else APP
+    if args.version is None:
+        args.version = json.loads((ROOT / "package.json").read_bytes())["version"] if args.stable else "2.0.1"
     if args.stable:
         if args.upgrade_from or args.docker_context:
             parser.error("Stable builds use --previous-server and produce an FPK")
