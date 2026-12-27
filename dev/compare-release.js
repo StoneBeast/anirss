@@ -259,10 +259,91 @@ async function contract() {
   console.log(JSON.stringify({ contract: Object.keys(old).length, routes: allRoutes.length, status: 'passed' }));
 }
 
+// Advance only the service's Date.now, via a disposable preload. No AuthManager state,
+// clocks on the host, storage timestamps or source files of either distribution are changed.
+async function expiry(label) {
+  const day = 24 * 60 * 60 * 1000;
+  const start = Date.now();
+  const clock = path.join(root, `clock-${label}.txt`);
+  const preload = path.join(root, `clock-${label}.cjs`);
+  await fs.writeFile(preload, "const fs = require('node:fs'); Date.now = () => Number(fs.readFileSync(process.env.COMPARISON_CLOCK, 'utf8'));");
+  const advance = (offset) => fs.writeFile(clock, String(start + offset));
+  const options = { preload, env: { COMPARISON_CLOCK: clock } };
+  await advance(0);
+  const results = {};
+  let absolute, idle, short;
+  await service(label, 'expiry', async (svc) => {
+    const login = async (remember) => {
+      const client = new AuthClient(svc.origin);
+      const st = await client.status();
+      const response = await client.json(st.body.initialized ? '/api/auth/login' : '/api/auth/setup', { method: 'POST', body: { ...credentials, remember } });
+      assert.equal(response.status, st.body.initialized ? 200 : 201);
+      const session = semanticCookies(response.headers).find((cookie) => cookie.name === 'anirss_sid');
+      assert(session?.populated);
+      assert(session.attrs.includes('HttpOnly'));
+      assert(session.attrs.includes('SameSite=Lax'));
+      assert.equal(session.attrs.includes('Max-Age=2592000'), remember);
+      return client;
+    };
+    idle = await login(true);
+    short = await login(false);
+    absolute = await login(true);
+    const poll = async (client, key, expected) => {
+      const status = await client.status();
+      assert.equal(status.body.authenticated, expected === 200);
+      const response = await client.raw('/api/state', { headers: { 'X-AniRSS-Poll': '1' } });
+      assert.equal(response.status, expected, key);
+      await response.arrayBuffer();
+      results[key] = expected;
+    };
+    const touch = async (offset) => {
+      await advance(offset);
+      const response = await absolute.raw('/api/subs');
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    };
+    await advance(day - 1);
+    await poll(short, 'short immediately before expiry', 200);
+    await advance(day);
+    await poll(short, 'short absolute/idle boundary', 401);
+    await touch(6 * day);
+    await poll(idle, 'remembered poll on day 6', 200);
+    await advance(7 * day - 1);
+    await poll(idle, 'remembered idle immediately before boundary', 200);
+    await advance(7 * day);
+    await poll(idle, 'remembered idle boundary', 401);
+    for (const elapsed of [12, 18, 24, 29]) await touch(elapsed * day);
+    await advance(30 * day - 1);
+    await poll(absolute, 'remembered absolute immediately before boundary', 200);
+    // Wait for the real delayed persistence of the most recent valid touch on Windows.
+    // Do not alter a session record to force expiry.
+    await delay(500);
+  }, options);
+  await service(label, 'expiry', async (svc) => {
+    for (const client of [short, idle, absolute]) client.baseUrl = svc.origin;
+    for (const [client, name, expected] of [[short, 'restarted short', 401], [idle, 'restarted idle', 401], [absolute, 'restarted remembered before absolute expiry', 200]]) {
+      const response = await client.raw('/api/state', { headers: { 'X-AniRSS-Poll': '1' } });
+      assert.equal(response.status, expected, name);
+      await response.arrayBuffer();
+      results[name] = expected;
+    }
+    await advance(30 * day);
+    const response = await absolute.raw('/api/state', { headers: { 'X-AniRSS-Poll': '1' } });
+    assert.equal(response.status, 401);
+    results['remembered absolute boundary despite active use'] = response.status;
+    await response.arrayBuffer();
+  }, { ...options, restart: true });
+  return results;
+}
+
 async function main() {
   assert(root);
   const spec = await openapi();
   allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
   await contract();
+  const oldExpiry = await expiry('legacy');
+  const nextExpiry = await expiry('next');
+  assert.deepEqual(nextExpiry, oldExpiry);
+  console.log(JSON.stringify({ expiry: nextExpiry }));
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });
