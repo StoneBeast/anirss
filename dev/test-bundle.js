@@ -432,7 +432,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
       if (id === 'busy') throw Object.assign(new Error('正在入库'), { status: 409, code: 'HARDLINK_BUSY' });
       return { ok: false, result: { conflicts: 1 }, extra: { id } };
     },
-    findPath(id) { return { id }; },
+    findPath(id) { return { id, name: 'Test', root: '/demo', layout: '', isDefault: false }; },
     updatePath(item) { ids.push(item.id); return item; },
     deletePath(item) { deleted.push(item.id); },
     findBase(id) { ids.push(id); return { id }; },
@@ -1138,10 +1138,11 @@ async function verifySessions() {
   const createdBases = [];
   let allowCustomBases = false;
   const qbFailures = [];
-  const { findBase, findPath } = require('./server/api-operations').createApiOperations(store, { data: store.data }, false);
+  const { findBase, findPath, updatePath } = require('./server/api-operations').createApiOperations(store, { data: store.data }, false);
   const context = {
     findBase,
     findPath,
+    updatePath,
     readJson: require('./server/json-body').readJson,
     readMediaSubtitleJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
     async manageMediaTool(action, apply, body) {
@@ -1372,6 +1373,16 @@ async function verifySessions() {
     await verifyConfig(base, headers, record.csrfToken, proxySaves, '/api/proxy', 'proxy');
     const create = (credentials, body) => fetch(`${base}/api/bases`, { method: 'POST', headers: credentials, body });
     const writeHeaders = { ...headers, Origin: base, 'X-CSRF-Token': record.csrfToken };
+    const legacy = { id: 'legacy', name: '旧目录', path: 'relative', layout: '', isDefault: false };
+    const current = { id: 'current', name: '原名', root: path.join(__dirname, 'media'), layout: '', isDefault: true, createdAt: '123' };
+    store.data.paths.push(legacy, { ...current });
+    const renamed = await fetch(`${base}/api/paths/current`, {
+      method: 'PUT', headers: writeHeaders, body: JSON.stringify({ name: '新名' }),
+    });
+    const expected = { ...current, name: '新名' };
+    assert.equal(renamed.status, 200);
+    assert.deepEqual(await renamed.json(), { ok: true, path: expected });
+    assert.deepEqual(await (await fetch(`${base}/api/paths`, { headers })).json(), { paths: [legacy, expected] });
     for (const [credentials, status, code] of [
       [{}, 401, 'AUTH_REQUIRED'],
       [headers, 403, 'CSRF_FAILED'],
