@@ -12,6 +12,50 @@ function checkHeaders(response) {
   assert.strictEqual(response.headers.get('x-content-type-options'), 'nosniff');
 }
 
+async function verifyResponseCoverage() {
+  const { createApp } = require('./api.bundle.js');
+  const host = { routes: new Set(), idRoutes: new Set(), requests: new WeakMap() };
+  const created = new Set(['/api/auth/setup', '/api/bases', '/api/paths', '/api/subs', '/api/extras', '/api/extras/upload']);
+  const preCsrf = new Set(['/api/auth/setup', '/api/auth/login', '/api/auth/bypass', '/api/auth/recover']);
+  const observed = new Map();
+  // 只检查路由注册，不执行业务写入。受保护接口走未初始化门禁。
+  const api = createApp({
+    app: 'anirss-next', version: 'test', socket: false, port: null,
+    resolveContext: () => ({}),
+    auth: {
+      isCorrupt: () => false,
+      isInitialized: () => false,
+      statusPayload: () => ({
+        body: {
+          corrupt: false, initialized: false, authenticated: false, username: 'admin', csrfToken: 'test',
+          bypassEligible: false, bypassPaused: false, currentClientIp: '127.0.0.1',
+        }, setCookies: [],
+      }),
+      verifyWriteRequest() { throw Object.assign(new Error('denied'), { status: 403 }); },
+    },
+  }, host);
+  api.addHook('onSend', async (request, reply, payload) => {
+    const path = request.routeOptions.url;
+    const code = request.method === 'POST' && created.has(path) ? 201 : path === '/api/check-all' ? 202 : 200;
+    observed.set(`${request.method} ${path}`, reply.getSerializationFunction(code));
+    return payload;
+  });
+  try {
+    await api.ready();
+    const routes = [...host.routes, ...host.idRoutes];
+    assert.equal(routes.length, 76);
+    for (const route of routes) {
+      const [method, path] = route.split(' ');
+      const result = await api.inject({ method, url: path.replace(':id', 'fixture') });
+      const isPublic = path === '/api/health' || path === '/api/auth/status';
+      assert.equal(result.statusCode, isPublic ? 200 : preCsrf.has(path) ? 403 : 401, route);
+      assert.equal(typeof observed.get(route), 'function', route);
+    }
+  } finally {
+    await api.close();
+  }
+}
+
 async function verifyInjection() {
   const { createApp } = require('./api.bundle.js');
   const { createStateCache } = require('./server/state-cache');
@@ -1751,7 +1795,7 @@ function buildAndTest() {
 }
 
 if (process.argv.includes('--verify')) {
-  verifyInjection().then(verify).then(verifySessions).then(verifyWorker).catch((error) => {
+  verifyResponseCoverage().then(verifyInjection).then(verify).then(verifySessions).then(verifyWorker).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
