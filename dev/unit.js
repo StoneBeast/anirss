@@ -450,6 +450,23 @@ test('解析番组主页字幕组列表', () => {
   assert.ok(list[1].rssUrl.includes('subgroupid=203'));
 });
 
+test('解析字幕组无发布者链接的直属名称和空名称兜底', () => {
+  const html = `
+    <div class="subgroup-text" id="202">
+      &#x751F;&#x8089;/&#x4E0D;&#x660E;&#x5B57;&#x5E55;
+      <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=202"><i></i></a>
+    </div>
+    <div class="subgroup-text" id="99"><a href="/RSS/Bangumi?bangumiId=4059&subgroupid=99"><i></i></a></div>
+    <div class="subgroup-text" id="100"><a href="/RSS/Bangumi?bangumiId=4059&subgroupid=100">旧 RSS 组</a></div>`;
+  const list = parseSubgroups(html, 'https://mikanime.tv/Home/Bangumi/4059', '4059');
+  assert.deepStrictEqual(list.map(({ id, name }) => ({ id, name })), [
+    { id: '202', name: '生肉/不明字幕' },
+    { id: '99', name: '字幕组 99' },
+    { id: '100', name: '旧 RSS 组' },
+  ]);
+  assert.ok(list[0].rssUrl.includes('subgroupid=202'));
+});
+
 test('集数识别：常见命名', () => {
   assert.strictEqual(guessEpisode('[猎户压制部] 矢野同学的普通日常 / Yano-kun no Futsuu no Hibi [12] [1080p] [繁日内嵌] [2025年10月番]').episode, 12);
   assert.strictEqual(guessEpisode('[LoliHouse] 矢野同学的普通日常 - 12 [WebRip 1080p HEVC-10bit AAC][简繁内封][END]').episode, 12);

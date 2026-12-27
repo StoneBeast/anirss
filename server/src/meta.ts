@@ -185,7 +185,10 @@ function parseSubgroups(html: string, homeUrl: string, bangumiId: string) {
     const body = m[2];
     const nameMatch = /<a[^>]+href=["'][^"']*\/Home\/PublishGroup\/\d+[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(body)
       || /<a[^>]+href=["'][^"']*\/RSS\/Bangumi[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(body);
-    const name = nameMatch ? cleanText(nameMatch[1]) : '';
+    // 生肉/不明字幕一类站点分组没有发布组链接，名称是 subgroup-text 容器的直属文字。
+    // RSS 图标可能完全没有文本，保留旧链接名称优先，再读容器文字，最后才用 ID 兜底。
+    const heading = /^[^>]*>([^<]*)/.exec(body);
+    const name = (nameMatch ? cleanText(nameMatch[1]) : '') || cleanText(heading?.[1] || '');
     out.push({
       id,
       name: name || `字幕组 ${id}`,
