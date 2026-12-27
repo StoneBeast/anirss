@@ -22,7 +22,7 @@ async function collectRoutes() {
   };
   let api;
   try {
-    bundleServer(directory);
+    await bundleServer(directory);
     const { createApp } = require(path.join(directory, 'api.bundle.js'));
     channel.subscribe(observe);
     try {

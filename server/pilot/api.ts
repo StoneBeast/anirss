@@ -20,6 +20,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 
+// 第二次打包注入与当前响应 schema 一一对应的独立序列化器。
+declare const compiledResponses: ReadonlyMap<string, () => (value: unknown) => string>;
+
 interface Context<C> extends Access<C>, BackupQueries, BaseQueries, DownloadQueries, ExtraQueries, ImageQueries, MediaQueries, PathQueries, PreviewQueries, ProxyQueries, QbQueries, SearchQueries, SubQueries, UpdateQueries {
   auth: Access<C>['auth'] & Account<C>;
   app: string;
@@ -69,6 +72,15 @@ const state = Type.Object({
 export function createApp<C>(context: Context<C>, host?: Host) {
   const api = fastify({
     exposeHeadRoutes: false,
+    schemaController: typeof compiledResponses === 'undefined' ? undefined : {
+      compilersFactory: {
+        buildSerializer: () => ({ schema, method, url, httpStatus }) => {
+          const create = compiledResponses.get(JSON.stringify(schema));
+          if (!create) throw new Error(`Missing response serializer: ${method} ${url} ${httpStatus}`);
+          return create();
+        },
+      },
+    },
     // 与宿主 url.parse(url, true) 保持相同的重复参数和数量上限。
     routerOptions: { querystringParser: parse, maxParamLength: 16384 },
   }).withTypeProvider<TypeBoxTypeProvider>();

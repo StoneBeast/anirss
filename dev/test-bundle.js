@@ -42,6 +42,11 @@ async function verifyResponseCoverage() {
   });
   try {
     await api.ready();
+    // A missing build-time entry must fail closed, never compile on demand or leak raw fields.
+    assert.throws(() => api.serializerCompiler({
+      method: 'GET', url: '/api/health', httpStatus: '200',
+      schema: { type: 'object', properties: { missingFixture: { type: 'boolean' } } },
+    }), /Missing response serializer: GET \/api\/health 200/);
     const routes = [...host.routes, ...host.idRoutes];
     assert.equal(routes.length, 76);
     for (const route of routes) {
@@ -1789,10 +1794,10 @@ async function verifyWorker() {
   }
 }
 
-function buildAndTest() {
+async function buildAndTest() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-pilot-'));
   try {
-    require('./bundle-server').bundleServer(cwd);
+    await require('./bundle-server').bundleServer(cwd);
     assert.match(fs.readFileSync(path.join(cwd, 'THIRD-PARTY.txt'), 'utf8'), /fastify@5\./);
     fs.cpSync('app/server', path.join(cwd, 'server'), { recursive: true });
     fs.copyFileSync(__filename, path.join(cwd, 'verify.js'));
@@ -1810,5 +1815,5 @@ if (process.argv.includes('--verify')) {
     process.exitCode = 1;
   });
 } else {
-  buildAndTest();
+  buildAndTest().catch((error) => { console.error(error); process.exitCode = 1; });
 }

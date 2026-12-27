@@ -30,6 +30,7 @@
     "@types/node": "18.19.130",
     "esbuild": "0.28.2",
     "eslint": "^10.14.0",
+    "fast-json-stringify": "7.4.2",
     "fastify": "5.12.10",
     "globals": "^17.14.0",
     "libarchive-wasm": "1.2.0",

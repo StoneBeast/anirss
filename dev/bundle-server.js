@@ -1,16 +1,19 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { isBuiltin } = require('node:module');
 const { execFileSync } = require('node:child_process');
+const { build } = require('esbuild');
+const stringify = require('fast-json-stringify');
 
 function notices(inputs) {
   const packages = new Set();
   for (const file of Object.keys(inputs)) {
     const dir = file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
     if (dir) packages.add(dir);
-    else if (!file.startsWith('server/pilot/')) throw new Error(`Unexpected bundle input: ${file}`);
+    else if (!file.startsWith('server/pilot/') && file !== 'anirss:responses') throw new Error(`Unexpected bundle input: ${file}`);
   }
   return [...packages].sort().map((dir) => {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -26,15 +29,57 @@ function notices(inputs) {
   }).join('\n\n');
 }
 
-function bundleServer(directory) {
-  const result = require('esbuild').buildSync({
-    entryPoints: ['server/pilot/api.ts'],
-    write: false,
-    bundle: true,
+const options = {
+  entryPoints: ['server/pilot/api.ts'],
+  write: false,
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'cjs',
+};
+
+// 只注册路由，不监听端口。按实际交给 Fastify 的 schema 去重，内联联合类型的校验器。
+async function compileResponses() {
+  const source = await build(options);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-responses-'));
+  const entry = path.join(dir, 'api.cjs');
+  const factories = new Map();
+  let api;
+  try {
+    fs.writeFileSync(entry, source.outputFiles[0].contents, { flag: 'wx' });
+    api = require(entry).createApp({});
+    api.setSerializerCompiler(({ schema }) => {
+      const key = JSON.stringify(schema);
+      if (!factories.has(key)) {
+        const code = stringify(schema, { mode: 'standalone', inlineValidators: true });
+        factories.set(key, `function () { const module = {};\n${code}\nreturn module.exports; }`);
+      }
+      return () => { throw new Error('Build-only route'); };
+    });
+    await api.ready();
+  } finally {
+    delete require.cache[entry];
+    fs.rmSync(dir, { recursive: true, force: true });
+    await api?.close();
+  }
+  const entries = [...factories].map(([key, factory]) => `[${JSON.stringify(key)}, ${factory}]`);
+  return `export const compiledResponses = new Map([\n${entries.join(',\n')}\n]);`;
+}
+
+async function bundleServer(directory) {
+  const contents = await compileResponses();
+  const result = await build({
+    ...options,
     metafile: true,
-    platform: 'node',
-    target: 'node24',
-    format: 'cjs',
+    minifyWhitespace: true,
+    inject: ['anirss:responses'],
+    plugins: [{
+      name: 'responses',
+      setup(builder) {
+        builder.onResolve({ filter: /^anirss:responses$/ }, () => ({ namespace: 'anirss', path: 'responses' }));
+        builder.onLoad({ filter: /.*/, namespace: 'anirss' }, () => ({ contents, resolveDir: process.cwd() }));
+      },
+    }],
   });
   for (const output of Object.values(result.metafile.outputs)) {
     for (const item of output.imports) {
@@ -47,7 +92,7 @@ function bundleServer(directory) {
 
 if (require.main === module) {
   execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'server/pilot'], { stdio: 'inherit' });
-  bundleServer(process.argv[2]);
+  bundleServer(process.argv[2]).catch((error) => { console.error(error); process.exitCode = 1; });
 }
 
 module.exports = { bundleServer };
