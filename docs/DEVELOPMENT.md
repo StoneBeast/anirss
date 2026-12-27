@@ -131,6 +131,15 @@ python dev/repack-fpk.py anirss.fpk anirss-1.13.2.fpk
 
 `repack-fpk.py` 只重写外层 tar（把生命周期脚本改成 `0755`），不改动 `app.tgz`，因此 `manifest.checksum` 仍然有效。构建后用 `tar -tzf` 检查顶层结构：`app.tgz`、`manifest`、`cmd/`、`config/`、`wizard/`、两个图标。
 
+2.0 正式发布使用 Node 24、Python 3.12 和 Chrome。在安装好根目录和 web 锁定依赖的独立工作区中执行以下命令，旧版入口必须来自可信的 1.16.2 代码。测试使用临时数据，不要指向生产配置。
+
+```bash
+cd web
+npm run build:stable -- --version 2.0.0 --previous-server ../dist/baseline/app/server/index.js
+```
+
+发布工作流固定检出 1.16.2 到 `dist/baseline`，镜像复用通过测试的 FPK 中的 server 和 www。直接执行下面的打包脚本只会打入源码树中的旧界面，供兼容性测试使用。
+
 不想装 `fnpack` 也可以直接构建：`dev/build-fpk.py` 会自己拼出 `app.tgz` 与完整外层结构（权限、checksum 都按同一套 fnOS 约定）。
 
 ```bash

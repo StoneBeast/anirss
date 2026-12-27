@@ -2,9 +2,9 @@
 
 AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内置蜜柑计划站点搜索与正则筛选，自动将新剧集提交给 qBittorrent 下载，并提供磁力/种子补番、外挂字幕库、硬链接自动入库与独立的本地媒体库整理。
 
-![version](https://img.shields.io/badge/version-1.16.2-2f81f7)
+![version](https://img.shields.io/badge/version-2.0.0-2f81f7)
 ![node](https://img.shields.io/badge/node-%E2%89%A518-3c873a)
-![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+![runtime](https://img.shields.io/badge/packaged%20Node.js-24-brightgreen)
 ![platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-6f42c1)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 
@@ -55,12 +55,18 @@ AniRSS 是一个自托管的 RSS 追番与番剧媒体库整理工具。它内�
 
 发布包在 [Releases](https://github.com/StoneBeast/anirss/releases)，数据存放在 `$TRIM_PKGVAR`。
 
-### 本机运行
+### 从 1.16.2 升级
 
-需要 Node.js 18 或更新版本。可以克隆仓库并切到 `v1.16.2`，也可以从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载该版本的 Source code 压缩包并解压。
+正式版 2.0.0 的飞牛安装包沿用 `anirss`、原端口和应用数据目录。先停用应用并备份完整数据目录，再使用正式版 FPK 覆盖升级。不要卸载并删除数据。Docker 用户保留原来的 `/data` 挂载。回退时使用旧版本和升级前的完整备份。独立的 AniRSS Next 数据不会自动导入。
+
+### 本机运行（旧界面源码入口）
+
+以下命令运行仓库中的兼容入口。使用新版界面请选择正式版 FPK 或发布镜像。
+
+需要 Node.js 18 或更新版本。可以克隆仓库并切到 `v2.0.0`，也可以从 [Releases](https://github.com/StoneBeast/anirss/releases) 下载该版本的 Source code 压缩包并解压。
 
 ```bash
-git clone --branch v1.16.2 https://github.com/StoneBeast/anirss.git && cd anirss
+git clone --branch v2.0.0 https://github.com/StoneBeast/anirss.git && cd anirss
 
 # Windows：双击 start.cmd，或
 node app/server/index.js
@@ -80,7 +86,7 @@ bash start.sh
 | Docker Hub | `stonebeast/anirss` |
 | GHCR | `ghcr.io/stonebeast/anirss` |
 
-`:latest` 跟随最新正式版，也可以固定版本（如 `1.16.2`）。
+`:latest` 跟随最新正式版，也可以固定版本（如 `2.0.0`）。
 
 #### 1. 准备数据目录
 
@@ -95,7 +101,7 @@ sudo chown -R 1000:1000 ./data   # 镜像内以 node（uid/gid 1000）运行
 ```bash
 docker pull stonebeast/anirss:latest
 # 固定版本：
-docker pull stonebeast/anirss:1.16.2
+docker pull stonebeast/anirss:2.0.0
 ```
 
 #### 3. 运行
