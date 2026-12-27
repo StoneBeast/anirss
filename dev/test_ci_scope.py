@@ -43,16 +43,22 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(select_jobs("a" * 40, full=True), plan([], full=True))
             git.assert_not_called()
 
+    @patch.dict(os.environ, GIT_DIR="inherited.git", GIT_WORK_TREE="outer",
+                GIT_INDEX_FILE="outer.index")
     def test_actual_git_routing_and_complete_outputs(self):
         # A real isolated Git repository, including a changed filename with spaces.
         with tempfile.TemporaryDirectory(prefix="anirss-ci-scope-") as temp:
             repo = Path(temp)
+            # A hook may export the parent worktree, index and object directory.
+            # Keep both the fixture commits and ci_scope.py's diff in this repo.
+            isolated = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+            isolated.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
             def git(*args):
                 return subprocess.check_output(["git", "-c", "user.name=CI test",
                                                 "-c", "user.email=ci@example.invalid",
                                                 "-c", "commit.gpgsign=false", *args],
-                                               cwd=repo, stderr=subprocess.PIPE).decode().strip()
+                                               cwd=repo, env=isolated, stderr=subprocess.PIPE).decode().strip()
 
             def commit(path, text):
                 file = repo / path
@@ -65,7 +71,7 @@ class ScopeTests(unittest.TestCase):
             def check(base, expected, main=False, full=False):
                 output = repo / "github-output"
                 output.write_text("", encoding="utf-8")
-                env = dict(os.environ, BASE=base, MAIN=str(main).lower(),
+                env = dict(isolated, BASE=base, MAIN=str(main).lower(),
                            FULL=str(full).lower(), GITHUB_OUTPUT=str(output))
                 subprocess.run([sys.executable, str(ROOT / "dev/ci_scope.py")],
                                cwd=repo, env=env, check=True, capture_output=True)
@@ -73,6 +79,8 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(actual, {key: str(key in expected).lower() for key in OUTPUTS})
 
             git("init", "-q")
+            self.assertTrue((repo / ".git").is_dir())
+            self.assertFalse((repo / "inherited.git").exists())
             base = commit("README.md", "initial")
             docs = commit("docs/test file.md", "docs only")
             check(base, set())
@@ -86,6 +94,7 @@ class ScopeTests(unittest.TestCase):
             check(next_commit, plan([], full=True))
             check("f" * 40, plan([], full=True))  # nonexistent base
             check(base, plan([], full=True), full=True)
+            self.assertFalse((repo / "outer.index").exists())
 
 
 class WorkflowTests(unittest.TestCase):
