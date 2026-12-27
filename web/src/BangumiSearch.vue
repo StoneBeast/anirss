@@ -10,7 +10,7 @@ const SEARCH_HISTORY_MAX = 8
 const props = defineProps<{ sites: Site[] }>()
 const emit = defineEmits<{ close: []; pick: [preset: SubPreset] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const query = ref('')
 const baseId = ref(props.sites.find(s => /mikan/i.test(s.url))?.id ?? props.sites[0]?.id ?? '')
 const result = ref<SearchResponse>()

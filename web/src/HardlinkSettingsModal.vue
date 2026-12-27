@@ -7,7 +7,7 @@ import { useSession, type HardlinkConfig } from './session'
 const props = defineProps<{ config?: HardlinkConfig }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const error = ref('')
 const probeText = ref('')
 const probeBad = ref(false)

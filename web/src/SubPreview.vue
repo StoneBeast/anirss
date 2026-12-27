@@ -7,7 +7,7 @@ import { useSession, type Snapshot } from './session'
 const props = defineProps<{ sub: Snapshot['subs'][number] }>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const result = ref<Awaited<ReturnType<typeof session.preview>>>()
 const error = ref('')
 const controller = new AbortController()

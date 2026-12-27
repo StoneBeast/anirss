@@ -8,9 +8,8 @@ import { useSession } from './session'
 const props = defineProps<{ extraId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const clearDialog = ref<HTMLDialogElement>()
-const fileInput = ref<HTMLInputElement>()
 const subUrl = ref('')
 const label = ref('')
 const labelError = computed(() => {
@@ -162,7 +161,7 @@ async function clearAll() {
 
       <div class="field">
         <label class="field-label" for="extra-subs-file">批量上传 <span class="tip">字幕/字体文件或 zip / 7z / tar / tar.gz 压缩包，自动解压</span></label>
-        <input ref="fileInput" class="input" id="extra-subs-file" type="file" multiple
+        <input class="input" id="extra-subs-file" type="file" multiple
           accept=".ass,.srt,.ssa,.vtt,.sup,.ttf,.otf,.ttc,.zip,.7z,.tar,.tgz,.tar.gz" :disabled="busy || !!labelError" @change="onUpload">
         <div class="field-hint">保留压缩包内的目录层级；同一批字幕共用填写的后缀</div>
       </div>

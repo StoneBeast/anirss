@@ -20,7 +20,6 @@ type ExtrasStatus = Json<paths['/api/extras/status']['post']>
 type ExtrasStatusResponse = Omit<ExtrasStatus, 'extras'> & { extras: ExtraItem[] }
 type PublicDownload = StateResponse['downloads'][number]
 type AuthStatus = Json<paths['/api/auth/status']['get']>
-export type AuthSecurity = Json<paths['/api/auth/security']['get']>['security']
 // 认证视图还允许登录失效等由客户端构造的中间状态。
 type AuthFields = WithAbsentKeys<AuthStatus>
 export type Auth = Pick<AuthFields, 'initialized' | 'authenticated'> &
@@ -76,7 +75,6 @@ export interface LogEntry { at: number; level: string; msg: string }
 type Release = Json<paths['/api/updates/check']['post']>
 export type UpdateResult = Partial<Release> & { error?: string }
 export type HardlinkConfig = StateResponse['hardlink']
-export type ExtraSubFile = PublicExtra['subs'][number]
 export interface ExtraQbInfo {
   state?: string
   progress?: number
@@ -120,7 +118,6 @@ export type ExtraItem = Pick<PublicExtra, 'id' | 'name' | 'source' | 'ok'> &
   hardlink?: ExtraHardlink | null
 }
 export type QbLiveStatus = Json<paths['/api/qb/status']['get']>
-export type QbLiveTorrent = Extract<QbLiveStatus, { ok: true }>['active'][number]
 type ExtraPreviewResponse = Json<paths['/api/extras/preview-paths']['post']>
 export type ExtraPreviewEntry = WithAbsentKeys<ExtraPreviewResponse['entries'][number]>
 type ResolvedLibrary = Json<paths['/api/media-library/resolve']['post']>
@@ -837,11 +834,9 @@ type WithoutToken<T> = T & { token?: never }
 export type MediaIntakeReport =
   | Json<paths['/api/media-library/preview']['post']>
   | WithoutToken<Json<paths['/api/media-library/apply']['post']>>
-export type MediaIntakeRow = MediaIntakeReport['rows'][number]
 export type MediaToolReport =
   | Json<paths['/api/media-library/subtitles/preview' | '/api/media-library/rename/preview']['post']>
   | WithoutToken<Json<paths['/api/media-library/subtitles/apply' | '/api/media-library/rename/apply']['post']>>
-export type MediaToolRow = MediaToolReport['rows'][number]
 export type PathInput = { name: string; root: string; layout: string }
 type PublicPath = StateResponse['paths'][number]
 export type LibraryPath = Pick<PublicPath, 'id' | 'name'> & Partial<Pick<PublicPath, 'root' | 'layout' | 'path' | 'isDefault'>>

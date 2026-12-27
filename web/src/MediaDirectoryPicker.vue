@@ -7,7 +7,7 @@ import { useSession } from './session'
 const props = defineProps<{ label: string; start?: string }>()
 const emit = defineEmits<{ close: []; select: [path: string] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const locationEl = ref<HTMLElement>()
 const foldersEl = ref<HTMLElement>()
 

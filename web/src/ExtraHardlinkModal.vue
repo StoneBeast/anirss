@@ -7,7 +7,7 @@ import { useSession, type ExtraItem } from './session'
 const props = defineProps<{ extra: ExtraItem; mirrorMode?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const error = ref('')
 
 const h = props.extra.hardlink

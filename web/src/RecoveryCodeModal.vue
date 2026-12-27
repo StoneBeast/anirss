@@ -5,7 +5,7 @@ import { icon } from '../../app/www/ui.mjs'
 import { ApiError, useSession } from './session'
 
 const session = useSession()
-const dialog = useModalDialog()
+useModalDialog()
 const currentPassword = ref('')
 const recoveryCode = ref(session.recoveryModal?.recoveryCode || '')
 const skipPassword = ref(Boolean(session.recoveryModal?.skipPassword))
