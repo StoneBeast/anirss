@@ -396,7 +396,18 @@ async function verifyListeners(context, headers, csrfToken, password) {
   const subPreviewErrors = [];
   const cacheReads = [];
   const populated = { cached: true, at: 1, feedTitle: 'Demo', items: sampleFeedItems(), total: 2, truncated: true };
-  const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
+  const { Engine } = require('./server/engine');
+  const reader = Object.assign(Object.create(Engine.prototype), { checking: new Set(), queue: [] });
+  const sub = reader.publicSub({
+    id: 'demo', name: 'Demo', url: 'https://example.invalid/feed', createdAt: 1,
+    lastCheck: { ok: false, error: 'fixture', at: 1 }, librarySeason: 2, meta: { episodes: '12' },
+  });
+  let savedSub = sub;
+  const legacySub = reader.publicSub({ id: 'legacy', enabled: false, createdAt: '123' });
+  const subPreview = {
+    url: sub.url, feedTitle: 'Demo', fetchedAt: 1, total: 2, matched: 1, newCount: 1, truncated: false,
+    items: [...sampleFeedItems(), { ...sampleFeedItems()[0], key: 'second', matched: false }],
+  };
   const dispatcher = await createDispatcher({
     ...context,
     async getCover(id) { pictures.push(id); return imageData; },
@@ -419,7 +430,11 @@ async function verifyListeners(context, headers, csrfToken, password) {
       if (checkAllCalls === 2) return { started: 0, total: 0, queued: 0, checking: 0 };
       return { started: 2, total: 4, queued: 1, checking: 3 };
     },
-    async createSub(body) { return { sub: body, check: null, warning: '首次检查失败' }; },
+    readPublicSubs: () => [savedSub, legacySub],
+    async createSub(body) {
+      if (body.enabled === true) return { sub, check: { ...checkResult, subId: sub.id }, warning: '' };
+      return { sub: { ...sub, ...body }, check: null, warning: '首次检查失败' };
+    },
     findSub(id) {
       if (id === 'missing') throw Object.assign(new Error('追番不存在'), { statusCode: 404, status: 404, code: 'SUB_NOT_FOUND' });
       ids.push(id);
@@ -438,7 +453,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     async previewSub(id) {
       if (id === 'html') throw Object.assign(new Error('不是 RSS'), { status: 502, code: 'NOT_A_FEED' });
       if (id === 'failed') throw Object.assign(new Error('internal detail'), { status: 502, code: 'NETWORK' });
-      return { ...subPreview, sub: { id } };
+      return { ...subPreview, sub: { ...sub, id } };
     },
     logSubPreviewFailure: (message) => subPreviewErrors.push(message),
     getCachedItems(id) {
@@ -453,15 +468,18 @@ async function verifyListeners(context, headers, csrfToken, password) {
     async refreshSubMeta(id, options) {
       assert.deepStrictEqual(options, { throwOnError: true });
       if (id === 'failed') throw Object.assign(new Error('upstream detail'), { status: 502, code: 'HTTP_STATUS' });
-      return { id, meta: { title: '测试番组' } };
+      return { ...sub, id, meta: { ...sub.meta, title: '测试番组' } };
     },
     async downloadExisting(id) {
       if (id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
       return { subId: id, ...checkResult };
     },
-    resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
-    toggleSub(id, enabled) { return { id, enabled }; },
-    updateSub(id, body) { return { id, ...body }; },
+    resetSub(id) { return { ...sub, id, seenCount: 0, clearedRecords: 2 }; },
+    toggleSub(id, enabled) { return { ...sub, id, enabled }; },
+    updateSub(id, body) {
+      savedSub = { ...sub, id, ...body };
+      return savedSub;
+    },
     deleteSub(id) { deleted.push(id); },
     async deleteExtra(id, options) {
       if (id === 'missing') throw Object.assign(new Error('补番记录不存在'), { status: 404, code: 'EXTRA_NOT_FOUND' });
@@ -832,7 +850,18 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual((await missingCache.json()).code, 'SUB_NOT_FOUND');
     const created = await fetch(subsUrl, { method: 'POST', headers: write, body: '{"enabled":false}' });
     assert.strictEqual(created.status, 201);
-    assert.deepStrictEqual(await created.json(), { sub: { enabled: false }, check: null, warning: '首次检查失败' });
+    assert.deepStrictEqual(await created.json(), { sub: { ...sub, enabled: false }, check: null, warning: '首次检查失败' });
+    const seeded = await fetch(subsUrl, { method: 'POST', headers: write, body: '{"enabled":true}' });
+    assert.equal(seeded.status, 201);
+    assert.deepEqual(await seeded.json(), { sub, check: { ...checkResult, subId: sub.id }, warning: '' });
+    const listedSubs = await fetch(subsUrl, { headers });
+    assert.equal(listedSubs.status, 200);
+    assert.deepEqual(await listedSubs.json(), { subs: [sub, JSON.parse(JSON.stringify(legacySub))] });
+    const editedSub = await fetch(`${subsUrl}/demo`, { method: 'PUT', headers: write, body: '{"name":"Edited"}' });
+    assert.equal(editedSub.status, 200);
+    assert.deepEqual(await editedSub.json(), { ok: true, sub: { ...sub, name: 'Edited' } });
+    const reloaded = await fetch(subsUrl, { headers });
+    assert.deepEqual((await reloaded.json()).subs[0], { ...sub, name: 'Edited' });
     const missing = await fetch(`${subsUrl}/missing`, { method: 'PUT', headers: write, body: '{' });
     assert.strictEqual(missing.status, 404);
     assert.strictEqual((await missing.json()).code, 'SUB_NOT_FOUND');
@@ -851,7 +880,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual((await preview('missing')).status, 404);
     const result = await preview('a%252Fb%3F');
     assert.strictEqual(result.status, 200);
-    assert.deepStrictEqual(await result.json(), { ...subPreview, sub: { id: 'a%2Fb?' } });
+    assert.deepStrictEqual(await result.json(), { ...subPreview, sub: { ...sub, id: 'a%2Fb?' } });
     for (const [id, code, error] of [['html', 'NOT_A_FEED', '不是 RSS'], ['failed', 'NETWORK', '服务器内部错误']]) {
       const failure = await preview(id);
       assert.strictEqual(failure.status, 502);
@@ -893,7 +922,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     const refreshed = await refresh('a%252Fb%3F');
     assert.strictEqual(refreshed.status, 200);
     checkHeaders(refreshed);
-    assert.deepStrictEqual(await refreshed.json(), { ok: true, sub: { id: 'a%2Fb?', meta: { title: '测试番组' } } });
+    assert.deepStrictEqual(await refreshed.json(), { ok: true, sub: { ...sub, id: 'a%2Fb?', meta: { ...sub.meta, title: '测试番组' } } });
     const existingPath = '/api/subs/missing/download-existing';
     assert.strictEqual(await request(host, existingPath, 'POST', {}), 401);
     assert.strictEqual(await request(host, existingPath, 'POST', headers), 403);
@@ -920,14 +949,14 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual((await absent.json()).code, 'SUB_NOT_FOUND');
     const cleared = await reset('a%252Fb%3F');
     assert.strictEqual(cleared.status, 200);
-    assert.deepStrictEqual(await cleared.json(), { ok: true, sub: { id: 'a%2Fb?', seenCount: 0, clearedRecords: 2 } });
+    assert.deepStrictEqual(await cleared.json(), { ok: true, sub: { ...sub, id: 'a%2Fb?', seenCount: 0, clearedRecords: 2 } });
     const toggle = (id, body) => fetch(`${subsUrl}/${id}/toggle`, { method: 'POST', headers: write, body });
     assert.strictEqual((await toggle('missing', '{')).status, 404);
     assert.strictEqual((await toggle('a', '{')).status, 400);
     for (const [id, body, enabled] of [['a', '', false], ['paused', '{}', true], ['paused', '{"enabled":false}', false], ['a', '{"enabled":"false"}', true]]) {
       const response = await toggle(id, body);
       assert.strictEqual(response.status, 200);
-      assert.deepStrictEqual(await response.json(), { ok: true, sub: { id, enabled } });
+      assert.deepStrictEqual(await response.json(), { ok: true, sub: { ...sub, id, enabled } });
     }
     assert.strictEqual(await request(host, '/gateway/api/subs/a%252Fb%3F/toggle', 'POST', write), 200);
     assert.strictEqual(ids.at(-1), 'a%2Fb?');
