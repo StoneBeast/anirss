@@ -93,6 +93,7 @@ function buildPathInput() {
     downloadLibraryId: downloadLibraryId.value,
     savePath: savePath.value.trim(),
     expandDownloadName: true,
+    useTaskNameFolder: true,
     hardlinkDest: hardlinkDest.value.trim(),
     hardlinkEnabled: hardlinkEnabled.value,
     season: baseSeason,
@@ -313,7 +314,7 @@ async function submit() {
             </div>
             <div class="field">
               <label class="field-label" for="x-download-folder">下载子目录名</label>
-              <input class="input" id="x-download-folder" v-model="downloadFolder" placeholder="可选，追加到上方下载目录" maxlength="160" :disabled="submitting">
+              <input class="input" id="x-download-folder" v-model="downloadFolder" placeholder="留空使用任务名称" maxlength="160" :disabled="submitting">
             </div>
             <div class="field">
               <label class="field-label" for="x-category">分类</label>

@@ -1962,6 +1962,10 @@ async function main() {
     const seasonEntries = [2, 3].map((season) => ({
       magnet: `magnet:?xt=urn:btih:${String(season).repeat(38)}a9&dn=Release+S${season}`, season,
     }));
+    const { entries: taskFolders } = await api('/api/extras/preview-paths', {
+      method: 'POST', body: { downloadLibraryId: downloadPreset.id, useTaskNameFolder: true, downloadFolder: '  ', entries: seasonEntries },
+    });
+    assert.deepStrictEqual(taskFolders.map((item) => item.savePath), ['Release S2', 'Release S3'].map((name) => path.join(downloadRoot, name)));
     const { entries: extraPaths } = await api('/api/extras/preview-paths', {
       method: 'POST', body: { ...pathSettings, downloadLibraryId: downloadPreset.id, savePath: '', entries: seasonEntries },
     });

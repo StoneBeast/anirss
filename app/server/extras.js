@@ -70,6 +70,7 @@ function torrentFileName(value) {
 function downloadOptions(src) {
   return {
     expandDownloadName: src.expandDownloadName === true,
+    useTaskNameFolder: src.useTaskNameFolder === true,
     savePath: String(src.savePath || '').trim(),
     downloadLibraryId: String(src.downloadLibraryId || ''),
     libraryId: String(src.libraryId || ''),
@@ -588,14 +589,17 @@ class ExtrasService {
     let savePath = '';
     if (!payload.qbDefaultPath) {
       let directory = payload.downloadLibraryId ? (0, library_paths_1.getLibrary)(this.data.paths, payload.downloadLibraryId).root : payload.savePath;
+      let expandedName = false;
       if (!payload.downloadLibraryId && payload.expandDownloadName) {
         directory = directory.replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => {
+          expandedName = true;
           const part = sanitizeShareName(name);
           if (!part) {throw badRequest('请填写有效的补番任务名称');}
           return part;
         });
       }
-      savePath = (0, library_paths_1.resolveExtraDownloadDirectory)(directory, downloadFolder);
+      const fallback = payload.useTaskNameFolder && directory && !expandedName ? name : '';
+      savePath = (0, library_paths_1.resolveExtraDownloadDirectory)(directory, downloadFolder || fallback);
     }
     return { libraryId: library?.id || '', season, dest, destResolved, layout, savePath };
   }

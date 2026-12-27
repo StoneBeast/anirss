@@ -44,6 +44,7 @@ const hardlinkFields = { mode: string('mirror 为镜像模式，否则 season'),
   excludeDirs: string(), excludeTags: string(), includeFonts: truthy('是否包含字体'), stripRoot: truthy('是否剥离根目录'),
   renamePattern: string('必须包含 episode 或 episode2 模板变量'), defaultDest: string('默认绝对目录，空值解除') };
 const extraOptions = {
+  useTaskNameFolder: boolean('下载子目录留空时使用任务名称，已展开名称模板时不重复追加'),
   expandDownloadName: boolean('仅布尔 true 开启'), savePath: string(), downloadLibraryId: string(),
   libraryId: string(), seriesName: string(), downloadFolder: string(), qbDefaultPath: boolean('仅布尔 true 开启'),
   category: string(), tags: string(), paused: truthy('下载器任务暂停'), hardlinkDest: string(),

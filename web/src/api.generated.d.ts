@@ -1,5 +1,5 @@
 // 由 npm run generate:api 生成，请勿手改。
-// OpenAPI SHA-256: 9c1cbd11d6097ad1f45e7b8229d0b1fe958ddfb71f97fe9dbc666e48b47a9009
+// OpenAPI SHA-256: 675f31c72d938856cb635e2e0d6a64a782302c0104ecacb4dbdb5706aebe643b
 export interface paths {
     "/api/auth/bypass": {
         parameters: {
@@ -2751,6 +2751,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description 下载子目录留空时使用任务名称，已展开名称模板时不重复追加 */
+                        useTaskNameFolder?: boolean;
                         /** @description 仅布尔 true 开启 */
                         expandDownloadName?: boolean;
                         savePath?: string;
@@ -2957,6 +2959,8 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
+                        /** @description 下载子目录留空时使用任务名称，已展开名称模板时不重复追加 */
+                        useTaskNameFolder?: boolean;
                         /** @description 仅布尔 true 开启 */
                         expandDownloadName?: boolean;
                         savePath?: string;
@@ -3242,6 +3246,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description 下载子目录留空时使用任务名称，已展开名称模板时不重复追加 */
+                        useTaskNameFolder?: boolean;
                         /** @description 仅布尔 true 开启 */
                         expandDownloadName?: boolean;
                         savePath?: string;
@@ -4952,6 +4958,8 @@ export interface paths {
                         })[];
                         /** @description 持久化补番记录；导入后按便携记录清理运行状态 */
                         extras?: ({
+                            /** @description 下载子目录留空时使用任务名称，已展开名称模板时不重复追加 */
+                            useTaskNameFolder?: boolean;
                             /** @description 仅布尔 true 开启 */
                             expandDownloadName?: boolean;
                             savePath?: string;
@@ -5107,6 +5115,8 @@ export interface paths {
                             })[];
                             /** @description 持久化补番记录；导入后按便携记录清理运行状态 */
                             extras?: ({
+                                /** @description 下载子目录留空时使用任务名称，已展开名称模板时不重复追加 */
+                                useTaskNameFolder?: boolean;
                                 /** @description 仅布尔 true 开启 */
                                 expandDownloadName?: boolean;
                                 savePath?: string;
