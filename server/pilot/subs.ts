@@ -1,7 +1,7 @@
 import { checkAllResponse, okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
-import { Type } from 'typebox';
+import { Type, type Static } from 'typebox';
 import { feedItems, sendPreviewError, type PreviewResult } from './preview';
 
 const cacheFields = { at: Type.Number(), feedTitle: Type.String(), items: feedItems };
@@ -16,11 +16,13 @@ const skippedItem = Type.Object({
 type JsonObject = Record<string, unknown>;
 type SubParams = { id: string };
 type SubRef = { id: string; enabled?: boolean };
-interface CheckResult {
-  subId: string; feedTitle: string; at: number; total: number; newCount: number;
-  matchedCount: number; skippedCount: number; downloaded: number; duplicates: number;
-  failed: number; seedOnly: boolean; durationMs: number; truncated: boolean; items: readonly unknown[];
-}
+const checkResult = Type.Object({
+  subId: Type.String(), feedTitle: Type.String(), at: Type.Number(), total: Type.Integer(), newCount: Type.Integer(),
+  matchedCount: Type.Integer(), skippedCount: Type.Integer(), downloaded: Type.Integer(), duplicates: Type.Integer(),
+  failed: Type.Integer(), seedOnly: Type.Boolean(), durationMs: Type.Number(), truncated: Type.Boolean(), items: feedItems,
+});
+type CheckResult = Static<typeof checkResult>;
+const checked = { response: { 200: checkResult } };
 interface PublicSub {
   id: string; name: string; enabled: boolean; seenCount: number; now: number;
 }
@@ -67,6 +69,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       pending.set(request, context.findSub(request.params.id));
     };
     writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/check', {
+      schema: checked,
       onRequest: loadSub,
     }, async (request) => {
       const { download, includeExisting } = request.body ?? {};
@@ -115,7 +118,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
         return sendPreviewError(error, reply, context.logSubPreviewFailure);
       }
     });
-    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/download-existing', async ({ params }) => {
+    withoutBody.post<{ Params: SubParams }>('/api/subs/:id/download-existing', { schema: checked }, async ({ params }) => {
       context.findSub(params.id);
       return context.downloadExisting(params.id);
     });

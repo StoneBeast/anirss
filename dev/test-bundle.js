@@ -388,6 +388,11 @@ async function verifyListeners(context, headers, csrfToken, password) {
   const retried = [];
   let clearCalls = 0;
   let checkAllCalls = 0;
+  const checkOptions = [];
+  const checkResult = {
+    feedTitle: 'Demo', at: 1, total: 4, newCount: 3, matchedCount: 4, skippedCount: 1,
+    downloaded: 2, duplicates: 1, failed: 0, seedOnly: false, durationMs: 9, truncated: true, items: sampleFeedItems(),
+  };
   const subPreviewErrors = [];
   const cacheReads = [];
   const populated = { cached: true, at: 1, feedTitle: 'Demo', items: sampleFeedItems(), total: 2, truncated: true };
@@ -427,7 +432,8 @@ async function verifyListeners(context, headers, csrfToken, password) {
     },
     async checkSub(sub, options) {
       if (sub.id === 'failed') throw Object.assign(new Error('internal detail'), { status: 502, code: 'QB_UNAVAILABLE' });
-      return { subId: sub.id, ...options };
+      checkOptions.push(options);
+      return { subId: sub.id, ...checkResult };
     },
     async previewSub(id) {
       if (id === 'html') throw Object.assign(new Error('不是 RSS'), { status: 502, code: 'NOT_A_FEED' });
@@ -451,7 +457,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     },
     async downloadExisting(id) {
       if (id === 'busy') throw Object.assign(new Error('检查中'), { status: 409, code: 'ALREADY_CHECKING' });
-      return { subId: id, downloaded: 2, duplicates: 1, failed: 0 };
+      return { subId: id, ...checkResult };
     },
     resetSub(id) { return { id, seenCount: 0, clearedRecords: 2 }; },
     toggleSub(id, enabled) { return { id, enabled }; },
@@ -703,7 +709,8 @@ async function verifyListeners(context, headers, csrfToken, password) {
       const response = await check('a%252Fb%3F', body);
       assert.strictEqual(response.status, 200);
       checkHeaders(response);
-      assert.deepStrictEqual(await response.json(), { subId: 'a%2Fb?', download, includeExisting });
+      assert.deepStrictEqual(await response.json(), { subId: 'a%2Fb?', ...checkResult });
+      assert.deepStrictEqual(checkOptions.splice(0), [{ download, includeExisting }]);
     }
     const unavailable = await check('failed', '{}');
     assert.strictEqual(unavailable.status, 502);
@@ -904,7 +911,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     const submitted = await existing('a%252Fb%3F');
     assert.strictEqual(submitted.status, 200);
     checkHeaders(submitted);
-    assert.deepStrictEqual(await submitted.json(), { subId: 'a%2Fb?', downloaded: 2, duplicates: 1, failed: 0 });
+    assert.deepStrictEqual(await submitted.json(), { subId: 'a%2Fb?', ...checkResult });
     const reset = (id) => fetch(`${write.Origin}/gateway/api/subs/${id}/reset`, {
       method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
     });
