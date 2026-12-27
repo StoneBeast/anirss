@@ -636,6 +636,39 @@ async function steadyIdleBaseline() {
   console.log(JSON.stringify({ steadyIdle: { seconds: Number(idleSeconds), samples, medians, startupDeltaMiB: round(medians.next.startupMedianMiB - medians.legacy.startupMedianMiB), settledDeltaMiB: round(medians.next.settledMedianMiB - medians.legacy.settledMedianMiB) } }));
 }
 
+function fourRoundMedian(values) {
+  assert.equal(values.length, 4);
+  const sorted = [...values].sort((a, b) => a - b);
+  return round((sorted[1] + sorted[2]) / 2);
+}
+
+// Give each status its own fresh process. A preceding 200 burst would warm the
+// 304 path. Only authenticate and seed the cache once before the measured wave.
+async function firstBurstBaseline() {
+  for (const conditional of [false, true]) {
+    const status = conditional ? 304 : 200;
+    const samples = { legacy: [], next: [] };
+    for (let i = 0; i < 4; i++) {
+      const order = i % 2 ? ['next', 'legacy'] : ['legacy', 'next'];
+      for (const label of order) {
+        const run = await service(label, `burst-${status}-${i}`, async ({ client }) => {
+          await client.ensureAuthenticated(credentials);
+          const seed = await pollState(client);
+          assert.equal(seed.status, 200);
+          assert(seed.etag);
+          return summary(await fixedLoad(client, seed.etag, conditional, 500));
+        });
+        samples[label].push(run.p95Ms);
+        console.log(JSON.stringify({ firstBurstRound: i + 1, status, label, ...run }));
+      }
+    }
+    const legacy = fourRoundMedian(samples.legacy);
+    const next = fourRoundMedian(samples.next);
+    console.log(JSON.stringify({ firstBurst: status, samples, p95MedianMs: { legacy, next },
+      deltaMs: round(next - legacy), deltaPercent: round((next / legacy - 1) * 100) }));
+  }
+}
+
 // Warm both actual processes equally, then alternate four burst rounds on the same host.
 // Only one process receives the measured traffic at a time. Keep-alive, same data and
 // concurrency are retained; reverse both version and 200/304 order every second round.
@@ -673,13 +706,9 @@ async function warmedLatencyBaseline() {
       }
     });
   });
-  const median = (values) => {
-    const sorted = [...values].sort((a, b) => a - b);
-    return round((sorted[1] + sorted[2]) / 2);
-  };
   const medians = Object.fromEntries(Object.entries(results).map(([label, runs]) => [label, {
-    fullP95Ms: median(runs.map((run) => run.full.p95Ms)),
-    conditionalP95Ms: median(runs.map((run) => run.notModified.p95Ms)),
+    fullP95Ms: fourRoundMedian(runs.map((run) => run.full.p95Ms)),
+    conditionalP95Ms: fourRoundMedian(runs.map((run) => run.notModified.p95Ms)),
   }]));
   console.log(JSON.stringify({ warmedLatency: { rounds: results, medians,
     fullDeltaMs: round(medians.next.fullP95Ms - medians.legacy.fullP95Ms),
@@ -690,7 +719,7 @@ async function warmedLatencyBaseline() {
 }
 
 async function main() {
-  assert(root && ['contract', 'performance', 'idle', 'latency', 'all'].includes(mode));
+  assert(root && ['contract', 'performance', 'idle', 'burst', 'latency', 'all'].includes(mode));
   if (mode === 'contract' || mode === 'all') {
     const spec = __dirname === root ? require('./openapi.json') : await require('./openapi').openapi();
     allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
@@ -703,6 +732,7 @@ async function main() {
   }
   if (mode === 'performance' || mode === 'all') await performanceBaseline();
   if (mode === 'idle') await steadyIdleBaseline();
+  if (mode === 'burst') await firstBurstBaseline();
   if (mode === 'latency') await warmedLatencyBaseline();
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

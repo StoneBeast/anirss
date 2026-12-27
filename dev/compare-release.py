@@ -28,7 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("next_fpk", type=Path)
     parser.add_argument("--legacy-ref", default="v1.16.2")
-    parser.add_argument("--mode", choices=("contract", "performance", "idle", "latency", "rollback", "all"), default="all")
+    parser.add_argument("--mode", choices=("contract", "performance", "idle", "burst", "latency", "rollback", "all"), default="all")
     parser.add_argument("--soak-seconds", type=int, default=120)
     parser.add_argument("--idle-seconds", type=int, default=30)
     parser.add_argument("--idle-samples", type=int, default=3)
