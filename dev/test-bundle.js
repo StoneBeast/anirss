@@ -1318,6 +1318,13 @@ async function verifySessions() {
     extras: [{ id: 'x', name: 'Test', source: 'magnet' }],
   });
   const backup = JSON.parse(JSON.stringify(isolated.exportConfig()));
+  // 历史配置的对象检查也接受数组，导入备份则会剥离补番的 qB 快照。
+  const historical = isolated.store.normalize({
+    ...isolated.data, qb: { ...isolated.data.qb, lastTest: [] },
+    extras: [{ ...isolated.data.extras[0], qb: [] }],
+  });
+  assert.deepEqual(historical.qb.lastTest, []);
+  assert.deepEqual(historical.extras[0].qb, []);
   const mediaReads = [];
   const mediaRow = { source: 'a', target: 'b', reason: '', status: 'ready' };
   const toolReport = (apply) => ({
@@ -1333,7 +1340,7 @@ async function verifySessions() {
   const hardlinkSaves = [];
   const magnets = [];
   const torrents = [];
-  const extras = [sampleExtra('x')];
+  const extras = [{ ...sampleExtra('x'), qb: historical.extras[0].qb }];
   let extraReads = 0;
   let refreshes = 0;
   const previewResult = {
@@ -1683,6 +1690,9 @@ async function verifySessions() {
     const hit = await state(conditional);
     assert.strictEqual(hit.status, 304);
     const snapshot = JSON.parse(JSON.stringify(isolated.state()));
+    assert.deepEqual(JSON.parse(serializers.get('/api/state')(snapshot)), snapshot);
+    snapshot.qb.lastTest = historical.qb.lastTest;
+    snapshot.extras[0].qb = historical.extras[0].qb;
     assert.deepEqual(JSON.parse(serializers.get('/api/state')(snapshot)), snapshot);
     assert.strictEqual(hit.headers.get('etag'), '"rev-1"');
     assert.strictEqual(hit.headers.get('vary'), 'Accept-Encoding');

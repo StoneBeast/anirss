@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import type { ParsedUrlQuery } from 'node:querystring';
-import { deleteExtraResponse, removeSubtitlesResponse } from './responses';
+import { deleteExtraResponse, qbSnapshot, removeSubtitlesResponse } from './responses';
 
 type Body = Record<string, unknown>;
 type ExtraParams = { id: string };
@@ -39,7 +39,7 @@ export const publicExtra = Type.Object({
   error: Type.String(), episode: Type.Union([Type.Number(), Type.Null()]), episodeLabel: Type.String(),
   episodeKind: Type.String(), libraryId: Type.String(), seriesName: Type.String(),
   subs: Type.Array(Type.Object({ name: Type.String(), label: Type.String(), size: Type.Number(), at: Type.Number() })),
-  qb: Type.Union([Type.Object({}, { additionalProperties: true }), Type.Null()]),
+  qb: qbSnapshot,
   hardlink: Type.Union([Type.Object({
     dest: Type.String(), destResolved: Type.String(), enabled: Type.Boolean(), done: Type.Boolean(),
     rename: Type.Boolean(), offset: Type.Number(), subOffset: Type.Union([Type.Number(), Type.Null()]),

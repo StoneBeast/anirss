@@ -1,4 +1,5 @@
 import { Type } from 'typebox';
+import { qbSnapshot } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 
@@ -8,7 +9,7 @@ export interface QbQueries {
   readJson(stream: Readable): Promise<JsonObject>;
   saveQb(input: JsonObject): {
     baseUrl: string; username: string; hasPassword: boolean; skipTlsVerify: boolean;
-    verifiedAt: number; lastTest: JsonObject | null; passwordCleared: boolean;
+    verifiedAt: number; lastTest: JsonObject | unknown[] | null; passwordCleared: boolean;
   };
   testQb(input: JsonObject): Promise<{
     ok: true; version: string; webapi: string; defaultSavePath: string; baseUrl: string;
@@ -23,7 +24,7 @@ const connectionErrors = new Set([
 
 export const publicQb = Type.Object({
   baseUrl: Type.String(), username: Type.String(), hasPassword: Type.Boolean(), skipTlsVerify: Type.Boolean(),
-  verifiedAt: Type.Number(), lastTest: Type.Union([Type.Object({}, { additionalProperties: true }), Type.Null()]),
+  verifiedAt: Type.Number(), lastTest: qbSnapshot,
 });
 const savedQb = Type.Object({
   ok: Type.Literal(true), qb: Type.Object({ ...publicQb.properties, passwordCleared: Type.Boolean() }),
