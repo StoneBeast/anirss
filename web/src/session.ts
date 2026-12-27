@@ -6,6 +6,11 @@ import { ref, watch } from 'vue'
 // 只取成功 JSON 正文，保留页面独有的匿名、加载和错误状态。
 type Success<T extends { responses: object }> = T['responses'][keyof T['responses'] & (200 | 201 | 202)]
 type Json<T extends { responses: object }> = Success<T> extends { content: { 'application/json': infer Body } } ? Body : never
+// 对互斥响应分支，允许页面直接读取不存在的属性（其类型为 undefined）。
+type UnionKeys<T> = T extends T ? keyof T : never
+type WithAbsentKeys<T, Keys extends PropertyKey = UnionKeys<T>> = T extends T
+  ? T & Partial<Record<Exclude<Keys, keyof T>, never>>
+  : never
 type AuthStatus = Json<paths['/api/auth/status']['get']>
 export type AuthSecurity = Json<paths['/api/auth/security']['get']>['security']
 export interface Auth {
@@ -149,22 +154,12 @@ export interface ExtraItem {
   qb?: ExtraQbInfo | null
   hardlink?: ExtraHardlink | null
 }
-export interface QbLiveTorrent {
-  name: string
-  progress?: number
-  dlspeed?: number
-  upspeed?: number
-  state?: string
-}
-export type QbLiveStatus =
-  | { ok: true; at?: number; version: string; webapi?: string; dlSpeed?: number; upSpeed?: number; active?: QbLiveTorrent[] }
-  | { ok: false; at?: number; error: string }
-export interface ExtraPreviewEntry {
-  name: string
-  savePath?: string
-  destResolved?: string
-  error?: string
-}
+export type QbLiveStatus = Json<paths['/api/qb/status']['get']>
+export type QbLiveTorrent = Extract<QbLiveStatus, { ok: true }>['active'][number]
+type ExtraPreviewResponse = Json<paths['/api/extras/preview-paths']['post']>
+export type ExtraPreviewEntry = WithAbsentKeys<ExtraPreviewResponse['entries'][number]>
+type ResolvedLibrary = Json<paths['/api/media-library/resolve']['post']>
+export type LibraryResolution = Omit<ResolvedLibrary, 'import'> & { import: WithAbsentKeys<ResolvedLibrary['import']> }
 export interface Snapshot {
   app: { name: string; version: string; startedAt?: number; serverTime?: number; dataDir?: string; revision?: number }
   proxy: ProxyConfig
@@ -556,7 +551,7 @@ export const useSession = defineStore('session', () => {
     }
   }
   function resolveLibrary(context: { libraryId: string; seriesName?: string; name: string; season: number | '' | string }, signal?: AbortSignal) {
-    return request<{ root?: string; import: { path?: string; folders?: string[]; error?: string } }>('media-library/resolve', context, 'POST', signal)
+    return request<LibraryResolution>('media-library/resolve', context, 'POST', signal)
   }
   function browseDirectories(path: string, signal?: AbortSignal) {
     return request<Json<paths['/api/media-library/directories']['post']>>('media-library/directories', { path }, 'POST', signal)
@@ -714,7 +709,7 @@ export const useSession = defineStore('session', () => {
     try { await qbStatus(signal, force) } catch { /* 状态已由 qbStatus 更新 */ }
   }
   function previewExtraPaths(body: object, signal?: AbortSignal) {
-    return request<{ entries: ExtraPreviewEntry[] }>('extras/preview-paths', body, 'POST', signal)
+    return request<Omit<ExtraPreviewResponse, 'entries'> & { entries: ExtraPreviewEntry[] }>('extras/preview-paths', body, 'POST', signal)
   }
   function submitExtraItem(isFile: boolean, body: object) {
     return request<{ ok: boolean; extra: ExtraItem }>(isFile ? 'extras/upload' : 'extras', body)
@@ -877,75 +872,18 @@ export interface SubDraft {
   tags: string
   customName: boolean
 }
-export interface MediaIntakeRow {
-  source: string
-  target: string
-  kind: 'video' | 'sub' | 'font'
-  status: 'ready' | 'linked' | 'existing' | 'conflict' | 'blocked' | 'failed'
-  reason?: string
-}
-export interface MediaIntakeReport {
-  source: string
-  library: string
-  seriesFolder: string
-  seasonFolder: string
-  folders: string[]
-  destRoot: string
-  scanned: number
-  skipped: number
-  unmatchedSubtitles: number
-  rows: MediaIntakeRow[]
-  token?: string
-}
-export interface MediaToolRow {
-  source: string
-  target?: string
-  status: 'ready' | 'done' | 'skipped' | 'conflict' | 'failed'
-  reason?: string
-}
-export interface MediaToolReport {
-  directory: string
-  rows: MediaToolRow[]
-  token?: string
-}
+// 应用结果没有预览令牌；保留页面以 token 判断能否执行的状态。
+type WithoutToken<T> = T & { token?: never }
+export type MediaIntakeReport =
+  | Json<paths['/api/media-library/preview']['post']>
+  | WithoutToken<Json<paths['/api/media-library/apply']['post']>>
+export type MediaIntakeRow = MediaIntakeReport['rows'][number]
+export type MediaToolReport =
+  | Json<paths['/api/media-library/subtitles/preview' | '/api/media-library/rename/preview']['post']>
+  | WithoutToken<Json<paths['/api/media-library/subtitles/apply' | '/api/media-library/rename/apply']['post']>>
+export type MediaToolRow = MediaToolReport['rows'][number]
 export type PathInput = { name: string; root: string; layout: string }
 export type LibraryPath = Partial<PathInput> & { id: string; name: string; path?: string; isDefault?: boolean }
-export interface SearchSubgroup {
-  id: string
-  name: string
-  episodeCount?: number
-  episodeText?: string
-  matched?: number
-  countSource?: string
-  batch?: boolean
-  sizeMin?: number
-  sizeMax?: number
-  batchSize?: number
-  batchLabel?: string
-  sampleTitle?: string
-  rssUrl?: string
-}
-export interface SearchShow {
-  bangumiId: string
-  cover?: string
-  homeUrl?: string
-  title: string
-  airWeekday?: string
-  episodes?: string
-  episodeTotal?: number
-  matched?: number
-  hitCount?: number
-  fromWorks?: boolean
-  subgroups: SearchSubgroup[]
-}
-export interface SearchResponse {
-  query: string
-  baseId: string
-  baseName?: string
-  totalEpisodes: number
-  partial?: boolean
-  homePending?: boolean
-  enriched?: boolean
-  pending?: boolean
-  results: SearchShow[]
-}
+export type SearchResponse = Json<paths['/api/search']['get']>
+export type SearchShow = SearchResponse['results'][number]
+export type SearchSubgroup = SearchShow['subgroups'][number]
