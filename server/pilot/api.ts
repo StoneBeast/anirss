@@ -45,6 +45,13 @@ interface Host {
   idRoutes: Set<string>;
 }
 
+// 历史配置中的日志不会被 Store 重写，非标准条目仍按原值返回。
+const logs = Type.Array(Type.Union([
+  Type.Object({ at: Type.Number(), level: Type.String(), msg: Type.String() }, { additionalProperties: true }),
+  Type.Unknown(),
+]));
+const logPage = Type.Object({ logs });
+
 export function createApp<C>(context: Context<C>, host?: Host) {
   const api = fastify({
     exposeHeadRoutes: false,
@@ -118,7 +125,7 @@ export function createApp<C>(context: Context<C>, host?: Host) {
     registerBackup(routes, context);
     registerExtras(routes, context);
     registerMedia(routes, context);
-    routes.get('/api/logs', async () => ({ logs: context.readLogs().slice(0, 200) }));
+    routes.get('/api/logs', { schema: { response: { 200: logPage } } }, async () => ({ logs: context.readLogs().slice(0, 200) }));
     registerBases(routes, context);
     registerPaths(routes, context);
     registerPreview(routes, context);

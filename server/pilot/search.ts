@@ -1,3 +1,4 @@
+import { Type } from 'typebox';
 import type { FastifyInstance } from 'fastify';
 import { errorStatus } from './errors';
 import type { ParsedUrlQuery } from 'node:querystring';
@@ -16,8 +17,29 @@ export interface SearchQueries {
   logSearchFailure(message: string): void;
 }
 
+const subgroup = Type.Object({
+  id: Type.String(), name: Type.String(), matched: Type.Integer(), sampleTitle: Type.String(),
+  episodeCount: Type.Integer(), episodeText: Type.String(), batch: Type.Boolean(), specials: Type.Integer(),
+  exact: Type.Boolean(), rssUrl: Type.String(), countSource: Type.Optional(Type.String()), rssItems: Type.Optional(Type.Integer()),
+  sizeMin: Type.Number(), sizeMax: Type.Number(), sizeCount: Type.Integer(),
+  batchSize: Type.Number(), batchLabel: Type.String(), batchCount: Type.Integer(),
+}, { additionalProperties: true });
+const result = Type.Object({
+  bangumiId: Type.String(), title: Type.String(), cover: Type.String(), homeUrl: Type.String(),
+  airWeekday: Type.String(), episodes: Type.String(), episodeTotal: Type.Number(), bgmUrl: Type.String(),
+  matched: Type.Integer(), hitCount: Type.Integer(), fromWorks: Type.Boolean(), order: Type.Number(),
+  subgroups: Type.Array(subgroup),
+}, { additionalProperties: true });
+const searchResponse = Type.Object({
+  ok: Type.Literal(true), query: Type.String(), baseId: Type.String(), baseName: Type.String(), searchedAt: Type.Number(),
+  phase: Type.Union([Type.Literal('core'), Type.Literal('full')]), partial: Type.Boolean(),
+  enriched: Type.Boolean(), pending: Type.Boolean(), homePending: Type.Optional(Type.Boolean()),
+  totalEpisodes: Type.Integer(), results: Type.Array(result),
+  timings: Type.Object({ total: Type.Number() }, { additionalProperties: true }),
+});
+
 export function registerSearch(routes: FastifyInstance, context: SearchQueries) {
-  routes.get<{ Querystring: ParsedUrlQuery }>('/api/search', async ({ query }, reply) => {
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/search', { schema: { response: { 200: searchResponse } } }, async ({ query }, reply) => {
     // 重复参数保留数组，由引擎统一处理关键词、上限和两阶段缓存。
     const { q, baseId, limit, phase } = query;
     try {

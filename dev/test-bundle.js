@@ -223,8 +223,19 @@ async function verify() {
   };
   const searches = [];
   const searchFailures = [];
-  const partial = { query: '测试', baseId: 'a', phase: 'core', partial: true, totalEpisodes: 0, results: [] };
-  const logs = Array.from({ length: 230 }, (_, i) => ({ message: String(i) }));
+  const { buildSearchGroup } = require('./server/search-groups');
+  const { result: group } = buildSearchGroup({
+    bangumiId: '1', title: 'Demo', cover: '', homeUrl: 'https://example.invalid/1', hitCount: 1,
+    subgroups: new Map([['2', { id: '2', name: 'Test', hitCount: 1, sampleTitle: 'Demo 01' }]]),
+  }, null, { url: 'https://example.invalid' });
+  const partial = {
+    query: '测试', baseId: 'a', baseName: 'Demo', searchedAt: 1, phase: 'core', partial: true, totalEpisodes: 1,
+    results: [group], enriched: false, pending: true, homePending: true, timings: { total: 2, homeIncomplete: true },
+  };
+  const full = { ...partial, phase: 'full', enriched: true, pending: false, partial: false };
+  delete full.homePending;
+  const logs = Array.from({ length: 230 }, (_, i) => ({ at: i, level: 'info', msg: String(i) }));
+  logs.splice(1, 3, { message: 'legacy' }, 'old', null);
   const api = createApp({
     app: 'anirss-next', version: 'test', socket: false, port: 0,
     resolveContext: (req) => req.url,
@@ -250,7 +261,7 @@ async function verify() {
     async searchBangumi(input) {
       searches.push(input);
       if (failure) throw failure;
-      return partial;
+      return input.phase === 'full' ? full : partial;
     },
     logSearchFailure: (message) => searchFailures.push(message),
     readDownloads(limit) {
@@ -337,6 +348,8 @@ async function verify() {
     assert.strictEqual(search.status, 200);
     assert.deepStrictEqual(await search.json(), { ok: true, ...partial });
     assert.deepStrictEqual(searches, [{ q: ['测试', 'b'], baseId: 'a', limit: ['2', '3'], phase: 'core' }]);
+    const complete = await fetch(`${base}/api/search?q=测试&phase=full`);
+    assert.deepEqual(await complete.json(), { ok: true, ...full });
     for (const [status, code] of [[504, 'SEARCH_TIMEOUT'], [502, 'SEARCH_FAILED'], [502, 'NOT_A_FEED'], [502, 'NETWORK']]) {
       failure = Object.assign(new Error(code), { status, code });
       const result = await fetch(`${base}/api/search`);

@@ -1,3 +1,4 @@
+import { Type } from 'typebox';
 import type { FastifyInstance } from 'fastify';
 
 export interface UpdateQueries {
@@ -5,12 +6,21 @@ export interface UpdateQueries {
   logUpdateFailure(message: string): void;
 }
 
+const release = Type.Object({
+  latestVersion: Type.String(), updateAvailable: Type.Boolean(), releaseUrl: Type.String(),
+});
+
 export function registerUpdates(routes: FastifyInstance, context: UpdateQueries) {
   routes.register(async (updates) => {
     // 旧接口只触发检查，不读取请求体。该规则仅作用于这个子插件。
     updates.removeAllContentTypeParsers();
     updates.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    updates.post('/api/updates/check', async (_request, reply) => {
+    updates.post('/api/updates/check', {
+      schema: { response: {
+        200: release,
+        502: Type.Object({ error: Type.String(), code: Type.String() }, { additionalProperties: true }),
+      } },
+    }, async (_request, reply) => {
       try {
         return await context.checkForUpdates();
       } catch (error) {
