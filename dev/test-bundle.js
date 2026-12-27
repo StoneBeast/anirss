@@ -363,6 +363,15 @@ async function verify() {
   }
 }
 
+function sampleFeedItems() {
+  const { Engine } = require('./server/engine');
+  const { parseFeed } = require('./server/rss');
+  const { items } = parseFeed('<rss><channel><title>Demo</title><item><title>Demo - 01</title>' +
+    '<link>https://example.invalid/1</link></item></channel></rss>', 'https://example.invalid/feed');
+  assert.equal(items.length, 1);
+  return Engine.prototype.annotateItems(items, { include: [], exclude: [] }, null, null);
+}
+
 async function verifyListeners(context, headers, csrfToken, password) {
   const http = require('node:http');
   const { once } = require('node:events');
@@ -381,6 +390,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
   let checkAllCalls = 0;
   const subPreviewErrors = [];
   const cacheReads = [];
+  const populated = { cached: true, at: 1, feedTitle: 'Demo', items: sampleFeedItems(), total: 2, truncated: true };
   const subPreview = { total: 2, matched: 1, newCount: 1, truncated: false, items: [{ matched: true }, { matched: false }] };
   const dispatcher = await createDispatcher({
     ...context,
@@ -428,6 +438,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     getCachedItems(id) {
       cacheReads.push(id);
       this.findSub(id);
+      if (id === 'populated') return populated;
       return { cached: false, at: 0, feedTitle: '', items: [] };
     },
     async downloadFromSub(id, key, options) {
@@ -806,6 +817,9 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual(emptyCache.status, 200);
     assert.deepStrictEqual(await emptyCache.json(), { cached: false, at: 0, feedTitle: '', items: [] });
     assert.deepStrictEqual(cacheReads, ['a%2Fb?']);
+    const hit = await fetch(`${write.Origin}/api/subs/populated/items`, { headers });
+    assert.equal(hit.status, 200);
+    assert.deepEqual(await hit.json(), populated);
     const missingCache = await fetch(`${subsUrl}/missing/items`, { headers });
     assert.strictEqual(missingCache.status, 404);
     assert.strictEqual((await missingCache.json()).code, 'SUB_NOT_FOUND');
@@ -1171,7 +1185,7 @@ async function verifySessions() {
   let extraReads = 0;
   let refreshes = 0;
   const previewResult = {
-    url: 'https://example.invalid/feed', feedTitle: 'Demo', fetchedAt: 1, total: 0, matched: 0, truncated: false, items: [],
+    url: 'https://example.invalid/feed', feedTitle: 'Demo', fetchedAt: 1, total: 1, matched: 1, truncated: false, items: sampleFeedItems(),
   };
   const defaults = [];
   const saves = [];
@@ -1264,6 +1278,8 @@ async function verifySessions() {
       presets.push(input);
       return { ...input, id: 'p_1', isDefault: false, createdAt: 1 };
     },
+    guessEpisode: require('./server/engine').Engine.prototype.guessEpisodeTool,
+    async resolveName({ url, meta }) { return { url, name: 'Demo', feedTitle: 'Demo', meta }; },
     async previewInput(input) {
       previews.push(input);
       if (input.html) return require('./server/rss').parseFeed(input.html, previewResult.url);
@@ -1386,6 +1402,19 @@ async function verifySessions() {
     const batch = { entries: [{ name: 'Demo', season: 2 }] };
     assert.deepStrictEqual(await (await plan(batch)).json(), { entries: [{ name: 'Demo', error: '路径无效' }] });
     assert.deepStrictEqual(extraInputs, [batch]);
+    const inspectFeed = (action, body) => fetch(`${base}/api/${action}`, {
+      method: 'POST', headers: validRefresh, body: JSON.stringify(body),
+    });
+    for (const meta of [null, { title: 'Demo', tags: ['test'], nested: { value: 0 } }]) {
+      const url = previewResult.url;
+      const resolved = await inspectFeed('resolve', { url, meta });
+      assert.equal(resolved.status, 200);
+      assert.deepEqual(await resolved.json(), { ok: true, url, name: 'Demo', feedTitle: 'Demo', meta });
+    }
+    const text = 'Demo - 01\nDemo\nDemo [01-12]';
+    const guesses = await inspectFeed('guess-episode', { text });
+    assert.equal(guesses.status, 200);
+    assert.deepEqual(await guesses.json(), { ok: true, ...context.guessEpisode(text) });
     const preview = await verifyWriteAccess(base, headers, record.csrfToken, previews, '/api/preview', 'POST');
     const filters = { baseId: 'b_1', path: 'feed', include: 'Demo', exclude: '', ignoreCase: false };
     const previewed = await preview(filters);

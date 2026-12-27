@@ -1,7 +1,17 @@
 import { checkAllResponse, okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
-import { sendPreviewError, type PreviewResult } from './preview';
+import { Type } from 'typebox';
+import { feedItems, sendPreviewError, type PreviewResult } from './preview';
+
+const cacheFields = { at: Type.Number(), feedTitle: Type.String(), items: feedItems };
+const cachedItems = Type.Union([
+  Type.Object({ cached: Type.Literal(false), ...cacheFields }),
+  Type.Object({ cached: Type.Literal(true), ...cacheFields, total: Type.Integer(), truncated: Type.Boolean() }),
+]);
+const skippedItem = Type.Object({
+  item: Type.Object({ key: Type.String(), skipped: Type.Boolean(), seen: Type.Boolean() }),
+});
 
 type JsonObject = Record<string, unknown>;
 type SubParams = { id: string };
@@ -41,7 +51,9 @@ export interface SubQueries {
 
 export function registerSubs(routes: FastifyInstance, context: SubQueries) {
   routes.get('/api/subs', async () => ({ subs: context.readPublicSubs() }));
-  routes.get<{ Params: SubParams }>('/api/subs/:id/items', async ({ params }) => context.getCachedItems(params.id));
+  routes.get<{ Params: SubParams }>('/api/subs/:id/items', {
+    schema: { response: { 200: cachedItems } },
+  }, async ({ params }) => context.getCachedItems(params.id));
   routes.register(async (writes) => {
     writes.removeAllContentTypeParsers();
     writes.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
@@ -64,6 +76,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       });
     });
     writes.put<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/skip-item', {
+      schema: { response: { 200: skippedItem } },
       onRequest: loadSub,
     }, async (request) => {
       const { key, skipped } = request.body ?? {};
