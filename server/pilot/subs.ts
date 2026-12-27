@@ -2,6 +2,7 @@ import { checkAllResponse, okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import { Type, type Static } from 'typebox';
+import { submission } from './downloads';
 import { feedItems, previewResult, sendPreviewError, type PreviewResult } from './preview';
 
 const cacheFields = { at: Type.Number(), feedTitle: Type.String(), items: feedItems };
@@ -116,6 +117,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       return { ok: true, sub: context.toggleSub(request.params.id, enabled) };
     });
     writes.post<{ Params: SubParams; Body: JsonObject }>('/api/subs/:id/download', {
+      schema: { response: { 200: submission } },
       onRequest: async (request) => { context.findSub(request.params.id); },
     }, async (request) => {
       const { key, force } = request.body ?? {};

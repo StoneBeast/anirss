@@ -210,6 +210,10 @@ async function verify() {
   let reads = 0;
   let failure;
   const limits = [];
+  const history = [{
+    id: 'd', status: 'ok', dedupe: false, title: '测试', episode: null, episodeLabel: '', episodeKind: '',
+    subName: 'Demo', extension: { count: 0 },
+  }];
   const forces = [];
   let connected = false;
   const live = {
@@ -251,7 +255,7 @@ async function verify() {
     logSearchFailure: (message) => searchFailures.push(message),
     readDownloads(limit) {
       limits.push(limit);
-      return [{ title: '测试', episode: null }];
+      return history;
     },
     async qbStatus(force) {
       forces.push(force);
@@ -364,7 +368,7 @@ async function verify() {
       checkHeaders(response);
       assert.strictEqual(response.headers.get('vary'), 'Accept-Encoding');
       assert.strictEqual(response.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null);
-      assert.deepStrictEqual(await response.json(), { downloads: [{ title: '测试', episode: null }] });
+      assert.deepStrictEqual(await response.json(), { downloads: history });
     }
     assert.deepStrictEqual(limits, [200, 200, 1, 1000, 7, 200, 200]);
   } finally {
@@ -433,7 +437,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     async fetchImage(url) { pictures.push(url); return imageData; },
     allowRedownload(id) {
       if (id === 'missing') throw Object.assign(new Error('记录不存在'), { status: 404, code: 'DOWNLOAD_NOT_FOUND' });
-      return { ok: true, record: { id, dedupe: false } };
+      return { ok: true, record: { id, status: 'ok', dedupe: false } };
     },
     async retryDownload(id) {
       retried.push(id);
@@ -482,6 +486,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
       return { cached: false, at: 0, feedTitle: '', items: [] };
     },
     async downloadFromSub(id, key, options) {
+      if (key === 'duplicate' || key === 'failed') return { status: key, error: 'fixture' };
       return { subId: id, itemKey: key, force: options.force, status: 'ok', error: '' };
     },
     async refreshSubMeta(id, options) {
@@ -806,7 +811,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual((await absentDownload.json()).code, 'DOWNLOAD_NOT_FOUND');
     const allowed = await allow('a%252Fb%3F');
     assert.strictEqual(allowed.status, 200);
-    assert.deepStrictEqual(await allowed.json(), { ok: true, record: { id: 'a%2Fb?', dedupe: false } });
+    assert.deepStrictEqual(await allowed.json(), { ok: true, record: { id: 'a%2Fb?', status: 'ok', dedupe: false } });
     assert.deepStrictEqual(retried, []);
     const retry = (id) => fetch(`${write.Origin}/gateway/api/downloads/${id}/retry`, {
       method: 'POST', headers: { ...write, 'Content-Type': 'application/json' }, body: '{',
@@ -923,6 +928,11 @@ async function verifyListeners(context, headers, csrfToken, password) {
       assert.deepStrictEqual(await response.json(), {
         ok: true, record: { subId: 'a%2Fb?', itemKey: 'one', force: !!force, status: 'ok', error: '' },
       });
+    }
+    for (const status of ['duplicate', 'failed']) {
+      const outcome = await download('a', JSON.stringify({ key: status }));
+      assert.equal(outcome.status, 200);
+      assert.deepEqual(await outcome.json(), { ok: status === 'duplicate', record: { status, error: 'fixture' } });
     }
     const metaPath = '/api/subs/missing/meta';
     assert.strictEqual(await request(host, metaPath, 'POST', {}), 401);
