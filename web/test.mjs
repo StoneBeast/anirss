@@ -161,6 +161,10 @@ const rss = createServer(async (_req, res) => {
 rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
 const packaged = process.env.NEXT_PACKAGED_SERVER
+const stable = packaged && process.env.PACKAGE_ID === 'anirss'
+const identity = stable ? 'anirss' : 'anirss-next'
+const packageVersion = stable ? process.env.PACKAGE_VERSION : '2.0.0'
+if (stable) await writeFile(join(dir, 'config.json'), '{}', { flag:'wx' })
 const { port, origin, env } = await testServer()
 const backend = spawn(process.execPath, packaged
   ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
@@ -179,7 +183,7 @@ try {
   page = await browser.newPage({colorScheme:'light'})
   page.setDefaultTimeout(5000)
   const root = origin + '/'
-  const baseUrl = packaged ? root + 'app/anirss-next/' : server.resolvedUrls.local[0]
+  const baseUrl = packaged ? root + 'app/' + identity + '/' : server.resolvedUrls.local[0]
   async function checkFileAlignment(selector) {
     const field = page.locator(selector)
     await expect(field).toBeVisible()
@@ -202,7 +206,7 @@ try {
   if (packaged) {
     const health = await page.request.get(root + 'api/health')
     expect(health.status()).toBe(200)
-    expect(await health.json()).toMatchObject({ ok:true, app:'anirss-next', version:'2.0.0', port })
+    expect(await health.json()).toMatchObject({ ok:true, app:identity, version:packageVersion, port })
     const denied = await page.request.get(baseUrl + 'api/logs')
     expect(denied.status()).toBe(401)
     expect((await denied.json()).code).toBe('AUTH_SETUP_REQUIRED')
@@ -262,8 +266,8 @@ try {
   await expect(page.locator('.onboarding .card-title')).toHaveText('快速开始')
   if (packaged) {
     const cookies = await page.context().cookies()
-    expect(cookies.some(c => c.name === 'anirss_next_sid')).toBeTruthy()
-    expect(cookies.some(c => c.name === 'anirss_sid')).toBeFalsy()
+    expect(cookies.some(c => c.name === (stable ? 'anirss_sid' : 'anirss_next_sid'))).toBeTruthy()
+    expect(cookies.some(c => c.name === (stable ? 'anirss_next_sid' : 'anirss_sid'))).toBeFalsy()
   }
   const theme = page.locator('html')
   const before = await theme.getAttribute('data-theme')
@@ -959,7 +963,7 @@ try {
   await page.getByRole('navigation').getByRole('link', {name:'追番'}).click()
   await search.fill('Demo 更新')
   const state = async () => (await page.request.get(api + 'state')).json()
-  if (packaged) expect((await state()).app.version).toBe('2.0.0')
+  if (packaged) expect((await state()).app.version).toBe(packageVersion)
   const beforeReset = await state()
   const listed = await page.request.get(api + 'subs?limit=1')
   expect(listed.status()).toBe(200)

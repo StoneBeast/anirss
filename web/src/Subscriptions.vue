@@ -59,10 +59,11 @@ const props = defineProps<{ data: Snapshot }>()
 const query = ref('')
 const status = ref('all')
 const grid = ref(false)
-try { grid.value = localStorage.getItem('anirss-next.subview') === 'grid' } catch { /* 默认列表 */ }
+const subviewKey = import.meta.env.MODE === 'stable' ? 'anirss-subview' : 'anirss-next.subview'
+try { grid.value = localStorage.getItem(subviewKey) === 'grid' } catch { /* 默认列表 */ }
 function changeView(value: boolean) {
   grid.value = value
-  try { localStorage.setItem('anirss-next.subview', value ? 'grid' : 'list') } catch { /* 仅本次有效 */ }
+  try { localStorage.setItem(subviewKey, value ? 'grid' : 'list') } catch { /* 仅本次有效 */ }
 }
 const filters = computed(() => {
   const all = props.data.subs

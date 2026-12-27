@@ -4,7 +4,7 @@ import { onUnmounted, ref, watch } from 'vue'
 import { fmtBytes, icon } from '../../app/www/ui.mjs'
 import { useSession, type SearchResponse, type SearchShow, type SearchSubgroup, type Site, type SubPreset } from './session'
 
-const SEARCH_HISTORY_KEY = 'anirss-next.search-history'
+const SEARCH_HISTORY_KEY = import.meta.env.MODE === 'stable' ? 'anirss:search-history' : 'anirss-next.search-history'
 const SEARCH_HISTORY_MAX = 8
 
 const props = defineProps<{ sites: Site[] }>()

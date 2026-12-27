@@ -12,7 +12,8 @@ import { join, resolve } from 'node:path'
 import { expect, request } from '@playwright/test'
 
 const [previous, current, expectedVersion, mode] = process.argv.slice(2)
-const rollback = mode === '--rollback'
+const stable = mode === '--stable'
+const rollback = stable || mode === '--rollback'
 assert(!mode || rollback)
 assert(previous && current && expectedVersion)
 const root = await mkdtemp(join(tmpdir(), 'anirss-upgrade-'))
@@ -23,7 +24,7 @@ const rss = createServer((_, res) => {
 })
 const { host, origin, env } = await testServer()
 const credentials = { username: 'upgrade-admin', password: randomUUID() + 'Aa1!' }
-const client = await request.newContext({ baseURL: origin + (rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } })
+const client = await request.newContext({ baseURL: origin + (stable ? '/app/anirss/api/' : rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } })
 Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
 
 async function run(server, check) {
@@ -236,7 +237,10 @@ try {
     await cp(dir, env.ANIRSS_DATA, { recursive: true })
   }
   await run(current, async () => {
-    if (rollback) {
+    if (stable) {
+      assert.equal(previousVersion, '1.16.2')
+      assert.equal((await api('auth/status')).authenticated, true)
+    } else if (rollback) {
       assert.equal((await api('auth/status')).authenticated, false)
       await api('auth/login', credentials)
     }

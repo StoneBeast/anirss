@@ -75,6 +75,8 @@ def stage_runtime(root):
 
 def stage(root, package_version):
     stage_runtime(root)
+    if "<title>AniRSS Next</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
+        raise ValueError("Run npm run build:next first")
     for key, value in {
         "appname": APP, "display_name": TITLE, "version": package_version,
         "desktop_applaunchname": APP + ".main", "service_port": PORT,
@@ -100,13 +102,13 @@ def stage(root, package_version):
     patch(root / "app/server/auth.js", r"(?<=')anirss_(?=sid'|csrf'|bypass_paused')", "anirss_next_")
 
 
-def unpack(package, target):
+def unpack(package, target, identity=APP):
     with tarfile.open(package) as outer:
         manifest = outer.extractfile("manifest").read().decode("utf8")
         fields = dict(re.findall(r"^([a-z_]+)[ \t]*=[ \t]*([^\r\n]+)", manifest, re.M))
         version = fields.get("version", "").strip()
-        if fields.get("appname", "").strip() != APP or not re.fullmatch(r"2\.0\.[0-9]+", version):
-            raise ValueError("Expected an anirss-next 2.0.N package")
+        if fields.get("appname", "").strip() != identity or not re.fullmatch(r"2\.0\.[0-9]+", version):
+            raise ValueError(f"Expected a {identity} 2.0.N package")
         payload = outer.extractfile("app.tgz").read()
     with tarfile.open(fileobj=io.BytesIO(payload)) as inner:
         inner.extractall(target, filter="data")
@@ -118,7 +120,17 @@ def main():
     parser.add_argument("--version", default="2.0.1")
     parser.add_argument("--upgrade-from", type=Path, help="Trusted earlier Next FPK for isolated upgrade testing")
     parser.add_argument("--docker-context", type=Path, help="Create a new isolated Docker build directory instead of an FPK")
+    parser.add_argument("--stable", action="store_true", help="Build official anirss using the release manifest")
+    parser.add_argument("--previous-server", type=Path, help="Trusted 1.16.2 server entry for stable upgrade tests")
     args = parser.parse_args()
+    identity = "anirss" if args.stable else APP
+    if args.stable:
+        if args.upgrade_from or args.docker_context:
+            parser.error("Stable builds use --previous-server and produce an FPK")
+        if json.loads((ROOT / "package.json").read_bytes())["version"] != args.version:
+            parser.error("Release version must match package.json")
+    elif args.previous_server:
+        parser.error("--previous-server requires --stable")
     if not re.fullmatch(r"2\.0\.[0-9]+", args.version):
         parser.error("Expected 2.0.N")
     if args.docker_context:
@@ -140,16 +152,21 @@ def main():
         patch(target / "Dockerfile", '8777', PORT)
         print(target)
         return
-    output = ROOT / "dist" / f"{APP}-{args.version}.fpk"
+    output = ROOT / "dist" / f"{identity}-{args.version}.fpk"
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         root = Path(temp)
-        stage(root, args.version)
+        if args.stable:
+            stage_runtime(root)
+            if "<title>AniRSS 追番台</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
+                raise ValueError("Run npm run build:stable first")
+        else:
+            stage(root, args.version)
         candidate = root / output.name
         subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "dev/build-fpk.py"),
-                        "--root", str(root), "-o", str(candidate)], check=True)
+                        "--root", str(root), "--expect-version", args.version, "-o", str(candidate)], check=True)
         target = root / "unpacked"
-        if unpack(candidate, target) != args.version:
+        if unpack(candidate, target, identity) != args.version:
             raise ValueError("Wrong FPK package version")
         verify_server(root / "app/server", target / "server")
         if args.upgrade_from:
@@ -159,12 +176,16 @@ def main():
                 raise ValueError("Upgrade requires a higher package version")
             subprocess.run(["node", "test-upgrade.mjs", str(previous / "server/index.js"),
                             str(target / "server/index.js"), APP_VERSION], cwd=WEB, check=True)
-        if (target / "www/index.html").read_bytes() != (WEB / "dist/index.html").read_bytes():
+        if args.previous_server:
+            subprocess.run(["node", "test-upgrade.mjs", str(args.previous_server.resolve()),
+                            str(target / "server/index.js"), args.version, "--stable"], cwd=WEB, check=True)
+        if (target / "www/index.html").read_bytes() != (root / "app/www/index.html").read_bytes():
             raise ValueError("Wrong UI in FPK")
         if os.name == "posix":
-            subprocess.run(["node", str(ROOT / "dev/test-shutdown.js")], cwd=target, check=True, timeout=30)
+            subprocess.run(["node", str(ROOT / "dev/test-shutdown.js"), identity], cwd=target, check=True, timeout=30)
         subprocess.run(["node", "test.mjs"], cwd=WEB, check=True,
-                       env={**os.environ, "NEXT_PACKAGED_SERVER": str(target / "server/index.js")})
+                       env={**os.environ, "PACKAGE_ID": identity, "PACKAGE_VERSION": args.version if args.stable else APP_VERSION,
+                            "NEXT_PACKAGED_SERVER": str(target / "server/index.js")})
         candidate.replace(output)
     print(output)
 

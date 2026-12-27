@@ -158,7 +158,7 @@ export const useSession = defineStore('session', () => {
   const authEpoch = ref(0)
   const securityError = ref('')
   const recoveryModal = ref<RecoveryModalState>()
-  const DISMISSED_UPDATE_KEY = 'anirss-next.dismissed-update'
+  const DISMISSED_UPDATE_KEY = import.meta.env.MODE === 'stable' ? 'anirss-dismissed-update-version' : 'anirss-next.dismissed-update'
   const updateChecking = ref(false)
   const updateResult = ref<UpdateResult>()
   const qbLive = ref<QbLiveStatus>()

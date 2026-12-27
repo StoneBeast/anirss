@@ -26,7 +26,7 @@ async function verifyStatic(socketPath) {
   const index = fs.readFileSync('www/index.html');
   const script = index.toString().match(/src="\.\/(assets\/[^"]+\.js)"/)[1];
   const asset = fs.readFileSync(path.join('www', script));
-  for (const prefix of ['', '/app/anirss-next']) {
+  for (const prefix of ['', '/app/' + (process.argv[2] || 'anirss-next')]) {
     const home = await request(`${prefix}/`);
     assert.strictEqual(home.status, 200);
     assert.deepStrictEqual(home.body, index);
@@ -89,6 +89,7 @@ async function verifyConflicts(env) {
 
 async function verifyShutdown() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-stop-'));
+  fs.writeFileSync(path.join(dir, 'config.json'), '{}');
   const socketPath = path.join(dir, 'reset.sock');
   const gateway = path.join(dir, 'app.sock');
   const env = { ANIRSS_DATA: dir, ANIRSS_SOCKET: gateway, ANIRSS_PORT: '0', ANIRSS_PASSWORD_SOCKET: socketPath };
