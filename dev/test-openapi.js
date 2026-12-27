@@ -54,6 +54,20 @@ async function verify() {
     assert.equal(content['image/*'].schema.format, 'binary');
     assert.equal(content['application/octet-stream'].schema.format, 'binary');
   }
+  const toggle = paths['/api/subs/{id}/toggle'].post;
+  assert.equal(toggle['x-max-body-bytes'], 2 * 1024 * 1024);
+  assert.ok(toggle.requestBody.content['application/json'].schema.properties.enabled);
+  assert.equal(toggle.requestBody.content['application/json'].schema.required, undefined);
+  assert.equal(paths['/api/subs/{id}/skip-item'].put.requestBody.required, true);
+  assert.deepEqual(paths['/api/subs/{id}/skip-item'].put.requestBody.content['application/json'].schema.required, ['key', 'skipped']);
+  const extraDelete = paths['/api/extras/{id}'].delete;
+  assert.equal(extraDelete['x-body-mode'], 'ignored');
+  assert.deepEqual(extraDelete.parameters.filter((p) => p.in === 'query').map((p) => p.name), ['deleteTorrent', 'deleteFiles']);
+  assert.equal(extraDelete.requestBody, undefined);
+  assert.equal(paths['/api/updates/check'].post['x-body-mode'], 'ignored');
+  assert.ok(paths['/api/bases/{id}'].delete.responses[409]);
+  assert.ok(paths['/api/qb/config'].put.requestBody.content['application/json'].schema.properties.password.writeOnly);
+  assert.ok(paths['/api/proxy/test'].post.requestBody.content['application/json'].schema.properties.proxy.properties.password.writeOnly);
   assert.ok(paths['/api/auth/setup'].post.responses[201]);
   assert.ok(paths['/api/check-all'].post.responses[202]);
   assert.ok(paths['/api/updates/check'].post.responses[502]);

@@ -1,5 +1,5 @@
 // 由 npm run generate:api 生成，请勿手改。
-// OpenAPI SHA-256: 5c1bd3bc2ad93836aaeccce722b0338c4ccda51fc92b7104123a6c210452e7a3
+// OpenAPI SHA-256: 8c408160445c3f48c0543d9e6a54011453b7d01a1c7e20ce98ba3f186742b862
 export interface paths {
     "/api/auth/bypass": {
         parameters: {
@@ -14,7 +14,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -103,12 +106,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 4096；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         username: string;
@@ -257,6 +263,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -346,12 +354,14 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 4096；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         /** Format: password */
@@ -482,12 +492,14 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 4096；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         /** Format: password */
@@ -642,12 +654,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 4096；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         /**
@@ -774,6 +789,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -1007,12 +1024,14 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 16384；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         /** Format: password */
@@ -1162,12 +1181,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
             /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 4096；Content-Type 不决定解析规则。 */
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         /**
@@ -1495,11 +1517,27 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 名称，最多 60 字符 */
+                        name: string;
+                        /** @description 站点基础地址 */
+                        url: string;
+                        /** @description 备注 */
+                        note?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -1522,6 +1560,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -1533,6 +1580,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1589,13 +1645,29 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 未传字段保留；URL 更新关联追番地址 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 名称，最多 60 字符 */
+                        name?: string;
+                        /** @description 站点基础地址 */
+                        url?: string;
+                        /** @description 备注 */
+                        note?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -1619,6 +1691,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -1630,6 +1711,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1673,6 +1772,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -1704,6 +1805,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1760,6 +1879,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -2051,6 +2172,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -2137,6 +2260,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -2175,6 +2300,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2232,6 +2366,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -2270,6 +2406,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2569,11 +2723,51 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 仅布尔 true 开启 */
+                        expandDownloadName?: boolean;
+                        savePath?: string;
+                        downloadLibraryId?: string;
+                        libraryId?: string;
+                        seriesName?: string;
+                        downloadFolder?: string;
+                        /** @description 仅布尔 true 开启 */
+                        qbDefaultPath?: boolean;
+                        category?: string;
+                        tags?: string;
+                        /** @description 下载器任务暂停 */
+                        paused?: boolean | number | string | null;
+                        hardlinkDest?: string;
+                        /** @description 季号，截断至 0～999 */
+                        season?: number | string | null;
+                        /** @description 仅布尔 false 关闭 */
+                        hardlinkEnabled?: boolean;
+                        /** @description 重命名 */
+                        rename?: boolean | number | string | null;
+                        /** @description 集号偏移 */
+                        offset?: number | string | null;
+                        /** @description 兼容旧整体偏移字段 */
+                        videoOffset?: number | string | null;
+                        /** @description 字幕偏移，空字符串或 null 跟随整体偏移 */
+                        subOffset?: number | string | null;
+                        /** @description 磁力链接 */
+                        magnet: string;
+                        /** @description 可自动推导名称 */
+                        name?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -2622,6 +2816,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -2640,6 +2843,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -2649,8 +2870,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2690,11 +2929,60 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 仅布尔 true 开启 */
+                        expandDownloadName?: boolean;
+                        savePath?: string;
+                        downloadLibraryId?: string;
+                        libraryId?: string;
+                        seriesName?: string;
+                        downloadFolder?: string;
+                        /** @description 仅布尔 true 开启 */
+                        qbDefaultPath?: boolean;
+                        category?: string;
+                        tags?: string;
+                        /** @description 下载器任务暂停 */
+                        paused?: boolean | number | string | null;
+                        hardlinkDest?: string;
+                        /** @description 季号，截断至 0～999 */
+                        season?: number | string | null;
+                        /** @description 仅布尔 false 关闭 */
+                        hardlinkEnabled?: boolean;
+                        /** @description 重命名 */
+                        rename?: boolean | number | string | null;
+                        /** @description 集号偏移 */
+                        offset?: number | string | null;
+                        /** @description 兼容旧整体偏移字段 */
+                        videoOffset?: number | string | null;
+                        /** @description 字幕偏移，空字符串或 null 跟随整体偏移 */
+                        subOffset?: number | string | null;
+                        name?: string;
+                        magnet?: string;
+                        fileName?: string;
+                        /** @description 最多 300 条；省略或空数组时预览单条 */
+                        entries?: ({
+                            name?: string;
+                            magnet?: string;
+                            fileName?: string;
+                            /** @description 条目季号，覆盖全局 */
+                            season?: number | string | null;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -2714,6 +3002,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -2725,6 +3022,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2782,6 +3088,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -2906,6 +3214,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -3025,9 +3335,14 @@ export interface paths {
         /** @description 写请求先通过来源与 CSRF 校验，再按原业务处理器读取或忽略正文。 */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    deleteTorrent?: string;
+                    deleteFiles?: string;
+                };
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -3067,6 +3382,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -3076,8 +3409,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3115,13 +3466,38 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 目录为空取消 */
+                        dest?: string;
+                        seriesName?: string;
+                        /** @description 0～999 */
+                        season?: number | string | null;
+                        /** @description 省略保留现值 */
+                        enabled?: boolean | number | string | null;
+                        /** @description 省略保留现值 */
+                        rename?: boolean | number | string | null;
+                        /** @description 整体偏移 */
+                        offset?: number | string | null;
+                        /** @description 兼容原整体偏移字段 */
+                        videoOffset?: number | string | null;
+                        /** @description 空字符串或 null 跟随整体偏移 */
+                        subOffset?: number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3170,6 +3546,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3181,6 +3566,33 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3223,6 +3635,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -3312,6 +3726,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -3360,9 +3792,14 @@ export interface paths {
         /** @description 写请求先通过来源与 CSRF 校验，再按原业务处理器读取或忽略正文。 */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    name?: string | string[];
+                    all?: string;
+                };
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -3384,6 +3821,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3395,6 +3841,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3451,6 +3906,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -3556,6 +4013,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -3661,11 +4120,23 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 文本最多 400 字符，处理最多 50 个非空行 */
+                        text: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3688,6 +4159,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3699,6 +4179,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3755,11 +4244,35 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 省略字段保留，绝对目录与模板由业务处理器验证 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description mirror 为镜像模式，否则 season */
+                        mode?: string;
+                        videoExts?: string;
+                        subExts?: string;
+                        excludeDirs?: string;
+                        excludeTags?: string;
+                        /** @description 是否包含字体 */
+                        includeFonts?: boolean | number | string | null;
+                        /** @description 是否剥离根目录 */
+                        stripRoot?: boolean | number | string | null;
+                        /** @description 必须包含 episode 或 episode2 模板变量 */
+                        renamePattern?: string;
+                        /** @description 默认绝对目录，空值解除 */
+                        defaultDest?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3784,6 +4297,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3795,6 +4317,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4138,6 +4669,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4319,6 +4852,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4419,6 +4954,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4510,6 +5047,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4611,6 +5150,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4702,6 +5243,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4794,6 +5337,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4885,6 +5430,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -4976,6 +5523,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -5137,11 +5686,31 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 root 或兼容 path 指定目录，新增不改变默认目录 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 媒体库预设名称，最多 60 字符 */
+                        name: string;
+                        /** @description 绝对根目录 */
+                        root?: string;
+                        /** @description 相对布局模板 */
+                        layout?: string;
+                        /** @description 兼容旧目录字段；省略 root 时使用 */
+                        path?: string;
+                        /** @description 旧路径模板 */
+                        template?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -5166,6 +5735,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5177,6 +5755,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5233,11 +5820,23 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 空字符串清除默认目录 */
+                        libraryId: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5248,6 +5847,15 @@ export interface paths {
                         "application/json": {
                             libraryId: string;
                         };
+                    };
+                };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
@@ -5261,6 +5869,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5318,13 +5935,33 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 省略字段沿用；修改前验证关联追番目录 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 媒体库预设名称，最多 60 字符 */
+                        name?: string;
+                        /** @description 绝对根目录 */
+                        root?: string;
+                        /** @description 相对布局模板 */
+                        layout?: string;
+                        /** @description 兼容旧目录字段；省略 root 时使用 */
+                        path?: string;
+                        /** @description 旧路径模板 */
+                        template?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5349,6 +5986,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5360,6 +6006,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5403,6 +6067,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -5434,6 +6100,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5490,11 +6174,33 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 完整 RSS URL 或站点加路径 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 站点 ID；使用站点时填写 path */
+                        baseId?: string;
+                        /** @description 相对路径或完整 URL */
+                        path?: string;
+                        /** @description 完整 RSS URL */
+                        url?: string;
+                        /** @description 包含正则 */
+                        include?: string;
+                        /** @description 排除正则 */
+                        exclude?: string;
+                        /** @description 默认忽略大小写 */
+                        ignoreCase?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5533,6 +6239,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5551,6 +6266,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -5560,8 +6284,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5600,11 +6342,42 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 同目标且未显式输入密码时保留旧密码；跨目标清除旧密码 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 代理开关 */
+                        enabled?: boolean | number | string | null;
+                        /** @description http、https 或 socks5，兼容 socks5h */
+                        type?: string;
+                        host?: string;
+                        /** @description 代理端口 */
+                        port?: number | string | null;
+                        username?: string;
+                        /**
+                         * Format: password
+                         * @description 留空按目标及操作规则继承
+                         */
+                        password?: string;
+                        /** @description 直连规则 */
+                        noProxy?: string;
+                        /** @description 证书校验选项 */
+                        skipTlsVerify?: boolean | number | string | null;
+                        /** @description Next 七类业务范围，省略沿用原值，空数组表示全部直连 */
+                        scopes?: string[];
+                        /** @description 显式清除保存密码 */
+                        clearPassword?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5632,6 +6405,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5643,6 +6425,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5701,11 +6492,68 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 兼容顶层代理字段或 proxy 对象；连接失败仍返回 200 和 ok:false */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 代理开关 */
+                        enabled?: boolean | number | string | null;
+                        /** @description http、https 或 socks5，兼容 socks5h */
+                        type?: string;
+                        host?: string;
+                        /** @description 代理端口 */
+                        port?: number | string | null;
+                        username?: string;
+                        /**
+                         * Format: password
+                         * @description 留空按目标及操作规则继承
+                         */
+                        password?: string;
+                        /** @description 直连规则 */
+                        noProxy?: string;
+                        /** @description 证书校验选项 */
+                        skipTlsVerify?: boolean | number | string | null;
+                        /** @description Next 七类业务范围，省略沿用原值，空数组表示全部直连 */
+                        scopes?: string[];
+                        /** @description 仅布尔 false 禁止继承 */
+                        useSavedPassword?: boolean;
+                        proxy?: {
+                            /** @description 代理开关 */
+                            enabled?: boolean | number | string | null;
+                            /** @description http、https 或 socks5，兼容 socks5h */
+                            type?: string;
+                            host?: string;
+                            /** @description 代理端口 */
+                            port?: number | string | null;
+                            username?: string;
+                            /**
+                             * Format: password
+                             * @description 留空按目标及操作规则继承
+                             */
+                            password?: string;
+                            /** @description 直连规则 */
+                            noProxy?: string;
+                            /** @description 证书校验选项 */
+                            skipTlsVerify?: boolean | number | string | null;
+                            /** @description Next 七类业务范围，省略沿用原值，空数组表示全部直连 */
+                            scopes?: string[];
+                            useSavedPassword?: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        /** @description 测试 URL，默认蜜柑首页 */
+                        url?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5738,6 +6586,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5749,6 +6606,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5805,11 +6671,33 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 同目标且未显式输入密码时保留旧密码；跨目标清除，变更后可能失去验证状态 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description WebUI 基础地址 */
+                        baseUrl?: string;
+                        username?: string;
+                        /**
+                         * Format: password
+                         * @description 留空按目标及操作规则继承
+                         */
+                        password?: string;
+                        /** @description 省略保留现有值 */
+                        skipTlsVerify?: boolean | number | string | null;
+                        /** @description 显式清除保存密码 */
+                        clearPassword?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5834,6 +6722,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5845,6 +6742,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6007,11 +6913,33 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 可测试未保存配置；会记录测试状态，同目标且凭据、TLS 设置一致时更新验证时间 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description WebUI 基础地址 */
+                        baseUrl?: string;
+                        username?: string;
+                        /**
+                         * Format: password
+                         * @description 留空按目标及操作规则继承
+                         */
+                        password?: string;
+                        /** @description 省略保留现有值 */
+                        skipTlsVerify?: boolean | number | string | null;
+                        /** @description 只有布尔 false 禁止同目标继承 */
+                        useSavedPassword?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -6027,6 +6955,15 @@ export interface paths {
                             defaultSavePath: string;
                             baseUrl: string;
                         };
+                    };
+                };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
@@ -6047,6 +6984,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -6056,8 +7002,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6097,11 +7061,27 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 完整 URL 或站点加路径 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 站点 ID；使用站点时填写 path */
+                        baseId?: string;
+                        /** @description 相对路径或完整 URL */
+                        path?: string;
+                        /** @description 完整 RSS URL */
+                        url?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -6119,6 +7099,15 @@ export interface paths {
                                 [key: string]: unknown;
                             } | null;
                         };
+                    };
+                };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
@@ -6139,6 +7128,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -6148,8 +7146,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6709,11 +7725,54 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 站点加路径或完整 RSS URL；缺失名称会尝试自动解析。新增可能首次检查下载。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 站点 ID；使用站点时填写 path */
+                        baseId?: string;
+                        /** @description 相对路径或完整 URL */
+                        path?: string;
+                        /** @description 完整 RSS URL */
+                        url?: string;
+                        /** @description 包含正则 */
+                        include?: string;
+                        /** @description 排除正则 */
+                        exclude?: string;
+                        /** @description 默认忽略大小写 */
+                        ignoreCase?: boolean | number | string | null;
+                        /** @description 追番名称；新增时可自动解析，最多 80 字符 */
+                        name?: string;
+                        /** @description 直接指定下载目录 */
+                        savePath?: string;
+                        /** @description 媒体库预设 ID */
+                        libraryId?: string;
+                        /** @description 季号 */
+                        librarySeason?: number | string | null;
+                        seriesName?: string;
+                        category?: string;
+                        tags?: string;
+                        /** @description 1～1440 分钟，新增时默认 10 */
+                        intervalMin?: number | string | null;
+                        /** @description 1～50，新增时默认 5 */
+                        maxPerCheck?: number | string | null;
+                        /** @description 新增时默认开启，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                        enabled?: boolean | number | string | null;
+                        /** @description 默认只记录已有匹配，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                        downloadExisting?: boolean | number | string | null;
+                        /** @description 默认获取番组信息，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                        fetchMeta?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -6802,6 +7861,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -6813,6 +7881,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6869,13 +7946,54 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 省略字段沿用；地址变化后重新播种并更新元数据 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 站点 ID；使用站点时填写 path */
+                        baseId?: string;
+                        /** @description 相对路径或完整 URL */
+                        path?: string;
+                        /** @description 完整 RSS URL */
+                        url?: string;
+                        /** @description 包含正则 */
+                        include?: string;
+                        /** @description 排除正则 */
+                        exclude?: string;
+                        /** @description 默认忽略大小写 */
+                        ignoreCase?: boolean | number | string | null;
+                        /** @description 追番名称；新增时可自动解析，最多 80 字符 */
+                        name?: string;
+                        /** @description 直接指定下载目录 */
+                        savePath?: string;
+                        /** @description 媒体库预设 ID */
+                        libraryId?: string;
+                        /** @description 季号 */
+                        librarySeason?: number | string | null;
+                        seriesName?: string;
+                        category?: string;
+                        tags?: string;
+                        /** @description 1～1440 分钟，新增时默认 10 */
+                        intervalMin?: number | string | null;
+                        /** @description 1～50，新增时默认 5 */
+                        maxPerCheck?: number | string | null;
+                        /** @description 新增时默认开启，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                        enabled?: boolean | number | string | null;
+                        /** @description 清空本订阅已见与已有下载去重 */
+                        resetSeen?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -6929,6 +8047,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -6940,6 +8067,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6983,6 +8128,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -7014,6 +8161,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7070,13 +8226,27 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 省略时 true，传值按真值转换 */
+                        download?: boolean | number | string | null;
+                        /** @description 仅布尔 true 开启 */
+                        includeExisting?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -7122,6 +8292,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -7140,6 +8319,33 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7149,8 +8355,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7190,13 +8414,27 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 条目键 */
+                        key: string;
+                        /** @description 强制重新下载，仍不能下载已跳过条目 */
+                        force?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -7217,6 +8455,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -7235,6 +8482,33 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7244,8 +8518,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7285,6 +8577,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -7355,6 +8649,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7364,8 +8676,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7543,6 +8873,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -7603,6 +8935,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -7621,6 +8962,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7630,8 +8980,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7671,6 +9039,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -7775,6 +9145,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7784,8 +9163,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7825,6 +9222,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
@@ -7904,6 +9303,15 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -7953,13 +9361,27 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 非空缓存条目键 */
+                        key: string;
+                        /** @description 必须为布尔值 */
+                        skipped: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -7974,6 +9396,15 @@ export interface paths {
                                 seen: boolean;
                             };
                         };
+                    };
+                };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
@@ -7994,6 +9425,33 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -8003,8 +9461,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8045,13 +9521,25 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path: {
                     id: string;
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 省略时反转启用状态，传值按真值转换 */
+                        enabled?: boolean | number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -8105,6 +9593,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -8116,6 +9613,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8173,6 +9688,8 @@ export interface paths {
                 query?: never;
                 header?: {
                     "X-AniRSS-Poll"?: string;
+                    Origin?: string;
+                    "Sec-Fetch-Site"?: string;
                 };
                 path?: never;
                 cookie?: never;

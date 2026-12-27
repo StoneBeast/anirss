@@ -19,7 +19,38 @@ const ignored = { ignored: true };
 const password = (description) => ({ ...string(description), format: 'password', writeOnly: true });
 const ipList = oneOf(string('逗号、空白或换行分隔的 IP/CIDR'), array(string()));
 const queryText = (description) => oneOf(string(description), array(string(), '重复查询参数按数组交给业务逻辑'));
-const flag = string('只接受单值 1 或 true 开启，其他值按关闭处理');
+const flag = string('只接受单值 1 或 true 开启，其他值（含重复参数）按关闭处理');
+const nullable = { type: 'null' };
+const numeric = (description) => ({ ...oneOf(number(), string(), nullable), description });
+const truthy = (description) => ({ ...oneOf(boolean(), number(), string(), nullable), description });
+const parsedBool = (description) => ({ ...oneOf(boolean(), number(), string(), nullable),
+  description: `${description}，兼容 true/false、1/0 及对应字符串，其余值按默认规则` });
+const baseFields = { name: string('名称，最多 60 字符'), url: string('站点基础地址'), note: string('备注') };
+const presetFields = { name: string('媒体库预设名称，最多 60 字符'), root: string('绝对根目录'), layout: string('相对布局模板'),
+  path: string('兼容旧目录字段；省略 root 时使用'), template: string('旧路径模板') };
+const sourceFields = { baseId: string('站点 ID；使用站点时填写 path'), path: string('相对路径或完整 URL'), url: string('完整 RSS URL') };
+const filterFields = { include: string('包含正则'), exclude: string('排除正则'), ignoreCase: truthy('默认忽略大小写') };
+const subFields = { ...sourceFields, ...filterFields, name: string('追番名称；新增时可自动解析，最多 80 字符'),
+  savePath: string('直接指定下载目录'), libraryId: string('媒体库预设 ID'), librarySeason: numeric('季号'),
+  seriesName: string(), category: string(), tags: string(), intervalMin: numeric('1～1440 分钟，新增时默认 10'),
+  maxPerCheck: numeric('1～50，新增时默认 5'), enabled: parsedBool('新增时默认开启') };
+const qbFields = { baseUrl: string('WebUI 基础地址'), username: string(), password: password('留空按目标及操作规则继承'),
+  skipTlsVerify: truthy('省略保留现有值') };
+const proxyFields = { enabled: truthy('代理开关'), type: string('http、https 或 socks5，兼容 socks5h'),
+  host: string(), port: numeric('代理端口'), username: string(), password: password('留空按目标及操作规则继承'),
+  noProxy: string('直连规则'), skipTlsVerify: truthy('证书校验选项'),
+  scopes: array(string(), 'Next 七类业务范围，省略沿用原值，空数组表示全部直连') };
+const hardlinkFields = { mode: string('mirror 为镜像模式，否则 season'), videoExts: string(), subExts: string(),
+  excludeDirs: string(), excludeTags: string(), includeFonts: truthy('是否包含字体'), stripRoot: truthy('是否剥离根目录'),
+  renamePattern: string('必须包含 episode 或 episode2 模板变量'), defaultDest: string('默认绝对目录，空值解除') };
+const extraOptions = {
+  expandDownloadName: boolean('仅布尔 true 开启'), savePath: string(), downloadLibraryId: string(),
+  libraryId: string(), seriesName: string(), downloadFolder: string(), qbDefaultPath: boolean('仅布尔 true 开启'),
+  category: string(), tags: string(), paused: truthy('下载器任务暂停'), hardlinkDest: string(),
+  season: numeric('季号，截断至 0～999'), hardlinkEnabled: boolean('仅布尔 false 关闭'), rename: truthy('重命名'),
+  offset: numeric('集号偏移'), videoOffset: numeric('兼容旧整体偏移字段'),
+  subOffset: numeric('字幕偏移，空字符串或 null 跟随整体偏移'),
+};
 
 const contracts = {
   'GET /api/health': {},
@@ -76,6 +107,59 @@ const contracts = {
   'GET /api/image': { query: [query('url', queryText('允许域名的 HTTP(S) 图片地址'), true)], errors: [400, 403, 502, 504],
     responseHeaders: { 'Cache-Control': 'private, no-store', 'Content-Security-Policy': 'sandbox' } },
   'GET /api/export': { responseHeaders: { 'Content-Disposition': 'JSON 附件，文件名包含导出日期', 'Cache-Control': 'no-store' } },
+  'POST /api/bases': { ...json(baseFields, ['name', 'url']), errors: [403] },
+  'PUT /api/bases/{id}': { ...json(baseFields, [], undefined, '未传字段保留；URL 更新关联追番地址'), errors: [403, 404] },
+  'DELETE /api/bases/{id}': { ...ignored, errors: [403, 404, 409] },
+  'POST /api/paths': { ...json(presetFields, ['name'], undefined, 'root 或兼容 path 指定目录，新增不改变默认目录') },
+  'PUT /api/paths/{id}': { ...json(presetFields, [], undefined, '省略字段沿用；修改前验证关联追番目录'), errors: [404] },
+  'DELETE /api/paths/{id}': { ...ignored, errors: [404, 409] },
+  'PUT /api/paths/default-download': { ...json({ libraryId: string('空字符串清除默认目录') }, ['libraryId']) },
+  'POST /api/subs': { ...json({ ...subFields, downloadExisting: parsedBool('默认只记录已有匹配'), fetchMeta: parsedBool('默认获取番组信息') },
+    [], undefined, '站点加路径或完整 RSS URL；缺失名称会尝试自动解析。新增可能首次检查下载。') },
+  'PUT /api/subs/{id}': { ...json({ ...subFields, resetSeen: truthy('清空本订阅已见与已有下载去重') },
+    [], undefined, '省略字段沿用；地址变化后重新播种并更新元数据'), errors: [404] },
+  'DELETE /api/subs/{id}': { ...ignored, errors: [404] },
+  'POST /api/subs/{id}/check': { ...json({ download: truthy('省略时 true，传值按真值转换'),
+    includeExisting: boolean('仅布尔 true 开启') }), errors: [404, 409, 502, 504] },
+  'POST /api/subs/{id}/toggle': { ...json({ enabled: truthy('省略时反转启用状态，传值按真值转换') }), errors: [404] },
+  'PUT /api/subs/{id}/skip-item': { ...json({ key: string('非空缓存条目键'), skipped: boolean('必须为布尔值') },
+    ['key', 'skipped']), errors: [404, 409, 502, 504] },
+  'POST /api/subs/{id}/download': { ...json({ key: string('条目键'), force: truthy('强制重新下载，仍不能下载已跳过条目') },
+    ['key']), errors: [404, 409, 502, 504] },
+  'POST /api/subs/{id}/download-existing': { ...ignored, errors: [404, 409, 502, 504] },
+  'POST /api/subs/{id}/meta': { ...ignored, errors: [400, 404, 502, 504] },
+  'POST /api/subs/{id}/preview': { ...ignored, errors: [404, 502, 504] },
+  'POST /api/subs/{id}/reset': { ...ignored, errors: [404] },
+  'POST /api/check-all': { ...ignored },
+  'DELETE /api/downloads': { ...ignored },
+  'POST /api/downloads/{id}/allow-redownload': { ...ignored, errors: [404] },
+  'POST /api/downloads/{id}/retry': { ...ignored, errors: [404, 409] },
+  'POST /api/resolve': { ...json(sourceFields, [], undefined, '完整 URL 或站点加路径'), errors: [502, 504] },
+  'POST /api/preview': { ...json({ ...sourceFields, ...filterFields }, [], undefined, '完整 RSS URL 或站点加路径'), errors: [502, 504] },
+  'POST /api/guess-episode': { ...json({ text: string('文本最多 400 字符，处理最多 50 个非空行') }, ['text']) },
+  'POST /api/updates/check': { ...ignored, errors: [502] },
+  'POST /api/qb/test': { ...json({ ...qbFields, useSavedPassword: boolean('只有布尔 false 禁止同目标继承') },
+    [], undefined, '可测试未保存配置；会记录测试状态，同目标且凭据、TLS 设置一致时更新验证时间'), errors: [502, 504] },
+  'PUT /api/qb/config': { ...json({ ...qbFields, clearPassword: truthy('显式清除保存密码') }, [], undefined,
+    '同目标且未显式输入密码时保留旧密码；跨目标清除，变更后可能失去验证状态') },
+  'POST /api/proxy/test': { ...json({ ...proxyFields, useSavedPassword: boolean('仅布尔 false 禁止继承'),
+    proxy: object({ ...proxyFields, useSavedPassword: boolean() }), url: string('测试 URL，默认蜜柑首页') },
+  [], undefined, '兼容顶层代理字段或 proxy 对象；连接失败仍返回 200 和 ok:false') },
+  'PUT /api/proxy': { ...json({ ...proxyFields, clearPassword: truthy('显式清除保存密码') }, [], undefined,
+    '同目标且未显式输入密码时保留旧密码；跨目标清除旧密码') },
+  'PUT /api/hardlink': { ...json(hardlinkFields, [], undefined, '省略字段保留，绝对目录与模板由业务处理器验证') },
+  'PUT /api/extras/{id}/hardlink': { ...json({ dest: string('目录为空取消'), seriesName: string(), season: numeric('0～999'),
+    enabled: truthy('省略保留现值'), rename: truthy('省略保留现值'), offset: numeric('整体偏移'),
+    videoOffset: numeric('兼容原整体偏移字段'), subOffset: numeric('空字符串或 null 跟随整体偏移') }), errors: [404, 409] },
+  'POST /api/extras/{id}/hardlink': { ...ignored, errors: [404, 409] },
+  'POST /api/extras/status': { ...ignored },
+  'POST /api/extras/preview-paths': { ...json({ ...extraOptions, name: string(), magnet: string(), fileName: string(),
+    entries: array(object({ name: string(), magnet: string(), fileName: string(), season: numeric('条目季号，覆盖全局') }),
+      '最多 300 条；省略或空数组时预览单条') }) },
+  'POST /api/extras': { ...json({ ...extraOptions, magnet: string('磁力链接'), name: string('可自动推导名称') }, ['magnet']),
+    errors: [409, 502, 504] },
+  'DELETE /api/extras/{id}': { ...ignored, query: [query('deleteTorrent', flag), query('deleteFiles', flag)], errors: [404, 409, 502, 504] },
+  'DELETE /api/extras/{id}/subs': { ...ignored, query: [query('name', queryText('字幕名称')), query('all', flag)], errors: [400, 404] },
 };
 
 const publicPaths = new Set(['GET /api/health', 'GET /api/auth/status']);
@@ -119,6 +203,10 @@ function describeContract(method, path, operation) {
   else if (contract?.description) operation.description = contract.description;
   const parameters = [...(operation.parameters || []), ...(contract?.query || []), ...(contract?.headers || [])];
   if (!anonymous && !pre) parameters.push(header('X-AniRSS-Poll', '值为 1 时不续期会话'));
+  if (write) {
+    parameters.push(header('Origin', '有值时必须符合实际或受信任反代来源'),
+      header('Sec-Fetch-Site', '拒绝 cross-site 来源'));
+  }
   if (parameters.length) operation.parameters = parameters;
   const codes = new Set([500, ...(anonymous ? [] : pre ? [403] : [401, 503, ...(write ? [403] : [])]),
     ...(contract?.body ? [400, 413] : []), ...(contract?.errors || [])]);
@@ -126,6 +214,7 @@ function describeContract(method, path, operation) {
   operation.responses.default = errorResponse();
   if (contract?.body) {
     operation.requestBody = {
+      ...(contract.body.required?.length ? { required: true } : {}),
       description: ['推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。',
         `原始字节上限 ${contract.limit}；Content-Type 不决定解析规则。`, contract.description].filter(Boolean).join(' '),
       content: { 'application/json': { schema: contract.body } },
