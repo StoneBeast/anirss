@@ -368,6 +368,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     },
     checkAll() {
       checkAllCalls++;
+      if (checkAllCalls === 2) return { started: 0, total: 0, queued: 0, checking: 0 };
       return { started: 2, total: 4, queued: 1, checking: 3 };
     },
     async createSub(body) { return { sub: body, check: null, warning: '首次检查失败' }; },
@@ -647,6 +648,10 @@ async function verifyListeners(context, headers, csrfToken, password) {
     checkHeaders(batch);
     assert.deepStrictEqual(await batch.json(), { ok: true, started: 2, total: 4, queued: 1, checking: 3 });
     assert.strictEqual(checkAllCalls, 1);
+    const emptyBatch = await fetch(`${write.Origin}/api/check-all`, { method: 'POST', headers: write });
+    assert.equal(emptyBatch.status, 202);
+    assert.deepEqual(await emptyBatch.json(), { ok: true, started: 0, total: 0, queued: 0, checking: 0 });
+    assert.equal(checkAllCalls, 2);
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE', {}), 401);
     assert.strictEqual(await request(host, '/api/downloads', 'DELETE', headers), 403);
     assert.strictEqual(await request(host, '/api/downloads/', 'DELETE', write), 404);

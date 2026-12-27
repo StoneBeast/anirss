@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ParsedUrlQuery } from 'node:querystring';
 import { gzipSync } from 'node:zlib';
+import { clearDownloadsResponse } from './responses';
 
 export interface DownloadQueries {
   allowRedownload(id: string): { ok: boolean; record: { id: string; dedupe: boolean } };
@@ -26,7 +27,8 @@ export function registerDownloads(routes: FastifyInstance, context: DownloadQuer
     writes.post<{ Params: { id: string } }>('/api/downloads/:id/allow-redownload', async ({ params }) => {
       return context.allowRedownload(params.id);
     });
-    writes.delete('/api/downloads', async () => ({ ok: true, ...context.clearDownloads() }));
+    writes.delete('/api/downloads', { schema: clearDownloadsResponse }, async () =>
+      ({ ok: true, ...context.clearDownloads() }));
   });
 
   routes.get<{ Querystring: ParsedUrlQuery }>('/api/downloads', async (request, reply) => {

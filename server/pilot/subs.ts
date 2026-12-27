@@ -1,4 +1,4 @@
-import { okResponse } from './responses';
+import { checkAllResponse, okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import { sendPreviewError, type PreviewResult } from './preview';
@@ -91,7 +91,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
   routes.register(async (withoutBody) => {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    withoutBody.post('/api/check-all', async (_request, reply) => {
+    withoutBody.post('/api/check-all', { schema: checkAllResponse }, async (_request, reply) => {
       return reply.code(202).send({ ok: true, ...context.checkAll() });
     });
     withoutBody.post<{ Params: SubParams }>('/api/subs/:id/preview', async ({ params }, reply) => {
