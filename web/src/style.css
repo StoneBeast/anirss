@@ -25,6 +25,8 @@
 dialog.modal { color:var(--text); padding:0; margin:auto; max-width:calc(100vw - 32px); max-height:90dvh; overflow-wrap:anywhere }
 dialog.modal::backdrop, dialog.drawer::backdrop { background:rgb(2 6 11 / 72%); backdrop-filter:blur(7px) }
 html[data-theme=light] dialog.modal::backdrop, html[data-theme=light] dialog.drawer::backdrop { background:rgb(22 36 54 / 32%) }
+/* 让表单参与弹窗的纵向布局，正文可收缩并滚动。 */
+#extra-form { display:flex; flex-direction:column; min-height:0 }
 body:has(dialog[open]) { overflow:hidden }
 
 /* 文件按钮与文件名共用一行，在 38px 输入框内上下等距。 */

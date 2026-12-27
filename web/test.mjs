@@ -1511,6 +1511,12 @@ try {
   await expect(page.locator('#x-library-preview')).toContainText('补番甲')
   await expect(page.locator('#x-library-preview')).toContainText('补番乙')
   await expect(page.locator('#x-library-preview')).toContainText(join(dir, 'one'))
+  const extraBody = compose.locator('.modal-body')
+  await expect.poll(() => extraBody.evaluate(el => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop
+  })).toBeGreaterThan(0)
+  await expect(compose.locator('.modal-foot')).toBeInViewport({ ratio: 1 })
   await page.getByLabel('第 2 个任务的季号').fill('7')
   await page.route('**/api/extras', route => route.request().postData()?.includes(hashB)
     ? route.fulfill({status:409,json:{error:'模拟单项失败'}}) : route.continue())
