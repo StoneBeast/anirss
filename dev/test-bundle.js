@@ -12,6 +12,64 @@ function checkHeaders(response) {
   assert.strictEqual(response.headers.get('x-content-type-options'), 'nosniff');
 }
 
+async function verifyInjection() {
+  const { createApp } = require('./api.bundle.js');
+  const calls = [];
+  const session = { type: 'admin', csrfToken: 'test' };
+  const api = createApp({
+    app: 'anirss-next', version: 'test', socket: false, port: null,
+    resolveContext: (_req, source) => source,
+    auth: {
+      isCorrupt: () => false,
+      isInitialized: () => true,
+      authenticateRequest(req, source, { isPoll }) {
+        assert.deepEqual(source, { isSocketGateway: false, gatewayPrefix: '' });
+        calls.push(isPoll ? 'poll' : 'auth');
+        return req.headers.cookie ? { ok: true, session } : { ok: false };
+      },
+      verifyWriteRequest(req, _source, options) {
+        assert.equal(options.session, session);
+        calls.push('csrf');
+        if (req.headers['x-csrf-token'] !== session.csrfToken) {
+          throw Object.assign(new Error('denied'), { status: 403, code: 'CSRF' });
+        }
+      },
+    },
+    readLogs() { calls.push('logs'); return []; },
+    findPath(id) { calls.push('find'); return { id }; },
+    deletePath(item) { calls.push(`delete:${item.id}`); },
+    readJson() { calls.push('parse'); throw new Error('unexpected body'); },
+  });
+  const headers = { cookie: 'test=1' };
+  try {
+    assert.equal((await api.inject('/api/health')).statusCode, 200);
+    assert.deepEqual(calls, []);
+    for (const url of ['/api/logs', '/api/logs/', '/api/unknown']) {
+      const result = await api.inject(url);
+      assert.equal(result.statusCode, 401);
+      assert.equal(result.json().code, 'AUTH_REQUIRED');
+      assert.deepEqual(calls.splice(0), ['auth']);
+    }
+    const poll = await api.inject({ url: '/api/logs', headers: { ...headers, 'x-anirss-poll': '1' } });
+    assert.deepEqual(poll.json(), { logs: [] });
+    assert.deepEqual(calls.splice(0), ['poll', 'logs']);
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
+      const url = method === 'POST' ? '/api/paths' : '/api/paths/a';
+      const denied = await api.inject({ method, url, headers, payload: '{' });
+      assert.equal(denied.statusCode, 403);
+      assert.equal(denied.json().code, 'CSRF');
+      assert.deepEqual(calls.splice(0), ['auth', 'csrf']);
+    }
+    const deleted = await api.inject({
+      method: 'DELETE', url: '/api/paths/a', headers: { ...headers, 'x-csrf-token': session.csrfToken },
+    });
+    assert.deepEqual(deleted.json(), { ok: true });
+    assert.deepEqual(calls, ['auth', 'csrf', 'find', 'delete:a']);
+  } finally {
+    await api.close();
+  }
+}
+
 async function verify() {
   assert.throws(() => require.resolve('fastify'), { code: 'MODULE_NOT_FOUND' });
   const { createApp } = require('./api.bundle.js');
@@ -1339,7 +1397,7 @@ function buildAndTest() {
 }
 
 if (process.argv.includes('--verify')) {
-  verify().then(verifySessions).then(verifyWorker).catch((error) => {
+  verifyInjection().then(verify).then(verifySessions).then(verifyWorker).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
