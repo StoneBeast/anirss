@@ -26,3 +26,7 @@ dialog.modal { color:var(--text); padding:0; margin:auto; max-width:calc(100vw -
 dialog.modal::backdrop, dialog.drawer::backdrop { background:rgb(2 6 11 / 72%); backdrop-filter:blur(7px) }
 html[data-theme=light] dialog.modal::backdrop, html[data-theme=light] dialog.drawer::backdrop { background:rgb(22 36 54 / 32%) }
 body:has(dialog[open]) { overflow:hidden }
+
+/* 文件按钮与文件名共用一行，在 38px 输入框内上下等距。 */
+input.input[type=file] { padding-block:5px }
+input.input[type=file]::file-selector-button { box-sizing:border-box; height:26px }

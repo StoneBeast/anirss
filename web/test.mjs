@@ -187,6 +187,18 @@ try {
   page.setDefaultTimeout(5000)
   const root = 'http://127.0.0.1:18778/'
   const baseUrl = packaged ? root + 'app/anirss-next/' : server.resolvedUrls.local[0]
+  async function checkFileAlignment(selector) {
+    const field = page.locator(selector)
+    await expect(field).toBeVisible()
+    const gaps = await field.evaluate(input => {
+      const top = parseFloat(getComputedStyle(input).paddingTop)
+      const height = parseFloat(getComputedStyle(input, '::file-selector-button').height)
+      return [top, input.clientHeight - height - top]
+    })
+    expect(gaps[0]).toBeGreaterThan(0)
+    expect(gaps[1]).toBeCloseTo(gaps[0])
+  }
+
   async function checkFavicon(base) {
     const href = await page.locator('link[rel="icon"]').evaluate(link => link.href)
     expect(href.startsWith(base + 'assets/')).toBeTruthy()
@@ -1533,6 +1545,7 @@ try {
   await page.locator('#x-magnets').fill(`magnet:?xt=urn:btih:${hashA}&dn=Alpha\nmagnet:?xt=urn:btih:${hashB}&dn=Beta`)
   for (const name of ['Alpha', 'Beta']) await expect(page.locator('#x-library-preview')).toContainText('/demo/' + name)
   await page.locator('#x-magnets').fill('')
+  await checkFileAlignment('#x-files')
   await page.locator('#x-files').setInputFiles({ name: 'broken.torrent', mimeType: 'application/x-bittorrent', buffer: Buffer.from('not-a-torrent') })
   await button('添加下载').click()
   await expect(page.getByRole('dialog')).toContainText('有 1 个失败：broken')
@@ -1665,6 +1678,7 @@ try {
   await cardValid.locator('summary').click()
   await checkEscape(cardValid.getByRole('button', { name: /字幕管理/ }))
   await cardValid.getByRole('button', { name: /字幕管理/ }).click()
+  await checkFileAlignment('#extra-subs-file')
   await page.locator('#extra-subs-file').setInputFiles({ name: '保留字幕01.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\n') })
   await expect(page.locator('.subs-list')).toContainText('保留字幕01.ass')
   await button('关闭').click()
@@ -1864,6 +1878,7 @@ try {
   await button('导入字幕').click()
   await page.locator('#media-tool-target').fill(season1Dir)
   const subImportRequest = page.waitForRequest(api + 'media-library/subtitles/preview')
+  await checkFileAlignment('#media-tool-files')
   await page.locator('#media-tool-files').setInputFiles([
     { name: '01.sc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\nsc') },
     { name: '01.tc.ass', mimeType: 'text/plain', buffer: Buffer.from('[Script Info]\ntc') },
