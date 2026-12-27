@@ -1,3 +1,4 @@
+import { Type } from 'typebox';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import type { ParsedUrlQuery } from 'node:querystring';
@@ -33,10 +34,34 @@ export interface ExtraQueries {
   }>;
 }
 
+export const publicExtra = Type.Object({
+  id: Type.String(), name: Type.String(), source: Type.String(), paused: Type.Boolean(), ok: Type.Boolean(),
+  error: Type.String(), episode: Type.Union([Type.Number(), Type.Null()]), episodeLabel: Type.String(),
+  episodeKind: Type.String(), libraryId: Type.String(), seriesName: Type.String(),
+  subs: Type.Array(Type.Object({ name: Type.String(), label: Type.String(), size: Type.Number(), at: Type.Number() })),
+  qb: Type.Union([Type.Object({}, { additionalProperties: true }), Type.Null()]),
+  hardlink: Type.Union([Type.Object({
+    dest: Type.String(), destResolved: Type.String(), enabled: Type.Boolean(), done: Type.Boolean(),
+    rename: Type.Boolean(), offset: Type.Number(), subOffset: Type.Union([Type.Number(), Type.Null()]),
+  }, { additionalProperties: true }), Type.Null()]),
+}, { additionalProperties: true });
+const extraList = Type.Object({ extras: Type.Array(publicExtra) });
+const savedExtra = Type.Object({ ok: Type.Literal(true), extra: publicExtra });
+const refresh = Type.Object({
+  ...extraList.properties, ok: Type.Boolean(), at: Type.Number(), missing: Type.Integer(),
+  error: Type.Optional(Type.String()), hardlinked: Type.Optional(Type.Integer()),
+});
+const paths = Type.Object({
+  entries: Type.Array(Type.Union([
+    Type.Object({ name: Type.String(), savePath: Type.String(), destResolved: Type.String() }),
+    Type.Object({ name: Type.String(), error: Type.String() }),
+  ])),
+});
+
 export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
   routes.get<{ Querystring: ParsedUrlQuery }>('/api/hardlink/probe', async ({ query }) =>
     ({ ok: true, probe: context.probeHardlinkPath(query.path) }));
-  routes.get('/api/extras', async () => ({ extras: context.readExtras() }));
+  routes.get('/api/extras', { schema: { response: { 200: extraList } } }, async () => ({ extras: context.readExtras() }));
   routes.register(async (json) => {
     json.removeAllContentTypeParsers();
     json.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
@@ -44,11 +69,11 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
       ({ ok: true, hardlink: context.saveHardlink(body ?? {}) }));
     json.post<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/subs/fetch', async ({ params, body }) =>
       context.fetchSubtitles(params.id, body ?? {}));
-    json.put<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/hardlink', async ({ params, body }) =>
+    json.put<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/hardlink', { schema: { response: { 200: savedExtra } } }, async ({ params, body }) =>
       ({ ok: true, extra: context.updateExtraHardlink(params.id, body ?? {}) }));
-    json.post<{ Body: Body }>('/api/extras/preview-paths',
+    json.post<{ Body: Body }>('/api/extras/preview-paths', { schema: { response: { 200: paths } } },
       async (request) => context.previewExtraPaths(request.body ?? {}));
-    json.post<{ Body: Body }>('/api/extras', async (request, reply) => {
+    json.post<{ Body: Body }>('/api/extras', { schema: { response: { 201: savedExtra } } }, async (request, reply) => {
       const extra = await context.addMagnet(request.body ?? {});
       return reply.code(201).send({ ok: true, extra });
     });
@@ -56,7 +81,7 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
   routes.register(async (upload) => {
     upload.removeAllContentTypeParsers();
     upload.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readTorrentJson(payload));
-    upload.post<{ Body: Body }>('/api/extras/upload', async (request, reply) => {
+    upload.post<{ Body: Body }>('/api/extras/upload', { schema: { response: { 201: savedExtra } } }, async (request, reply) => {
       const extra = await context.addTorrentFile(request.body ?? {});
       return reply.code(201).send({ ok: true, extra });
     });
@@ -71,7 +96,7 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
     // 刷新可能触发自动硬链接。保留 POST 鉴权，沿用旧入口忽略正文的行为。
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    withoutBody.post('/api/extras/status', async () => context.refreshExtras());
+    withoutBody.post('/api/extras/status', { schema: { response: { 200: refresh } } }, async () => context.refreshExtras());
     withoutBody.post<{ Params: ExtraParams }>('/api/extras/:id/hardlink', async ({ params }) =>
       context.linkExtra(params.id));
     withoutBody.delete<{ Params: ExtraParams; Querystring: ParsedUrlQuery }>('/api/extras/:id/subs',

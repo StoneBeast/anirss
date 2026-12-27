@@ -363,6 +363,14 @@ async function verify() {
   }
 }
 
+function sampleExtra(id) {
+  const { ExtrasService } = require('./server/extras');
+  return ExtrasService.prototype.publicExtra({
+    id, name: 'Demo', source: 'magnet', hash: 'test', savePath: '/demo', magnet: '', category: '', tags: '',
+    fileName: '', hardlink: { dest: '', enabled: false }, subs: [{ name: '01.ass', size: 7 }],
+  });
+}
+
 function sampleFeedItems() {
   const { Engine } = require('./server/engine');
   const { parseFeed } = require('./server/rss');
@@ -486,7 +494,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
       extraDeletes.push({ id, ...options });
       return { ok: true, deletedTorrent: options.deleteTorrent && id !== 'no-hash' };
     },
-    updateExtraHardlink(id, body) { linkActions.push({ id, body }); return { id }; },
+    updateExtraHardlink(id, body) { linkActions.push({ id, body }); return sampleExtra(id); },
     readSubtitleJson(stream) { return this.readJson(stream, 64 * 1024 * 1024); },
     async uploadSubtitles(id, body) { subtitleActions.push(['upload', id, body]); return subtitleResult; },
     async fetchSubtitles(id, body) { subtitleActions.push(['fetch', id, body]); return subtitleResult; },
@@ -628,7 +636,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     const linkId = 'a%2Fb?';
     const settings = { season: 0, enabled: false, offset: -1 };
     const edited = await link(encodeURIComponent(linkId), 'PUT', JSON.stringify(settings));
-    assert.deepStrictEqual(await edited.json(), { ok: true, extra: { id: linkId } });
+    assert.deepStrictEqual(await edited.json(), { ok: true, extra: sampleExtra(linkId) });
     const linkConflict = await link(encodeURIComponent(linkId), 'POST', '{');
     assert.strictEqual(linkConflict.status, 200);
     assert.deepStrictEqual(await linkConflict.json(), { ok: false, result: { conflicts: 1 }, extra: { id: linkId } });
@@ -1226,7 +1234,7 @@ async function verifySessions() {
   const hardlinkSaves = [];
   const magnets = [];
   const torrents = [];
-  const extras = [{ id: 'x', name: 'Demo', source: 'magnet' }];
+  const extras = [sampleExtra('x')];
   let extraReads = 0;
   let refreshes = 0;
   const previewResult = {
@@ -1279,7 +1287,7 @@ async function verifySessions() {
       if (refreshes === 2) return { ok: true, at: 2, missing: 0, hardlinked: 1, extras };
       return { ok: false, error: '未连接', at: 1, missing: 0, hardlinked: 0, extras };
     },
-    previewExtraPaths(body) { extraInputs.push(body); return { entries: [{ name: 'Demo', error: '路径无效' }] }; },
+    previewExtraPaths(body) { extraInputs.push(body); return { entries: [{ name: 'Demo', error: '路径无效' }, { name: 'A', savePath: '/tmp', destResolved: '' }] }; },
     async testProxy(input) {
       proxyTests.push(input);
       return { ok: false, status: 0, error: 'timeout' };
@@ -1447,7 +1455,7 @@ async function verifySessions() {
     }
     const plan = await verifyWriteAccess(base, headers, record.csrfToken, extraInputs, '/api/extras/preview-paths', 'POST');
     const batch = { entries: [{ name: 'Demo', season: 2 }] };
-    assert.deepStrictEqual(await (await plan(batch)).json(), { entries: [{ name: 'Demo', error: '路径无效' }] });
+    assert.deepStrictEqual(await (await plan(batch)).json(), { entries: [{ name: 'Demo', error: '路径无效' }, { name: 'A', savePath: '/tmp', destResolved: '' }] });
     assert.deepStrictEqual(extraInputs, [batch]);
     const inspectFeed = (action, body) => fetch(`${base}/api/${action}`, {
       method: 'POST', headers: validRefresh, body: JSON.stringify(body),
