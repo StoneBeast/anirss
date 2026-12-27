@@ -12,7 +12,7 @@ const { performance } = require('node:perf_hooks');
 const os = require('node:os');
 const { AuthClient, extractSetCookies } = require('./auth-helper');
 
-const [root, mode, seconds] = process.argv.slice(2);
+const [root, mode, seconds, idleSeconds = '30', idleSamples = '3'] = process.argv.slice(2);
 const host = '127.0.0.1';
 const credentials = { username: 'comparison-admin', password: 'comparison-only-Aa1!', remember: true };
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_|NODE_OPTIONS$)/i.test(key)));
@@ -418,6 +418,29 @@ async function rssMiB(pid) {
   return round(value / 1024);
 }
 
+async function pollState(client, ifNoneMatch) {
+  const start = performance.now();
+  const headers = { 'X-AniRSS-Poll': '1', ...(ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : {}) };
+  const res = await client.raw('/api/state', { headers });
+  const body = await res.arrayBuffer();
+  if (res.status === 304) assert.equal(body.byteLength, 0);
+  else assert.equal(res.status, 200);
+  return { ms: performance.now() - start, status: res.status, etag: res.headers.get('etag') };
+}
+
+async function fixedLoad(client, tag, conditional, count) {
+  const times = [];
+  // Four workers / fixed count. Warm keep-alive connections before measurement.
+  for (let i = 0; i < count; i += 4) {
+    const wave = await Promise.all(Array.from({ length: 4 }, () => pollState(client, conditional ? tag : undefined)));
+    for (const result of wave) {
+      assert.equal(result.status, conditional ? 304 : 200);
+      times.push(result.ms);
+    }
+  }
+  return times;
+}
+
 async function measure(label, durationMs) {
   return service(label, 'perf', async ({ child, client }) => {
     await delay(1000);
@@ -429,30 +452,9 @@ async function measure(label, durationMs) {
     const gzipBytes = Number(response.headers.get('content-length'));
     const identityBytes = (await response.arrayBuffer()).byteLength;
     assert(tag && gzipBytes > 0 && gzipBytes < identityBytes);
-    const poll = async (conditional) => {
-      const start = performance.now();
-      const headers = { 'X-AniRSS-Poll': '1', ...(conditional ? { 'If-None-Match': tag } : {}) };
-      const res = await client.raw('/api/state', { headers });
-      const body = await res.arrayBuffer();
-      if (res.status === 304) assert.equal(body.byteLength, 0);
-      else assert.equal(res.status, 200);
-      return { ms: performance.now() - start, status: res.status, etag: res.headers.get('etag') };
-    };
-    const fixedLoad = async (conditional, count) => {
-      const times = [];
-      // Four workers / fixed count. Warm keep-alive connections before measurement.
-      for (let i = 0; i < count; i += 4) {
-        const wave = await Promise.all(Array.from({ length: 4 }, () => poll(conditional)));
-        for (const result of wave) {
-          assert.equal(result.status, conditional ? 304 : 200);
-          times.push(result.ms);
-        }
-      }
-      return times;
-    };
-    await fixedLoad(false, 80);
-    const full = summary(await fixedLoad(false, 500));
-    const notModified = summary(await fixedLoad(true, 500));
+    await fixedLoad(client, tag, false, 80);
+    const full = summary(await fixedLoad(client, tag, false, 500));
+    const notModified = summary(await fixedLoad(client, tag, true, 500));
     const warmMiB = await rssMiB(child.pid);
     const samples = [{ elapsedSec: 0, rssMiB: warmMiB }];
     const timings = [];
@@ -470,7 +472,7 @@ async function measure(label, durationMs) {
         await changed.arrayBuffer();
         nextMutation += 30000;
       }
-      const wave = await Promise.all(Array.from({ length: 4 }, () => poll(true)));
+      const wave = await Promise.all(Array.from({ length: 4 }, () => pollState(client, tag)));
       for (const result of wave) {
         timings.push(result.ms);
         if (result.status === 304) hits++;
@@ -553,9 +555,93 @@ async function performanceBaseline() {
   console.log(JSON.stringify({ delta: { idleMiB: round(next.idleMiB - legacy.idleMiB), startupMedianMs: round(next.startup.p50Ms - legacy.startup.p50Ms), fullP95Percent: round((next.full.p95Ms / legacy.full.p95Ms - 1) * 100), conditionalP95Percent: round((next.notModified.p95Ms / legacy.notModified.p95Ms - 1) * 100) } }));
 }
 
+// Separate steady idle RSS from transient startup footprint and load-dependent working set.
+async function steadyIdleBaseline() {
+  const waitMs = Number(idleSeconds) * 1000;
+  const count = Number(idleSamples);
+  assert(Number.isSafeInteger(waitMs) && waitMs >= 1000);
+  assert(Number.isSafeInteger(count) && count > 0);
+  const samples = { legacy: [], next: [] };
+  for (let i = 0; i < count; i++) {
+    const order = i % 2 ? ['next', 'legacy'] : ['legacy', 'next'];
+    for (const label of order) {
+      const name = `steady-idle-${i}`;
+      // Prepare administrator once, then measure a fresh process opening initialized data.
+      await service(label, name, ({ client }) => client.ensureAuthenticated(credentials), { config: { ...seed(), qb: { baseUrl: '', username: '', password: '' } } });
+      const sample = await service(label, name, async ({ child }) => {
+        await delay(1000);
+        const startupMiB = await rssMiB(child.pid);
+        // No requests after this service's health readiness check; no forced GC.
+        await delay(Math.max(0, waitMs - 1000));
+        return { startupMiB, settledMiB: await rssMiB(child.pid) };
+      }, { restart: true });
+      samples[label].push(sample);
+      console.log(JSON.stringify({ steadyIdleSample: label, ...sample }));
+    }
+  }
+  const medians = Object.fromEntries(Object.entries(samples).map(([label, list]) => [label, {
+    startupMedianMiB: quantile(list.map((sample) => sample.startupMiB), 0.5),
+    settledMedianMiB: quantile(list.map((sample) => sample.settledMiB), 0.5),
+  }]));
+  console.log(JSON.stringify({ steadyIdle: { seconds: Number(idleSeconds), samples, medians, startupDeltaMiB: round(medians.next.startupMedianMiB - medians.legacy.startupMedianMiB), settledDeltaMiB: round(medians.next.settledMedianMiB - medians.legacy.settledMedianMiB) } }));
+}
+
+// Warm both actual processes equally, then alternate four burst rounds on the same host.
+// Only one process receives the measured traffic at a time. Keep-alive, same data and
+// concurrency are retained; reverse both version and 200/304 order every second round.
+async function warmedLatencyBaseline() {
+  const results = { legacy: [], next: [] };
+  const setup = async ({ client }) => {
+    await client.ensureAuthenticated(credentials);
+    const res = await client.raw('/api/state');
+    assert.equal(res.status, 200);
+    const etag = res.headers.get('etag');
+    assert(etag);
+    await res.arrayBuffer();
+    return { client, etag };
+  };
+  await service('legacy', 'warmed-latency', async (legacy) => {
+    await service('next', 'warmed-latency', async (next) => {
+      const instances = { legacy: await setup(legacy), next: await setup(next) };
+      for (const label of ['legacy', 'next']) {
+        const { client, etag } = instances[label];
+        await fixedLoad(client, etag, false, 500);
+        await fixedLoad(client, etag, true, 500);
+      }
+      await delay(10000);
+      for (let i = 0; i < 4; i++) {
+        const order = i % 2 ? ['next', 'legacy'] : ['legacy', 'next'];
+        for (const label of order) {
+          const { client, etag } = instances[label];
+          const run = {};
+          for (const conditional of i % 2 ? [true, false] : [false, true]) {
+            run[conditional ? 'notModified' : 'full'] = summary(await fixedLoad(client, etag, conditional, 500));
+          }
+          results[label].push(run);
+          console.log(JSON.stringify({ warmedLatencyRound: i + 1, version: label, ...run }));
+        }
+      }
+    });
+  });
+  const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return round((sorted[1] + sorted[2]) / 2);
+  };
+  const medians = Object.fromEntries(Object.entries(results).map(([label, runs]) => [label, {
+    fullP95Ms: median(runs.map((run) => run.full.p95Ms)),
+    conditionalP95Ms: median(runs.map((run) => run.notModified.p95Ms)),
+  }]));
+  console.log(JSON.stringify({ warmedLatency: { rounds: results, medians,
+    fullDeltaMs: round(medians.next.fullP95Ms - medians.legacy.fullP95Ms),
+    fullDeltaPercent: round((medians.next.fullP95Ms / medians.legacy.fullP95Ms - 1) * 100),
+    conditionalDeltaMs: round(medians.next.conditionalP95Ms - medians.legacy.conditionalP95Ms),
+    conditionalDeltaPercent: round((medians.next.conditionalP95Ms / medians.legacy.conditionalP95Ms - 1) * 100),
+  } }));
+}
+
 async function main() {
-  assert(root && ['contract', 'performance', 'all'].includes(mode));
-  if (mode !== 'performance') {
+  assert(root && ['contract', 'performance', 'idle', 'latency', 'all'].includes(mode));
+  if (mode === 'contract' || mode === 'all') {
     const spec = __dirname === root ? require('./openapi.json') : await require('./openapi').openapi();
     allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
     await contract();
@@ -564,6 +650,8 @@ async function main() {
     assert.deepEqual(nextExpiry, oldExpiry);
     console.log(JSON.stringify({ expiry: nextExpiry }));
   }
-  if (mode !== 'contract') await performanceBaseline();
+  if (mode === 'performance' || mode === 'all') await performanceBaseline();
+  if (mode === 'idle') await steadyIdleBaseline();
+  if (mode === 'latency') await warmedLatencyBaseline();
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

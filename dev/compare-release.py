@@ -28,12 +28,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("next_fpk", type=Path)
     parser.add_argument("--legacy-ref", default="v1.16.2")
-    parser.add_argument("--mode", choices=("contract", "performance", "all"), default="all")
+    parser.add_argument("--mode", choices=("contract", "performance", "idle", "latency", "rollback", "all"), default="all")
     parser.add_argument("--soak-seconds", type=int, default=120)
+    parser.add_argument("--idle-seconds", type=int, default=30)
+    parser.add_argument("--idle-samples", type=int, default=3)
     parser.add_argument("--runner-output", type=Path, help="Export trusted unpacked packages and tests to a new tar.gz for an isolated POSIX machine")
     args = parser.parse_args()
-    if args.soak_seconds < 1:
-        parser.error("--soak-seconds must be positive")
+    if min(args.soak_seconds, args.idle_seconds, args.idle_samples) < 1:
+        parser.error("sampling durations and counts must be positive")
     candidate = args.next_fpk.resolve(strict=True)
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", args.legacy_ref + "^{commit}"], cwd=ROOT, text=True
@@ -70,10 +72,18 @@ def main():
             with tarfile.open(args.runner_output.resolve(), "x:gz") as runner:
                 for name in ("legacy", "next", "compare-release.js", "compare-gateway.js", "auth-helper.js", "openapi.json"):
                     runner.add(root / name, arcname=name)
+        elif args.mode == "rollback":
+            legacy_entry = root / "legacy/server/index.js"
+            next_entry = root / "next/server/index.js"
+            next_version = subprocess.check_output(["node", "-e",
+                "process.stdout.write(require(process.argv[1]).APP_VERSION)",
+                str(next_entry.parent / "util.js")], text=True).strip()
+            subprocess.run(["node", "test-upgrade.mjs", str(legacy_entry), str(next_entry),
+                            next_version, "--rollback"], cwd=ROOT / "web", check=True)
         else:
             subprocess.run(["node", str(ROOT / "dev/compare-release.js"), str(root),
-                            args.mode, str(args.soak_seconds)], cwd=ROOT, check=True)
-            if os.name == "posix" and args.mode != "performance":
+                            args.mode, str(args.soak_seconds), str(args.idle_seconds), str(args.idle_samples)], cwd=ROOT, check=True)
+            if os.name == "posix" and args.mode in ("contract", "all"):
                 subprocess.run(["node", str(ROOT / "dev/compare-gateway.js"), str(root)], cwd=ROOT, check=True)
 
 

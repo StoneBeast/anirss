@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -61,6 +61,12 @@ async function api(path, data, method = 'POST') {
 }
 
 try {
+  // Older entrypoints otherwise probe the host for legacy QBRSS data.
+  // Seed only the disposable test directory, never a deployed application's config.
+  if (rollback) {
+    await mkdir(dir)
+    await writeFile(join(dir, 'config.json'), '{}', { flag: 'wx' })
+  }
   rss.listen(0, host)
   await once(rss, 'listening')
   const url = 'http://' + host + ':' + rss.address().port + '/feed'
