@@ -1,3 +1,4 @@
+import { okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 
@@ -21,7 +22,7 @@ export function registerBases(routes: FastifyInstance, context: BaseQueries) {
     // 删除不读取正文，避免无效 JSON 改变旧接口的结果。
     deletes.removeAllContentTypeParsers();
     deletes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    deletes.delete<{ Params: { id: string } }>('/api/bases/:id', async ({ params }) => {
+    deletes.delete<{ Params: { id: string } }>('/api/bases/:id', { schema: okResponse }, async ({ params }) => {
       context.requireCustomBases();
       context.deleteBase(context.findBase(params.id));
       return { ok: true };

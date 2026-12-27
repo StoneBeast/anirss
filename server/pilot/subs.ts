@@ -1,3 +1,4 @@
+import { okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import { sendPreviewError, type PreviewResult } from './preview';
@@ -114,7 +115,7 @@ export function registerSubs(routes: FastifyInstance, context: SubQueries) {
       context.findSub(params.id);
       return { ok: true, sub: context.resetSub(params.id) };
     });
-    withoutBody.delete<{ Params: SubParams }>('/api/subs/:id', async ({ params }) => {
+    withoutBody.delete<{ Params: SubParams }>('/api/subs/:id', { schema: okResponse }, async ({ params }) => {
       context.findSub(params.id);
       context.deleteSub(params.id);
       return { ok: true };

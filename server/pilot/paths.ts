@@ -1,3 +1,4 @@
+import { okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 
@@ -22,7 +23,7 @@ export function registerPaths(routes: FastifyInstance, context: PathQueries) {
   routes.register(async (deletes) => {
     deletes.removeAllContentTypeParsers();
     deletes.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    deletes.delete<{ Params: { id: string } }>('/api/paths/:id', async ({ params }) => {
+    deletes.delete<{ Params: { id: string } }>('/api/paths/:id', { schema: okResponse }, async ({ params }) => {
       context.deletePath(context.findPath(params.id));
       return { ok: true };
     });

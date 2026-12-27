@@ -50,6 +50,11 @@ async function verifyInjection() {
     readLogs() { calls.push('logs'); return []; },
     findPath(id) { calls.push('find'); return { id }; },
     deletePath(item) { calls.push(`delete:${item.id}`); },
+    requireCustomBases() { calls.push('custom'); },
+    findBase(id) { calls.push('find'); return { id }; },
+    deleteBase(item) { calls.push(`delete:${item.id}`); },
+    findSub(id) { calls.push('find'); return { id }; },
+    deleteSub(id) { calls.push(`delete:${id}`); },
     readJson() { calls.push('parse'); throw new Error('unexpected body'); },
   });
   const headers = { cookie: 'test=1' };
@@ -74,11 +79,15 @@ async function verifyInjection() {
       assert.equal(denied.json().code, 'CSRF');
       assert.deepEqual(calls.splice(0), ['auth', 'csrf']);
     }
-    const deleted = await api.inject({
-      method: 'DELETE', url: '/api/paths/a', headers: { ...headers, 'x-csrf-token': session.csrfToken },
-    });
-    assert.deepEqual(deleted.json(), { ok: true });
-    assert.deepEqual(calls, ['auth', 'csrf', 'find', 'delete:a']);
+    for (const resource of ['paths', 'bases', 'subs']) {
+      const deleted = await api.inject({
+        method: 'DELETE', url: `/api/${resource}/a`, headers: { ...headers, 'x-csrf-token': session.csrfToken },
+      });
+      assert.equal(deleted.statusCode, 200);
+      assert.deepEqual(deleted.json(), { ok: true });
+      const checks = resource === 'bases' ? ['custom', 'find'] : ['find'];
+      assert.deepEqual(calls.splice(0), ['auth', 'csrf', ...checks, 'delete:a']);
+    }
 
     const state = (extra = {}) => api.inject({ url: '/api/state', headers: { ...headers, ...extra } });
     const plain = await state();
