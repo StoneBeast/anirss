@@ -168,6 +168,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - name: 安装单元测试依赖
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        run: npm ci
+
       - name: 单元测试
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/unit.js

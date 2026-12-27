@@ -41,6 +41,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: 安装单元测试依赖
+        run: npm ci
+
       - name: 单元测试
         run: node dev/unit.js
 
