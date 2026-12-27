@@ -1266,7 +1266,14 @@ async function verifySessions() {
   const previewFailures = [];
   const imports = [];
   let exportsRead = 0;
-  const backup = { app: 'anirss', paths: [{ name: '动画' }] };
+  const { Engine } = require('./server/engine');
+  const isolated = new Engine(new Store(path.join(__dirname, 'backup', 'config.json'), { secret: { env: {} } }));
+  isolated.importConfig({
+    paths: [{ id: 'p', name: '动画', root: path.join(__dirname, 'library') }],
+    subs: [{ id: 's', name: 'Test', enabled: false, seen: { first: 1 } }],
+    extras: [{ id: 'x', name: 'Test', source: 'magnet' }],
+  });
+  const backup = JSON.parse(JSON.stringify(isolated.exportConfig()));
   const mediaReads = [];
   const mediaRow = { source: 'a', target: 'b', reason: '', status: 'ready' };
   const toolReport = (apply) => ({
@@ -1314,7 +1321,7 @@ async function verifySessions() {
     },
     exportConfig() { exportsRead++; return backup; },
     readImportJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
-    importConfig(body) { imports.push(body); return { ok: true, imported: { paths: 1 } }; },
+    importConfig(body) { imports.push(body); return isolated.importConfig(body); },
     async listMediaDirectories(body) {
       mediaReads.push(body);
       return { current: '', parent: null, authorized: true, directories: [] };
@@ -1406,6 +1413,13 @@ async function verifySessions() {
     },
   };
   const api = createApp(context);
+  // 预编码响应直接发送 Buffer，另用已注册的序列化器核对模型不会遗漏字段。
+  const serializers = new Map();
+  api.addHook('onRequest', async (request, reply) => {
+    if (request.url === '/api/export' || request.url === '/api/state') {
+      serializers.set(request.url, reply.getSerializationFunction(200));
+    }
+  });
   try {
     const base = await api.listen({ host: '127.0.0.1', port: 0 });
     const logs = (headers) => fetch(`${base}/api/logs`, { headers });
@@ -1460,11 +1474,19 @@ async function verifySessions() {
     assert.strictEqual(attachment.headers.get('cache-control'), 'no-store');
     assert.match(attachment.headers.get('content-disposition'), /^attachment; filename="anirss-backup-\d{8}\.json"$/);
     assert.strictEqual(attachment.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.deepEqual(JSON.parse(serializers.get('/api/export')(backup)), backup);
     const json = JSON.stringify(backup, null, 2);
     assert.strictEqual(Number(attachment.headers.get('content-length')), Buffer.byteLength(json));
     assert.strictEqual(await attachment.text(), json);
     const restore = await verifyWriteAccess(base, headers, record.csrfToken, imports, '/api/import', 'POST');
-    assert.deepStrictEqual(await (await restore({ data: backup })).json(), { ok: true, imported: { paths: 1 } });
+    const restored = await restore({ data: backup });
+    assert.equal(restored.status, 200);
+    assert.deepEqual(await restored.json(), {
+      ok: true, imported: { paths: 1, subs: 1, extras: 1, hardlink: 1 },
+      totals: { bases: 2, paths: 1, subs: 1, extras: 1 }, passwordsCleared: { qb: false, proxy: false }, note: '',
+    });
+    assert.deepEqual(isolated.data.subs[0].seen, { first: 1 });
+    assert.equal(isolated.data.subs[0].enabled, false);
     assert.deepStrictEqual(imports, [{ data: backup }]);
     const extraUrl = `${base}/api/extras`;
     const probeUrl = `${base}/api/hardlink/probe?path=%2Fa%2Bb%20c%23d`;

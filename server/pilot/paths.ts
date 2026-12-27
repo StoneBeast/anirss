@@ -6,7 +6,7 @@ import { Type, type Static } from 'typebox';
 type JsonObject = Record<string, unknown>;
 
 // 旧预设迁移失败时只有 path，历史创建时间由存储层原样返回。
-const preset = Type.Object({
+export const preset = Type.Object({
   id: Type.String(), name: Type.String(), layout: Type.String(), isDefault: Type.Boolean(),
   root: Type.Optional(Type.String()), path: Type.Optional(Type.String()), createdAt: Type.Optional(Type.Unknown()),
 }, { additionalProperties: true });
