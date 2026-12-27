@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 import { createAuthorization, type Access, type Source, type Session } from './access';
+import { logoutResponse, okResponse } from './responses';
 
 type Body = Record<string, unknown>;
 type Login = { username: string; rawToken: string; record: Session };
@@ -66,7 +67,7 @@ export function registerPublicAuth<C>(
       const login = await auth.login(body ?? {}, ctx);
       return sendLogin(reply, auth, ctx, login, auth.publicSecurity(ctx));
     });
-    routes.post<{ Body: Body }>('/api/auth/recover', async ({ raw, body }, reply) => {
+    routes.post<{ Body: Body }>('/api/auth/recover', { schema: okResponse }, async ({ raw, body }, reply) => {
       const ctx = contexts.get(raw)!;
       await auth.recoverPassword(body ?? {}, ctx);
       reply.header('Set-Cookie', [auth.clearSessionCookieHeader(ctx), auth.bypassPausedCookieHeader(true, ctx)]);
@@ -113,7 +114,7 @@ export function registerSessionAuth<C>(
       const updated = await auth.changePassword(body ?? {}, ctx);
       return sendLogin(reply, auth, ctx, updated, auth.publicSecurity(ctx, updated.record));
     });
-    routes.post('/api/auth/logout', async ({ raw }, reply) => {
+    routes.post('/api/auth/logout', { schema: logoutResponse }, async ({ raw }, reply) => {
       const { ctx, idHash, session } = sessions.get(raw)!;
       const { pauseBypass } = auth.logout(idHash, session);
       const cookies = [auth.clearSessionCookieHeader(ctx)];
