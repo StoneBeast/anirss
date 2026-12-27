@@ -14,6 +14,10 @@ function checkHeaders(response) {
 
 async function verifyInjection() {
   const { createApp } = require('./api.bundle.js');
+  const { createStateCache } = require('./server/state-cache');
+  const { gunzipSync } = require('node:zlib');
+  let revision = 1;
+  let builds = 0;
   const calls = [];
   const session = { type: 'admin', csrfToken: 'test' };
   const api = createApp({
@@ -35,6 +39,14 @@ async function verifyInjection() {
         }
       },
     },
+    readState: createStateCache({
+      stateEtag: () => JSON.stringify(String(revision)),
+      state() {
+        builds++;
+        if (revision === 2) throw new Error('private state details');
+        return { revision };
+      },
+    }),
     readLogs() { calls.push('logs'); return []; },
     findPath(id) { calls.push('find'); return { id }; },
     deletePath(item) { calls.push(`delete:${item.id}`); },
@@ -65,6 +77,41 @@ async function verifyInjection() {
     });
     assert.deepEqual(deleted.json(), { ok: true });
     assert.deepEqual(calls, ['auth', 'csrf', 'find', 'delete:a']);
+
+    const state = (extra = {}) => api.inject({ url: '/api/state', headers: { ...headers, ...extra } });
+    const plain = await state();
+    assert.equal(plain.statusCode, 200);
+    assert.equal(plain.headers.etag, '"1"');
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.deepEqual(plain.json(), { revision: 1 });
+    const compressed = await state({ 'accept-encoding': 'br, gzip' });
+    assert.equal(compressed.statusCode, 200);
+    assert.equal(compressed.headers['content-encoding'], 'gzip');
+    assert.equal(compressed.headers.etag, plain.headers.etag);
+    assert.deepEqual(gunzipSync(compressed.rawPayload), plain.rawPayload);
+    const conditional = { 'if-none-match': plain.headers.etag, 'accept-encoding': 'gzip' };
+    const cached = await state(conditional);
+    assert.equal(cached.statusCode, 304);
+    assert.equal(cached.headers.etag, plain.headers.etag);
+    for (const response of [plain, compressed, cached]) {
+      assert.equal(response.headers.vary, 'Accept-Encoding');
+    }
+    assert.equal(cached.rawPayload.length, 0);
+    assert.equal(cached.headers['content-encoding'], undefined);
+    assert.equal(builds, 1);
+
+    revision++;
+    const failed = await state(conditional);
+    assert.equal(failed.statusCode, 500);
+    assert.deepEqual(failed.json(), { error: '服务器内部错误', code: 'INTERNAL' });
+    assert.equal(failed.headers.etag, undefined);
+    assert.equal(failed.headers['content-encoding'], undefined);
+    revision++;
+    const recovered = await state(conditional);
+    assert.equal(recovered.statusCode, 200);
+    assert.equal(recovered.headers.etag, '"3"');
+    assert.deepEqual(JSON.parse(gunzipSync(recovered.rawPayload).toString()), { revision: 3 });
+    assert.equal(builds, 3);
   } finally {
     await api.close();
   }
