@@ -6,7 +6,6 @@ const path = require('node:path');
 const { isBuiltin } = require('node:module');
 const { execFileSync } = require('node:child_process');
 const { build } = require('esbuild');
-const stringify = require('fast-json-stringify');
 
 function notices(inputs) {
   const packages = new Set();
@@ -30,7 +29,6 @@ function notices(inputs) {
 }
 
 const options = {
-  entryPoints: ['server/pilot/api.ts'],
   write: false,
   bundle: true,
   platform: 'node',
@@ -40,14 +38,22 @@ const options = {
 
 // 只注册路由，不监听端口。按实际交给 Fastify 的 schema 去重，内联联合类型的校验器。
 async function compileResponses() {
-  const source = await build(options);
+  // 生成器有模块级 schema 编号。每次随临时入口独立加载，避免同进程构建串号。
+  const source = await build({
+    ...options,
+    stdin: {
+      contents: "export { createApp } from './server/pilot/api'; export { default as stringify } from 'fast-json-stringify';",
+      resolveDir: process.cwd(),
+    },
+  });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-responses-'));
   const entry = path.join(dir, 'api.cjs');
   const factories = new Map();
   let api;
   try {
     fs.writeFileSync(entry, source.outputFiles[0].contents, { flag: 'wx' });
-    api = require(entry).createApp({});
+    const { createApp, stringify } = require(entry);
+    api = createApp({});
     api.setSerializerCompiler(({ schema }) => {
       const key = JSON.stringify(schema);
       if (!factories.has(key)) {
@@ -70,6 +76,7 @@ async function bundleServer(directory) {
   const contents = await compileResponses();
   const result = await build({
     ...options,
+    entryPoints: ['server/pilot/api.ts'],
     metafile: true,
     minifyWhitespace: true,
     inject: ['anirss:responses'],

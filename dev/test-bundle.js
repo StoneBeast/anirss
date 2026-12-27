@@ -1797,7 +1797,16 @@ async function verifyWorker() {
 async function buildAndTest() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-pilot-'));
   try {
-    await require('./bundle-server').bundleServer(cwd);
+    const { bundleServer } = require('./bundle-server');
+    await bundleServer(cwd);
+    const repeat = path.join(cwd, 'repeat');
+    fs.mkdirSync(repeat);
+    await bundleServer(repeat);
+    for (const file of ['api.bundle.js', 'THIRD-PARTY.txt']) {
+      assert(fs.readFileSync(path.join(cwd, file)).equals(fs.readFileSync(path.join(repeat, file))),
+        `Non-reproducible bundle: ${file}`);
+    }
+    fs.rmSync(repeat, { recursive: true });
     assert.match(fs.readFileSync(path.join(cwd, 'THIRD-PARTY.txt'), 'utf8'), /fastify@5\./);
     fs.cpSync('app/server', path.join(cwd, 'server'), { recursive: true });
     fs.copyFileSync(__filename, path.join(cwd, 'verify.js'));
