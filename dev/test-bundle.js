@@ -1212,6 +1212,15 @@ async function verifySessions() {
   let exportsRead = 0;
   const backup = { app: 'anirss', paths: [{ name: '动画' }] };
   const mediaReads = [];
+  const mediaRow = { source: 'a', target: 'b', reason: '', status: 'ready' };
+  const toolReport = (apply) => ({
+    directory: '/demo', rows: [{ ...mediaRow, status: apply ? 'done' : 'ready' }], ...(apply ? {} : { token: 'preview' }),
+  });
+  const libraryReport = (apply) => ({
+    source: '/src', library: '/lib', seriesFolder: 'Demo', seasonFolder: 'Season 1', folders: ['Demo', 'Season 1'],
+    destRoot: '/lib/Demo/Season 1', scanned: 1, skipped: 0, unmatchedSubtitles: 0,
+    rows: [{ ...mediaRow, kind: 'video', status: apply ? 'linked' : 'ready' }], ...(apply ? {} : { token: 'preview' }),
+  });
   const extraInputs = [];
   const probes = [];
   const hardlinkSaves = [];
@@ -1241,11 +1250,11 @@ async function verifySessions() {
     readMediaSubtitleJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
     async manageMediaTool(action, apply, body) {
       mediaReads.push({ action, apply, body });
-      return { rows: [] };
+      return toolReport(apply);
     },
     async manageMediaLibrary(body, apply) {
       mediaReads.push({ body, apply });
-      return { rows: [], ...(apply ? {} : { token: 'preview' }) };
+      return libraryReport(apply);
     },
     exportConfig() { exportsRead++; return backup; },
     readImportJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
@@ -1256,6 +1265,7 @@ async function verifySessions() {
     },
     resolveMediaPaths(body) {
       mediaReads.push(body);
+      if (body.season) return { root: '/demo', import: { path: '/demo/S1', folders: ['S1'] } };
       return { root: '/demo', import: { error: '缺少季号' } };
     },
     readExtras() { extraReads++; return extras; },
@@ -1360,6 +1370,7 @@ async function verifySessions() {
     const headers = { Cookie: `${COOKIE_SESSION}=${rawToken}` };
     for (const [route, input, expected] of [
       ['directories', { path: '' }, { current: '', parent: null, authorized: true, directories: [] }],
+      ['resolve', { libraryId: 'demo', season: 1 }, { root: '/demo', import: { path: '/demo/S1', folders: ['S1'] } }],
       ['resolve', { libraryId: 'demo', season: 0 }, { root: '/demo', import: { error: '缺少季号' } }],
     ]) {
       mediaReads.length = 0;
@@ -1372,7 +1383,7 @@ async function verifySessions() {
       const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, `/api/media-library/${action}`, 'POST');
       const apply = action === 'apply';
       const body = { token: 'preview', apply: !apply };
-      assert.deepStrictEqual(await (await submit(body)).json(), apply ? { rows: [] } : { rows: [], token: 'preview' });
+      assert.deepStrictEqual(await (await submit(body)).json(), libraryReport(apply));
       assert.deepStrictEqual(mediaReads, [{ body, apply }]);
     }
     for (const tool of ['subtitles', 'rename']) {
@@ -1381,7 +1392,7 @@ async function verifySessions() {
         const path = `/api/media-library/${tool}/${action}`;
         const submit = await verifyWriteAccess(base, headers, record.csrfToken, mediaReads, path, 'POST');
         const body = { action: 'ignored', apply: action !== 'apply', token: 'preview' };
-        assert.deepStrictEqual(await (await submit(body)).json(), { rows: [] });
+        assert.deepStrictEqual(await (await submit(body)).json(), toolReport(action === 'apply'));
         assert.deepStrictEqual(mediaReads, [{ action: tool, apply: action === 'apply', body }]);
       }
     }
