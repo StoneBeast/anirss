@@ -135,6 +135,14 @@ async function verifyInjection() {
 async function verifyAccountResponses() {
   const { createApp } = require('./api.bundle.js');
   const session = { type: 'bypass', csrfToken: 'test' };
+  const security = {
+    username: 'admin', initialized: true, activeSessions: 1, hasRecoveryCode: false,
+    recoveryCodeMask: '', recoveryCodePrompt: true, canGenerateRecoveryCodeWithoutPassword: false,
+    bypass: { enabled: true, allowlist: ['127.0.0.1'] }, trustedProxies: [], envTrustedProxies: [],
+    currentClientIp: '127.0.0.1', currentPeerIp: '127.0.0.1', viaTrustedProxy: false,
+  };
+  const login = { username: 'admin', rawToken: 'fixture', record: { ...session, type: 'password' } };
+  const corrupt = { corrupt: true, initialized: true, authenticated: false, error: 'unavailable' };
   const cookies = ['session=; Max-Age=0', 'paused=1'];
   let recovery;
   const api = createApp({
@@ -145,8 +153,18 @@ async function verifyAccountResponses() {
       isInitialized: () => true,
       authenticateRequest: () => ({ ok: true, session, idHash: 'id' }),
       verifyWriteRequest(req, _ctx, options) {
-        assert.deepEqual(options, req.url.endsWith('/recover') ? { requirePreCsrf: true } : { session });
+        const pre = ['/recover', '/setup', '/bypass'].some((suffix) => req.url.endsWith(suffix));
+        assert.deepEqual(options, pre ? { requirePreCsrf: true } : { session });
       },
+      statusPayload: () => ({ body: corrupt, setCookies: [] }),
+      setup: async () => login,
+      bypassLogin: () => ({ ...login, record: session }),
+      changePassword: async () => login,
+      sessionCookieHeader: () => 'session=test',
+      publicSecurity: () => security,
+      updateSecuritySettings: async () => security,
+      generateRecoveryCode: async () => 'fixture',
+      revokeAllSessions: async () => ({ revoked: 1 }),
       async recoverPassword(body) { recovery = body; },
       logout: () => ({ pauseBypass: true }),
       clearSessionCookieHeader: () => cookies[0],
@@ -154,6 +172,21 @@ async function verifyAccountResponses() {
     },
   });
   try {
+    const identity = { ok: true, username: 'admin', csrfToken: 'test', sessionType: 'password', security };
+    for (const [method, action, status, expected] of [
+      ['GET', 'status', 200, corrupt],
+      ['POST', 'setup', 201, identity],
+      ['POST', 'bypass', 200, { ok: true, username: 'admin', csrfToken: 'test', sessionType: 'bypass' }],
+      ['PUT', 'password', 200, identity],
+      ['GET', 'security', 200, { ok: true, security }],
+      ['PUT', 'security', 200, { ok: true, security }],
+      ['POST', 'recovery-code', 200, { ok: true, recoveryCode: 'fixture', security }],
+      ['POST', 'logout-all', 200, { ok: true, revoked: 1 }],
+    ]) {
+      const result = await api.inject({ method, url: `/api/auth/${action}` });
+      assert.equal(result.statusCode, status, action);
+      assert.deepEqual(result.json(), expected, action);
+    }
     const payload = { recoveryCode: 'test', newPassword: 'fixture' };
     const recover = await api.inject({ method: 'POST', url: '/api/auth/recover', payload });
     assert.equal(recover.statusCode, 200);
@@ -512,7 +545,16 @@ async function verifyListeners(context, headers, csrfToken, password) {
     const cookies = login.headers.getSetCookie();
     assert.strictEqual(cookies.length, 2);
     assert.ok(cookies.every((cookie) => /Path=\/gateway\/?(;|$)/.test(cookie)));
-    const logout = await postAuth('logout', cookies, (await login.json()).csrfToken);
+    const logged = await login.json();
+    const active = await fetch(`${write.Origin}/gateway/api/auth/status`, {
+      headers: { Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; ') },
+    });
+    const statusBody = await active.json();
+    assert.equal(statusBody.authenticated, true);
+    assert.equal(statusBody.sessionType, 'password');
+    assert.equal(statusBody.csrfToken, logged.csrfToken);
+    assert.deepEqual(statusBody.security, logged.security);
+    const logout = await postAuth('logout', cookies, logged.csrfToken);
     assert.strictEqual(logout.status, 200);
     assert.deepEqual(await logout.json(), { ok: true, pauseBypass: false });
     assert.ok(logout.headers.getSetCookie().some((cookie) => /Path=\/gateway\/?(;|$)/.test(cookie) && cookie.includes('Max-Age=0')));

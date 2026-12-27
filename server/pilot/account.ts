@@ -2,7 +2,30 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 import { createAuthorization, type Access, type Source, type Session } from './access';
+import { Type } from 'typebox';
 import { logoutResponse, okResponse } from './responses';
+
+const security = Type.Object({
+  username: Type.String(), initialized: Type.Boolean(), activeSessions: Type.Integer(),
+  hasRecoveryCode: Type.Boolean(), recoveryCodeMask: Type.String(), recoveryCodePrompt: Type.Boolean(),
+  canGenerateRecoveryCodeWithoutPassword: Type.Boolean(),
+  bypass: Type.Object({ enabled: Type.Boolean(), allowlist: Type.Array(Type.String()) }),
+  trustedProxies: Type.Array(Type.String()), envTrustedProxies: Type.Array(Type.String()),
+  currentClientIp: Type.String(), currentPeerIp: Type.String(), viaTrustedProxy: Type.Boolean(),
+});
+const identity = { username: Type.String(), csrfToken: Type.String() };
+const sessionFields = { ...identity, sessionType: Type.String() };
+const login = Type.Object({ ok: Type.Literal(true), ...sessionFields, security });
+const bypass = Type.Object({ ok: Type.Literal(true), ...sessionFields });
+const statusFields = { corrupt: Type.Literal(false), bypassEligible: Type.Boolean(), bypassPaused: Type.Boolean() };
+const statusResponse = Type.Union([
+  Type.Object({ corrupt: Type.Literal(true), initialized: Type.Literal(true), authenticated: Type.Literal(false), error: Type.String() }),
+  Type.Object({ ...statusFields, initialized: Type.Boolean(), authenticated: Type.Literal(false), ...identity, currentClientIp: Type.String() }),
+  Type.Object({ ...statusFields, initialized: Type.Literal(true), authenticated: Type.Literal(true), ...sessionFields, security }),
+]);
+const settings = Type.Object({ ok: Type.Literal(true), security });
+const recovery = Type.Object({ ...settings.properties, recoveryCode: Type.String() });
+const revoked = Type.Object({ ok: Type.Literal(true), revoked: Type.Integer({ minimum: 0 }) });
 
 type Body = Record<string, unknown>;
 type Login = { username: string; rawToken: string; record: Session };
@@ -39,7 +62,7 @@ export function registerPublicAuth<C>(
   api: FastifyInstance, host: Host<C>, sourceFor: (req: IncomingMessage) => Source,
 ) {
   const { auth } = host;
-  api.get('/api/auth/status', async ({ raw }, reply) => {
+  api.get('/api/auth/status', { schema: { response: { 200: statusResponse } } }, async ({ raw }, reply) => {
     const status = auth.statusPayload(raw, host.resolveContext(raw, sourceFor(raw)));
     if (status.setCookies.length) reply.header('Set-Cookie', status.setCookies);
     return status.body;
@@ -57,12 +80,12 @@ export function registerPublicAuth<C>(
       if (req.routeOptions.url === '/api/auth/bypass') return {};
       return host.readJson(stream, 4096);
     });
-    routes.post<{ Body: Body }>('/api/auth/setup', async ({ raw, body }, reply) => {
+    routes.post<{ Body: Body }>('/api/auth/setup', { schema: { response: { 201: login } } }, async ({ raw, body }, reply) => {
       const ctx = contexts.get(raw)!;
       const created = await auth.setup(body ?? {}, ctx);
       return sendLogin(reply.code(201), auth, ctx, created, auth.publicSecurity(ctx, created.record));
     });
-    routes.post<{ Body: Body }>('/api/auth/login', async ({ raw, body }, reply) => {
+    routes.post<{ Body: Body }>('/api/auth/login', { schema: { response: { 200: login } } }, async ({ raw, body }, reply) => {
       const ctx = contexts.get(raw)!;
       const login = await auth.login(body ?? {}, ctx);
       return sendLogin(reply, auth, ctx, login, auth.publicSecurity(ctx));
@@ -73,7 +96,7 @@ export function registerPublicAuth<C>(
       reply.header('Set-Cookie', [auth.clearSessionCookieHeader(ctx), auth.bypassPausedCookieHeader(true, ctx)]);
       return { ok: true };
     });
-    routes.post('/api/auth/bypass', async ({ raw }, reply) => {
+    routes.post('/api/auth/bypass', { schema: { response: { 200: bypass } } }, async ({ raw }, reply) => {
       const ctx = contexts.get(raw)!;
       return sendLogin(reply, auth, ctx, auth.bypassLogin(ctx));
     });
@@ -96,20 +119,20 @@ export function registerSessionAuth<C>(
       if (path === '/api/auth/logout') return {};
       return host.readJson(stream, path === '/api/auth/security' ? 16384 : 4096);
     });
-    routes.get('/api/auth/security', async ({ raw }) => {
+    routes.get('/api/auth/security', { schema: { response: { 200: settings } } }, async ({ raw }) => {
       const { ctx, session } = sessions.get(raw)!;
       return { ok: true, security: auth.publicSecurity(ctx, session) };
     });
-    routes.put<{ Body: Body }>('/api/auth/security', async ({ raw, body }) => {
+    routes.put<{ Body: Body }>('/api/auth/security', { schema: { response: { 200: settings } } }, async ({ raw, body }) => {
       const { ctx } = sessions.get(raw)!;
       return { ok: true, security: await auth.updateSecuritySettings(body ?? {}, ctx) };
     });
-    routes.post<{ Body: Body }>('/api/auth/recovery-code', async ({ raw, body }) => {
+    routes.post<{ Body: Body }>('/api/auth/recovery-code', { schema: { response: { 200: recovery } } }, async ({ raw, body }) => {
       const { ctx, idHash } = sessions.get(raw)!;
       const recoveryCode = await auth.generateRecoveryCode(body ?? {}, ctx, idHash);
       return { ok: true, recoveryCode, security: auth.publicSecurity(ctx) };
     });
-    routes.put<{ Body: Body }>('/api/auth/password', async ({ raw, body }, reply) => {
+    routes.put<{ Body: Body }>('/api/auth/password', { schema: { response: { 200: login } } }, async ({ raw, body }, reply) => {
       const { ctx } = sessions.get(raw)!;
       const updated = await auth.changePassword(body ?? {}, ctx);
       return sendLogin(reply, auth, ctx, updated, auth.publicSecurity(ctx, updated.record));
@@ -122,7 +145,7 @@ export function registerSessionAuth<C>(
       reply.header('Set-Cookie', cookies);
       return { ok: true, pauseBypass };
     });
-    routes.post<{ Body: Body }>('/api/auth/logout-all', async ({ raw, body }, reply) => {
+    routes.post<{ Body: Body }>('/api/auth/logout-all', { schema: { response: { 200: revoked } } }, async ({ raw, body }, reply) => {
       const { ctx, session } = sessions.get(raw)!;
       const out = await auth.revokeAllSessions(body ?? {}, ctx);
       const cookies = [auth.clearSessionCookieHeader(ctx)];
