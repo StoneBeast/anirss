@@ -76,7 +76,7 @@ async function test() {
   try {
     const result = await session.testQb(form, controller.signal)
     defaultPath.value = result.defaultSavePath
-    lastTest.value = { ok: true, ...result, at: Date.now() }
+    lastTest.value = { ...result, at: Date.now() }
     message.value = '连接成功 · qBittorrent ' + result.version + ' · Web API ' + result.webapi
       + (result.defaultSavePath ? ' · 默认目录 ' + result.defaultSavePath : '')
   } catch (e) {

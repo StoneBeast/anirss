@@ -8,7 +8,8 @@ const session = useSession()
 const message = ref('')
 const error = ref('')
 const testing = ref(false)
-const testResult = ref<Awaited<ReturnType<typeof session.testProxy>>>()
+type ProxyFailure = { ok: false; error: string }
+const testResult = ref<Awaited<ReturnType<typeof session.testProxy>> | ProxyFailure>()
 const settings = ref<HTMLFormElement>()
 const controller = new AbortController()
 onUnmounted(() => controller.abort())
@@ -23,7 +24,7 @@ async function test() {
     if (result.ok) message.value = `蜜柑访问成功 · HTTP ${result.status} · ${Math.round(result.durationMs)} ms`
     else error.value = '访问失败，请检查代理地址、认证信息和直连规则'
   } catch (e) {
-    testResult.value = { ok: false, status: 0, durationMs: 0, error: e instanceof Error ? e.message : '无法完成测试' }
+    testResult.value = { ok: false, error: e instanceof Error ? e.message : '无法完成测试' }
     error.value = '无法完成测试，请检查网络后重试'
   } finally {
     testing.value = false

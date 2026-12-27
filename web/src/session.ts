@@ -1,22 +1,13 @@
+import type { paths } from './api.generated'
 import type { newExtraDraft } from './extras-helpers'
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-export interface AuthSecurity {
-  username: string
-  initialized: boolean
-  activeSessions: number
-  hasRecoveryCode: boolean
-  recoveryCodeMask?: string
-  recoveryCodePrompt?: boolean
-  canGenerateRecoveryCodeWithoutPassword?: boolean
-  bypass: { enabled: boolean; allowlist: string[] }
-  trustedProxies: string[]
-  envTrustedProxies: string[]
-  currentClientIp: string
-  currentPeerIp?: string
-  viaTrustedProxy: boolean
-}
+// 只取成功 JSON 正文，保留页面独有的匿名、加载和错误状态。
+type Success<T extends { responses: object }> = T['responses'][keyof T['responses'] & (200 | 201 | 202)]
+type Json<T extends { responses: object }> = Success<T> extends { content: { 'application/json': infer Body } } ? Body : never
+type AuthStatus = Json<paths['/api/auth/status']['get']>
+export type AuthSecurity = Json<paths['/api/auth/security']['get']>['security']
 export interface Auth {
   initialized: boolean
   authenticated: boolean
@@ -87,12 +78,8 @@ interface ProxyConfig {
 }
 export type ProxyInput = Omit<ProxyConfig, 'hasPassword' | 'configured' | 'label'> & { password: string; clearPassword: boolean }
 export interface LogEntry { at: number; level: string; msg: string }
-export interface UpdateResult {
-  updateAvailable?: boolean
-  latestVersion?: string
-  releaseUrl?: string
-  error?: string
-}
+type Release = Json<paths['/api/updates/check']['post']>
+export type UpdateResult = Partial<Release> & { error?: string }
 export interface HardlinkConfig {
   mode: 'season' | 'mirror'
   videoExts: string
@@ -269,7 +256,7 @@ export const useSession = defineStore('session', () => {
       auth.value = { ...(auth.value ?? { initialized: true }), authenticated: false }
       error.value = '登录状态已失效，请重新登录'
     }
-    request<Auth>('auth/status').then(st => {
+    request<AuthStatus>('auth/status').then(st => {
       if (epoch !== authEpoch.value) return
       if (st.authenticated) {
         auth.value = st
@@ -330,20 +317,20 @@ export const useSession = defineStore('session', () => {
       if (action === 'logout') {
         await request('auth/logout', {})
         clearBusinessState()
-        auth.value = await request<Auth>('auth/status')
+        auth.value = await request<AuthStatus>('auth/status')
         return
       }
       if (action) {
         await request('auth/' + action, credentials ?? {})
         authEpoch.value++
       }
-      let status = await request<Auth>('auth/status')
+      let status = await request<AuthStatus>('auth/status')
       if (!action && !status.corrupt && status.initialized && !status.authenticated && status.bypassEligible && !status.bypassPaused) {
         auth.value = status
         try {
           await request('auth/bypass', {})
           authEpoch.value++
-          status = await request<Auth>('auth/status')
+          status = await request<AuthStatus>('auth/status')
         } catch {
           // 免密进入失败时回退登录页
         }
@@ -399,7 +386,7 @@ export const useSession = defineStore('session', () => {
     const epoch = authEpoch.value
     securityError.value = ''
     try {
-      const { security } = await request<{ security: AuthSecurity }>('auth/security')
+      const { security } = await request<Json<paths['/api/auth/security']['get']>>('auth/security')
       if (epoch !== authEpoch.value || !auth.value) return
       auth.value = { ...auth.value, security }
     } catch (e) {
@@ -412,7 +399,7 @@ export const useSession = defineStore('session', () => {
     if (busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const res = await request<{ username: string; sessionType: string; csrfToken: string; security: AuthSecurity }>(
+      const res = await request<Json<paths['/api/auth/password']['put']>>(
         'auth/password', input, 'PUT')
       authEpoch.value++
       auth.value = {
@@ -433,21 +420,21 @@ export const useSession = defineStore('session', () => {
 
   async function generateRecoveryCode(currentPassword?: string) {
     const body = currentPassword ? { currentPassword } : {}
-    const res = await request<{ recoveryCode: string; security: AuthSecurity }>('auth/recovery-code', body)
+    const res = await request<Json<paths['/api/auth/recovery-code']['post']>>('auth/recovery-code', body)
     if (auth.value) auth.value = { ...auth.value, security: res.security }
     return res
   }
 
   async function recoverPassword(recoveryCode: string, newPassword: string) {
     await request('auth/recover', { recoveryCode, newPassword })
-    auth.value = await request<Auth>('auth/status')
+    auth.value = await request<AuthStatus>('auth/status')
   }
 
   async function updateSecurity(input: { bypassEnabled: boolean; bypassAllowlist: string; trustedProxies: string; currentPassword: string }) {
     if (busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const res = await request<{ security: AuthSecurity }>('auth/security', input, 'PUT')
+      const res = await request<Json<paths['/api/auth/security']['put']>>('auth/security', input, 'PUT')
       if (auth.value) auth.value = { ...auth.value, security: res.security }
       return res.security
     } finally {
@@ -461,7 +448,7 @@ export const useSession = defineStore('session', () => {
     try {
       await request('auth/logout-all', { currentPassword })
       clearBusinessState()
-      auth.value = await request<Auth>('auth/status')
+      auth.value = await request<AuthStatus>('auth/status')
     } finally {
       busy.value = false
     }
@@ -522,13 +509,7 @@ export const useSession = defineStore('session', () => {
     }
   }
   function previewDraft(url: string, include: string, exclude: string, signal: AbortSignal) {
-    return request<{
-      feedTitle: string
-      total: number
-      matched: number
-      truncated: boolean
-      items: { title: string; matched: boolean; reason: string; pubDate: number; size: number; downloadable: boolean }[]
-    }>('preview', { url, include, exclude }, 'POST', signal)
+    return request<Json<paths['/api/preview']['post']>>('preview', { url, include, exclude }, 'POST', signal)
   }
   const checkMessage = ref('')
   async function checkSub(id?: string, existing = false) {
@@ -537,9 +518,8 @@ export const useSession = defineStore('session', () => {
     error.value = checkMessage.value = ''
     try {
       if (id) {
-        const result = await request<{
-          newCount: number; downloaded: number; duplicates: number; skippedCount: number; failed: number
-        }>('subs/' + encodeURIComponent(id) + (existing ? '/download-existing' : '/check'), { includeExisting: true })
+        const result = await request<Json<paths['/api/subs/{id}/check' | '/api/subs/{id}/download-existing']['post']>>(
+          'subs/' + encodeURIComponent(id) + (existing ? '/download-existing' : '/check'), { includeExisting: true })
         const duplicates = result.duplicates || 0
         checkMessage.value = [
           '检查完成，新增 ' + result.newCount + ' 条', '提交 ' + (result.downloaded - duplicates) + ' 条',
@@ -548,7 +528,7 @@ export const useSession = defineStore('session', () => {
           result.failed && '失败 ' + result.failed + ' 条'
         ].filter(Boolean).join('，')
       } else {
-        const r = await request<{ started: number; total: number }>('check-all', {})
+        const r = await request<Json<paths['/api/check-all']['post']>>('check-all', {})
         checkMessage.value = r.started ? '已开始检查 ' + r.started + ' 个追番，后台执行中'
           : r.total ? '所有追番都在检查队列中' : '没有启用的追番'
       }
@@ -579,12 +559,7 @@ export const useSession = defineStore('session', () => {
     return request<{ root?: string; import: { path?: string; folders?: string[]; error?: string } }>('media-library/resolve', context, 'POST', signal)
   }
   function browseDirectories(path: string, signal?: AbortSignal) {
-    return request<{
-      current: string
-      parent: string | null
-      authorized?: boolean
-      directories: { name: string; path: string }[]
-    }>('media-library/directories', { path }, 'POST', signal)
+    return request<Json<paths['/api/media-library/directories']['post']>>('media-library/directories', { path }, 'POST', signal)
   }
   function mediaIntake(action: 'preview' | 'apply', body: object) {
     return request<MediaIntakeReport>('media-library/' + action, body)
@@ -593,7 +568,7 @@ export const useSession = defineStore('session', () => {
     return request<MediaToolReport>('media-library/' + mode + '/' + action, body, 'POST', signal)
   }
   function probeLibrary(root: string) {
-    return request<{ probe: { exists: boolean; writable: boolean; message: string } }>(
+    return request<Json<paths['/api/hardlink/probe']['get']>>(
       'hardlink/probe?path=' + encodeURIComponent(root))
   }
   async function setDefaultPath(libraryId: string) {
@@ -601,7 +576,7 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const saved = await request<{ libraryId: string }>('paths/default-download', { libraryId }, 'PUT')
+      const saved = await request<Json<paths['/api/paths/default-download']['put']>>('paths/default-download', { libraryId }, 'PUT')
       for (const path of data.value.paths) path.isDefault = path.id === saved.libraryId
     } catch (e) {
       error.value = e instanceof Error ? e.message : '设置默认目录失败'
@@ -626,7 +601,7 @@ export const useSession = defineStore('session', () => {
     }
   }
   function resolveName(url: string, signal: AbortSignal) {
-    return request<{ name: string }>('resolve', { url }, 'POST', signal)
+    return request<Json<paths['/api/resolve']['post']>>('resolve', { url }, 'POST', signal)
   }
   async function clearDownloads() {
     if (!data.value || busy.value) throw new Error('请稍后重试')
@@ -661,30 +636,18 @@ export const useSession = defineStore('session', () => {
     }
   }
   async function downloadItem(id: string, key: string, force: boolean) {
-    const { record } = await request<{ record: { status: string; error?: string } }>(
+    const { record } = await request<Json<paths['/api/subs/{id}/download']['post']>>(
       'subs/' + encodeURIComponent(id) + '/download', { key, force })
     if (record.status === 'duplicate') return '相同地址已经提交过，已跳过'
     if (record.status !== 'ok') throw new Error(record.error || '下载失败')
     return force ? '已忽略下载记录，重新提交到 qBittorrent' : '已提交到 qBittorrent'
   }
   function skipItem(id: string, key: string, skipped: boolean) {
-    return request<{ item: { skipped: boolean; seen: boolean } }>(
+    return request<Json<paths['/api/subs/{id}/skip-item']['put']>>(
       'subs/' + encodeURIComponent(id) + '/skip-item', { key, skipped }, 'PUT')
   }
   function preview(id: string, signal: AbortSignal) {
-    return request<{
-      total: number
-      matched: number
-      truncated: boolean
-      feedTitle: string
-      fetchedAt: number
-      newCount: number
-      items: {
-        key: string; title: string; matched: boolean; skipped: boolean; seen: boolean
-        downloadable: boolean; downloaded: boolean; reason: string; episodeLabel: string
-        link: string; pubDate: number; size: number; torrentUrl: string
-      }[]
-    }>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
+    return request<Json<paths['/api/subs/{id}/preview']['post']>>('subs/' + encodeURIComponent(id) + '/preview', {}, 'POST', signal)
   }
   function search(q: string, baseId: string, signal: AbortSignal, phase: 'core' | 'full' = 'core') {
     const params = new URLSearchParams({ q, baseId, phase })
@@ -704,7 +667,7 @@ export const useSession = defineStore('session', () => {
   }
   async function testQb(input: QbInput, signal: AbortSignal) {
     const current = data.value
-    const result = await request<{ version: string; webapi: string; defaultSavePath: string }>(
+    const result = await request<Json<paths['/api/qb/test']['post']>>(
       'qb/test', { ...input, useSavedPassword: !input.clearPassword }, 'POST', signal)
     // 只有后端能判定草稿是否与已保存的凭据一致。
     const snapshot = await request<Snapshot>('state', undefined, 'GET', signal).catch(() => undefined)
@@ -816,13 +779,13 @@ export const useSession = defineStore('session', () => {
     }
   }
   async function uploadExtraSubs(id: string, files: { name: string; data: string }[], label: string) {
-    const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
+    const res = await request<Json<paths['/api/extras/{id}/subs/upload']['post']>>(
       'extras/' + encodeURIComponent(id) + '/subs/upload', { files, label })
     if (data.value) data.value = await request<Snapshot>('state')
     return res
   }
   async function fetchExtraSubs(id: string, url: string, label: string) {
-    const res = await request<{ added?: { name: string }[]; skipped?: { name: string; reason?: string }[]; link?: { linked?: number; copied?: number; existed?: number; conflicts?: number; error?: string } }>(
+    const res = await request<Json<paths['/api/extras/{id}/subs/fetch']['post']>>(
       'extras/' + encodeURIComponent(id) + '/subs/fetch', { url, label })
     if (data.value) data.value = await request<Snapshot>('state')
     return res
@@ -844,7 +807,7 @@ export const useSession = defineStore('session', () => {
     }
   }
   function testProxy(input: ProxyInput, signal: AbortSignal) {
-    return request<{ ok: boolean; status: number; durationMs: number; url?: string; bytes?: number; proxy?: { label?: string }; error?: string }>('proxy/test', {
+    return request<Json<paths['/api/proxy/test']['post']>>('proxy/test', {
       ...input, useSavedPassword: !input.clearPassword, url: 'https://mikanime.tv/'
     }, 'POST', signal)
   }
@@ -856,10 +819,7 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const result = await request<{
-        imported: { qb?: number; proxy?: number }
-        totals: { paths: number; subs: number; extras: number }
-      }>('import', payload as object)
+      const result = await request<Json<paths['/api/import']['post']>>('import', payload as object)
       if (result.imported.qb) clearQbLive()
       data.value = await request<Snapshot>('state')
       return result
@@ -872,7 +832,7 @@ export const useSession = defineStore('session', () => {
     const epoch = authEpoch.value
     updateChecking.value = true
     try {
-      const result = await request<UpdateResult>('updates/check', {})
+      const result = await request<Release>('updates/check', {})
       if (epoch !== authEpoch.value) return
       nextUpdateCheckAt = Date.now() + 6 * 3600 * 1000
       updateResult.value = result
