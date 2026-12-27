@@ -60,6 +60,7 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm run test:bundle
+      - run: npm run check:api
       - run: npm ci --prefix web
       - run: npm --prefix web run build:next
       - name: 构建并验证独立 Next 镜像
