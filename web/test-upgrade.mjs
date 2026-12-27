@@ -24,7 +24,8 @@ const rss = createServer((_, res) => {
 })
 const { host, origin, env } = await testServer()
 const credentials = { username: 'upgrade-admin', password: randomUUID() + 'Aa1!' }
-const client = await request.newContext({ baseURL: origin + (stable ? '/app/anirss/api/' : rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } })
+const clientOptions = { baseURL: origin + (stable ? '/app/anirss/api/' : rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } }
+let client = await request.newContext(clientOptions)
 Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
 
 async function run(server, check) {
@@ -231,6 +232,7 @@ try {
     assert.equal(result.downloaded, 0)
     assert.equal(result.failed, 0)
   }
+  const originalSession = stable ? await client.storageState() : undefined
   if (rollback) {
     assert.notEqual(previousVersion, expectedVersion)
     env.ANIRSS_DATA = join(root, 'candidate')
@@ -429,6 +431,11 @@ try {
   }
   if (rollback) {
     env.ANIRSS_DATA = dir
+    // Roll back the client alongside the data copy. Both releases use anirss_sid.
+    if (stable) {
+      await client.dispose()
+      client = await request.newContext({ ...clientOptions, storageState: originalSession })
+    }
     await run(previous, async () => {
       await verify(previousVersion)
       await api('auth/logout', {})
