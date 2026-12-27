@@ -117,7 +117,7 @@ async function clearAll() {
 
 <template>
   <dialog ref="dialog" class="modal" aria-labelledby="extra-subs-title"
-    @cancel.prevent="!busy && emit('close')">
+    @cancel.self.prevent="!busy && emit('close')">
     <div class="modal-head">
       <div>
         <h2 class="modal-title" id="extra-subs-title">字幕管理 · {{ extra?.name || '' }}</h2>

@@ -274,7 +274,7 @@ async function submit() {
 
 <template>
   <dialog :data-dirty="dirty ? true : undefined" ref="dialog" class="modal extra-modal extra-compose" aria-labelledby="extra-compose-title"
-    @cancel.prevent="!submitting && emit('close')">
+    @cancel.self.prevent="!submitting && emit('close')">
     <form id="extra-form" @input="dirty = true" @change="dirty = true" autocomplete="off" @submit.prevent="submit">
       <div class="modal-head">
         <h2 class="modal-title" id="extra-compose-title">新增补番</h2>
