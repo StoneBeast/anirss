@@ -17,7 +17,7 @@ def plan(paths, full=False):
         if path.startswith("web/") or path == "dev/build-next.py":
             jobs.add("next")
         elif path in ("Dockerfile", ".dockerignore", "docker-compose.yml"):
-            jobs.update(("docker", "deploy", "next"))
+            jobs.update(("docker", "deploy", "next", "package"))
         elif path.startswith(("cmd/", "config/", "wizard/")) or path == "manifest":
             jobs.update(("package", "deploy", "next"))
         elif path in (

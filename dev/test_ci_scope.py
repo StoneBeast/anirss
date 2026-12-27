@@ -24,7 +24,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(plan(["app/server/rss.js"]), {"lint", "test", "next", "quick"})
 
     def test_combined(self):
-        self.assertEqual(plan(["Dockerfile"]), {"docker", "deploy", "next"})
+        self.assertEqual(plan(["Dockerfile"]), {"docker", "deploy", "next", "package"})
         self.assertEqual(plan(["Dockerfile", "manifest"]), {"deploy", "next", "docker", "package"})
 
     def test_fallback(self):
@@ -111,7 +111,8 @@ class WorkflowTests(unittest.TestCase):
             if key == "scope":
                 continue
             with self.subTest(job=key):
-                self.assertIn("    needs: scope\n", job)
+                needs = "[scope, package]" if key == "docker" else "scope"
+                self.assertIn(f"    needs: {needs}\n", job)
                 self.assertIn("    if: always()\n", job)
                 flags = [f"needs.scope.outputs.{name}" for name in
                          (["ui", "quick"] if key == "ui" else [key])]

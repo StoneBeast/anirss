@@ -272,9 +272,22 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
+        with:
+          node-version: '24'
       - name: 构建并自检
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
-        run: python dev/build-fpk.py
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "$VERSION" == 1.* ]]; then
+            python dev/build-fpk.py --expect-version "$VERSION"
+          else
+            npm ci
+            npm ci --prefix web
+            npm --prefix web run build:stable -- --version "$VERSION"
+          fi
 
       - name: 生成校验和
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
@@ -293,7 +306,7 @@ jobs:
           retention-days: 7
 
   docker:
-    needs: scope
+    needs: [scope, package]
     if: always()
     name: 镜像能构建也能跑
     runs-on: ubuntu-latest
@@ -307,6 +320,17 @@ jobs:
       - uses: actions/checkout@v4
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
 
+      - uses: actions/download-artifact@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        with:
+          name: anirss-fpk
+          path: dist
+      - name: 核验 FPK 并生成镜像上下文
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          export VERSION
+          bash dev/image-from-fpk.sh
       - name: 准备 buildx
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         uses: docker/setup-buildx-action@v3
@@ -315,8 +339,8 @@ jobs:
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: ./Dockerfile
+          context: ./image
+          file: ./image/Dockerfile
           platforms: linux/amd64
           push: false
           load: true
@@ -350,6 +374,7 @@ jobs:
           curl -fsS http://127.0.0.1:18777/api/health
           curl -fsS http://127.0.0.1:18777/api/health | grep -q '"app":"anirss"'
 
+          curl -fsS http://127.0.0.1:18777/ | cmp - image/app/www/index.html
           # 先通过登录拿持久化会话 Cookie 与 CSRF 令牌，再写配置并验证重启后会话与配置均保持
           PRE_CSRF=$(curl -fsS -c .ci-cookies http://127.0.0.1:18777/api/auth/status | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
           CSRF=$(curl -fsS -b .ci-cookies -c .ci-cookies -X POST http://127.0.0.1:18777/api/auth/login \
