@@ -2,20 +2,20 @@
 
 // Run real, unpacked entrypoints; only disposable data, loopback and synthetic fixtures.
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createServer } = require('node:net');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { performance } = require('node:perf_hooks');
+const os = require('node:os');
 const { AuthClient, extractSetCookies } = require('./auth-helper');
 
-const [root] = process.argv.slice(2);
+const [root, mode, seconds] = process.argv.slice(2);
 const host = '127.0.0.1';
 const credentials = { username: 'comparison-admin', password: 'comparison-only-Aa1!', remember: true };
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_|NODE_OPTIONS$)/i.test(key)));
-const { openapi } = require('./openapi');
 let allRoutes;
 const publicRoutes = new Set(['GET /api/health', 'GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/recover', 'POST /api/auth/bypass', 'POST /api/auth/logout']);
 const commonHeaders = ['content-type', 'cache-control', 'x-content-type-options', 'referrer-policy', 'vary', 'content-encoding', 'content-security-policy'];
@@ -39,7 +39,7 @@ async function allocatePort() {
 async function service(label, name, callback, options = {}) {
   const data = path.join(root, name, label);
   await fs.mkdir(data, { recursive: true });
-  if (!options.restart) await fs.writeFile(path.join(data, 'config.json'), JSON.stringify(seed()));
+  if (!options.restart) await fs.writeFile(path.join(data, 'config.json'), JSON.stringify(options.config ?? seed()));
   const port = await allocatePort();
   const origin = `http://${host}:${port}`;
   const entry = path.join(root, label, 'server', 'index.js');
@@ -80,7 +80,7 @@ function semanticCookies(headers) {
     assert.match(name, /^anirss_(sid|csrf|bypass_paused)$/);
     const cookie = pair.slice(eq + 1);
     if (cookie) assert(name === 'anirss_bypass_paused' ? cookie === '1' : cookie.length > 20);
-    return { name, populated: !!cookie, attrs: attrs.map((attr) => attr.replace(/^Max-Age=(\d+)$/i, (_, n) => `Max-Age=${Number(n) >= 2591998 ? '2592000' : n}`)).sort() };
+    return { name, populated: !!cookie, attrs: attrs.map((attr) => attr.replace(/^Max-Age=(\d+)$/i, (_, n) => `Max-Age=${Number(n) >= 2591998 && Number(n) <= 2592000 ? '2592000' : n}`)).sort() };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -134,6 +134,7 @@ function stateBody(body, label) {
   for (const key of ['version', 'startedAt', 'serverTime', 'dataDir', 'revision']) delete body.app[key];
   // 服务启动日志/首次设置管理员日志是每个独立实例的真实运行记录。
   body.logs = body.logs.filter((log) => log.id === 'l_fixture');
+  assert.deepEqual(body.logs, seed().logs);
   return proxyBody(subsBody(basesBody(body)), label);
 }
 
@@ -178,6 +179,42 @@ async function trace(label) {
       const transform = endpoint === '/api/bases' ? basesBody : endpoint === '/api/subs' ? subsBody : undefined;
       await take(`read ${endpoint}`, endpoint, {}, transform);
     }
+    await take('qb status', '/api/qb/status', {}, (body) => {
+      if (Object.hasOwn(body, 'at')) {
+        assert.equal(typeof body.at, 'number');
+        delete body.at;
+      }
+      return body;
+    });
+    await take('logs', '/api/logs', {}, (body) => {
+      assert.deepEqual(body.logs.filter((log) => log.id === 'l_fixture'), seed().logs);
+      for (const log of body.logs) assert.equal(typeof log, 'object');
+      body.logs = body.logs.filter((log) => log.id === 'l_fixture');
+      return body;
+    });
+    const exported = await client.raw('/api/export');
+    assert.equal(exported.status, 200);
+    assert.match(exported.headers.get('content-disposition'), /^attachment; filename="anirss-backup-[0-9-]+\.json"$/);
+    result.export = await observation(exported, (body) => {
+      assert.equal(typeof body.version, 'string');
+      assert.equal(typeof body.exportedAt, 'string');
+      delete body.version;
+      delete body.exportedAt;
+      return proxyBody(body, label);
+    });
+    for (const [endpoint, body] of [
+      ['/api/guess-episode', { title: 'Fixture - 01' }],
+      ['/api/resolve', { url: 'invalid' }],
+      ['/api/preview', { url: 'invalid' }],
+      ['/api/extras/upload', {}],
+      ['/api/extras', {}],
+      ['/api/extras/preview-paths', {}],
+      ['/api/subs', {}],
+    ]) {
+      const result = await take(`local body ${endpoint}`, endpoint, { method: 'POST', body });
+      assert(result.status !== 500, endpoint);
+    }
+    await take('malformed import', '/api/import', { method: 'POST', body: '{', headers: { 'Content-Type': 'application/json' } });
     const state = await client.raw('/api/state');
     assert.equal(state.status, 200);
     const etag = state.headers.get('etag');
@@ -189,18 +226,31 @@ async function trace(label) {
     result.state304 = await observation(hit);
     await take('toggle', '/api/subs/s_fixture/toggle', { method: 'POST', body: { enabled: false } }, (body) => {
       if (body.sub) { assert.equal(typeof body.sub.updatedAt, 'number'); delete body.sub.updatedAt; }
-      return { ok: body.ok, sub: subsBody({ subs: [body.sub] }).subs[0] };
+      subsBody({ subs: [body.sub] });
+      return body;
     });
     const updateSub = await take('update-sub', '/api/subs/s_fixture', { method: 'PUT', body: { name: 'Edited fixture' } }, (body) => {
       assert.equal(body.sub.name, 'Edited fixture');
       assert.equal(typeof body.sub.updatedAt, 'number');
       delete body.sub.updatedAt;
-      return { ok: body.ok, sub: subsBody({ subs: [body.sub] }).subs[0] };
+      subsBody({ subs: [body.sub] });
+      return body;
     });
     assert.equal(updateSub.status, 200);
     await take('invalid-path', '/api/paths', { method: 'POST', body: { root: 'relative', name: 'fixture' } });
     await take('save-proxy', '/api/proxy', { method: 'PUT', body: { enabled: true, host: '' } }, (body) => proxyBody(body, label));
     await take('base-forbidden', '/api/bases', { method: 'POST', body: {} });
+    await take('save qb', '/api/qb/config', { method: 'PUT', body: { baseUrl: '', username: 'fixture' } });
+    await take('save hardlink', '/api/hardlink', { method: 'PUT', body: { mode: 'mirror' } });
+    await take('allow redownload', '/api/downloads/d_0/allow-redownload', { method: 'POST' }, (body) => {
+      assert.equal(typeof body.record.updatedAt, 'number');
+      delete body.record.updatedAt;
+      return body;
+    });
+    const downloads = await client.json('/api/downloads?limit=1000');
+    assert.equal(downloads.body.downloads.length, 1000);
+    const cleared = await take('clear downloads', '/api/downloads', { method: 'DELETE' });
+    assert.equal(cleared.body.cleared, 1010);
     await take('missing-sub', '/api/subs/missing', { method: 'DELETE' });
     for (const [method, endpoint] of allRoutes) {
       if (method === 'GET' || !endpoint.includes('/missing')) continue;
@@ -220,7 +270,7 @@ async function trace(label) {
     const saved = await client.raw('/api/state', { headers: { 'If-None-Match': etag, 'X-AniRSS-Poll': '1' } });
     assert.equal(saved.status, 200);
     await saved.arrayBuffer();
-  });
+  }, { config: { ...seed(), qb: { baseUrl: '', username: '', password: '' } } });
   await service(label, 'contract', async (svc) => {
     client.baseUrl = svc.origin;
     const current = await client.json('/api/subs');
@@ -228,7 +278,14 @@ async function trace(label) {
     assert.equal(current.body.subs[0].enabled, false);
     assert.equal(current.body.subs[0].name, 'Edited fixture');
     result.restarted = subsBody(current.body);
-    for (const sub of result.restarted.subs) delete sub.updatedAt;
+    for (const sub of result.restarted.subs) {
+      assert.equal(typeof sub.updatedAt, 'number');
+      delete sub.updatedAt;
+    }
+    const afterRestart = await client.json('/api/state');
+    assert.equal(afterRestart.body.downloads.length, 0);
+    assert.equal(afterRestart.body.hardlink.mode, 'mirror');
+    assert.equal(afterRestart.body.qb.username, 'fixture');
     const paths = await client.json('/api/paths');
     assert.equal(paths.body.paths.length, 1);
     assert.equal(paths.body.paths[0].name, 'Fixture library');
@@ -336,14 +393,177 @@ async function expiry(label) {
   return results;
 }
 
+const round = (value) => Math.round(value * 100) / 100;
+const quantile = (values, q) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  assert(sorted.length);
+  return round(sorted[Math.ceil(sorted.length * q) - 1]);
+};
+const summary = (samples) => ({ count: samples.length, p50Ms: quantile(samples, 0.5), p95Ms: quantile(samples, 0.95), maxMs: round(Math.max(...samples)) });
+
+async function rssMiB(pid) {
+  if (process.platform === 'win32') {
+    const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).WorkingSet64`], { encoding: 'utf8' }).trim();
+    assert(Number(value) > 0);
+    return round(Number(value) / 1024 / 1024);
+  }
+  if (process.platform === 'linux') {
+    const status = await fs.readFile(`/proc/${pid}/status`, 'utf8');
+    const value = Number(status.match(/^VmRSS:\s+(\d+) kB$/m)?.[1]);
+    assert(value > 0);
+    return round(value / 1024);
+  }
+  const value = Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' }).trim());
+  assert(value > 0);
+  return round(value / 1024);
+}
+
+async function measure(label, durationMs) {
+  return service(label, 'perf', async ({ child, client }) => {
+    await delay(1000);
+    const idleMiB = await rssMiB(child.pid);
+    await client.ensureAuthenticated(credentials);
+    const response = await client.raw('/api/state');
+    assert.equal(response.status, 200);
+    let tag = response.headers.get('etag');
+    const gzipBytes = Number(response.headers.get('content-length'));
+    const identityBytes = (await response.arrayBuffer()).byteLength;
+    assert(tag && gzipBytes > 0 && gzipBytes < identityBytes);
+    const poll = async (conditional) => {
+      const start = performance.now();
+      const headers = { 'X-AniRSS-Poll': '1', ...(conditional ? { 'If-None-Match': tag } : {}) };
+      const res = await client.raw('/api/state', { headers });
+      const body = await res.arrayBuffer();
+      if (res.status === 304) assert.equal(body.byteLength, 0);
+      else assert.equal(res.status, 200);
+      return { ms: performance.now() - start, status: res.status, etag: res.headers.get('etag') };
+    };
+    const fixedLoad = async (conditional, count) => {
+      const times = [];
+      // Four workers / fixed count. Warm keep-alive connections before measurement.
+      for (let i = 0; i < count; i += 4) {
+        const wave = await Promise.all(Array.from({ length: 4 }, () => poll(conditional)));
+        for (const result of wave) {
+          assert.equal(result.status, conditional ? 304 : 200);
+          times.push(result.ms);
+        }
+      }
+      return times;
+    };
+    await fixedLoad(false, 80);
+    const full = summary(await fixedLoad(false, 500));
+    const notModified = summary(await fixedLoad(true, 500));
+    const warmMiB = await rssMiB(child.pid);
+    const samples = [{ elapsedSec: 0, rssMiB: warmMiB }];
+    const timings = [];
+    let hits = 0;
+    let misses = 0;
+    const begin = performance.now();
+    let nextSample = 30000;
+    let nextMutation = 30000;
+    let writeNumber = 0;
+    while (performance.now() - begin < durationMs) {
+      const elapsed = performance.now() - begin;
+      if (elapsed >= nextMutation) {
+        const changed = await client.raw('/api/subs/s_fixture', { method: 'PUT', body: { name: `Fixture ${++writeNumber}` } });
+        assert.equal(changed.status, 200);
+        await changed.arrayBuffer();
+        nextMutation += 30000;
+      }
+      const wave = await Promise.all(Array.from({ length: 4 }, () => poll(true)));
+      for (const result of wave) {
+        timings.push(result.ms);
+        if (result.status === 304) hits++;
+        else { misses++; tag = result.etag; }
+      }
+      if (elapsed >= nextSample) {
+        samples.push({ elapsedSec: round(elapsed / 1000), rssMiB: await rssMiB(child.pid) });
+        nextSample += 30000;
+        console.log(JSON.stringify({ soakProgress: label, sample: samples.at(-1), hits, misses }));
+      }
+      await delay(Math.max(0, 1000 - (performance.now() - begin - elapsed)));
+    }
+    const elapsedSec = round((performance.now() - begin) / 1000);
+    samples.push({ elapsedSec, rssMiB: await rssMiB(child.pid) });
+    return { idleMiB, warmMiB, full, notModified, identityBytes, gzipBytes, soak: { elapsedSec, hits, misses, writes: writeNumber, ...summary(timings), rss: samples, rssDeltaMiB: round(samples.at(-1).rssMiB - warmMiB), peakMiB: Math.max(...samples.map((sample) => sample.rssMiB)) } };
+  });
+}
+
+// Measure state() rebuild count separately; preload calls the original and just counts calls.
+// This is not active during startup, latency or RSS measurements.
+async function cacheProbe(label) {
+  const preload = path.join(root, `cache-${label}.cjs`);
+  const countFile = path.join(root, `cache-${label}.txt`);
+  const enginePath = path.join(root, label, 'server', 'engine.js');
+  await fs.writeFile(countFile, '');
+  await fs.writeFile(preload, `const fs = require('node:fs'); const { Engine } = require(${JSON.stringify(enginePath)});
+const original = Engine.prototype.state;
+Engine.prototype.state = function (...args) { fs.appendFileSync(${JSON.stringify(countFile)}, '1'); return original.apply(this, args); };`);
+  return service(label, 'cache', async ({ client }) => {
+    await client.ensureAuthenticated(credentials);
+    let res = await client.raw('/api/state', { headers: { 'Accept-Encoding': 'identity' } });
+    assert.equal(res.status, 200);
+    const tag = res.headers.get('etag');
+    await res.arrayBuffer();
+    const count = async () => (await fs.readFile(countFile, 'utf8')).length;
+    assert.equal(await count(), 1);
+    for (let i = 0; i < 100; i++) {
+      res = await client.raw('/api/state', { headers: { 'If-None-Match': tag, 'X-AniRSS-Poll': '1' } });
+      assert.equal(res.status, 304);
+      assert.equal((await res.arrayBuffer()).byteLength, 0);
+    }
+    for (let i = 0; i < 20; i++) {
+      res = await client.raw('/api/state', { headers: { 'Accept-Encoding': i % 2 ? 'identity' : 'gzip' } });
+      assert.equal(res.status, 200);
+      await res.arrayBuffer();
+    }
+    assert.equal(await count(), 1);
+    const changed = await client.raw('/api/subs/s_fixture', { method: 'PUT', body: { name: 'Changed fixture' } });
+    assert.equal(changed.status, 200);
+    await changed.arrayBuffer();
+    const stale = await client.raw('/api/state', { headers: { 'If-None-Match': tag } });
+    assert.equal(stale.status, 200);
+    assert.notEqual(stale.headers.get('etag'), tag);
+    assert.equal((await stale.json()).subs[0].name, 'Changed fixture');
+    assert.equal(await count(), 2);
+    return { initialRebuilds: 1, poll304: 100, cached200: 20, extraRebuildsBeforeMutation: 0, rebuildsAfterMutation: 1 };
+  }, { preload });
+}
+
+async function performanceBaseline() {
+  const durationMs = Number(seconds) * 1000;
+  assert(durationMs >= 1000 && Number.isSafeInteger(durationMs));
+  console.log(JSON.stringify({ profile: { node: process.version, platform: process.platform, release: os.release(), arch: process.arch, cpus: os.cpus().length, cpu: os.cpus()[0].model, ramMiB: round(os.totalmem() / 1024 / 1024), concurrency: 4, data: '1 disabled subscription, 1010 downloads, 1 fixture log', soakSeconds: Number(seconds) } }));
+  const startup = { legacy: [], next: [] };
+  for (let i = 0; i < 5; i++) {
+    const order = i % 2 ? ['next', 'legacy'] : ['legacy', 'next'];
+    for (const label of order) {
+      startup[label].push(round(await service(label, `startup-${i}`, ({ startupMs }) => startupMs)));
+    }
+  }
+  const results = {};
+  for (const label of ['legacy', 'next']) {
+    const cache = await cacheProbe(label);
+    console.log(JSON.stringify({ cache: label, ...cache }));
+    const measured = await measure(label, durationMs);
+    results[label] = { startupSamplesMs: startup[label], startup: summary(startup[label]), cache, ...measured };
+    console.log(JSON.stringify({ performance: label, ...results[label] }));
+  }
+  const { legacy, next } = results;
+  console.log(JSON.stringify({ delta: { idleMiB: round(next.idleMiB - legacy.idleMiB), startupMedianMs: round(next.startup.p50Ms - legacy.startup.p50Ms), fullP95Percent: round((next.full.p95Ms / legacy.full.p95Ms - 1) * 100), conditionalP95Percent: round((next.notModified.p95Ms / legacy.notModified.p95Ms - 1) * 100) } }));
+}
+
 async function main() {
-  assert(root);
-  const spec = await openapi();
-  allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
-  await contract();
-  const oldExpiry = await expiry('legacy');
-  const nextExpiry = await expiry('next');
-  assert.deepEqual(nextExpiry, oldExpiry);
-  console.log(JSON.stringify({ expiry: nextExpiry }));
+  assert(root && ['contract', 'performance', 'all'].includes(mode));
+  if (mode !== 'performance') {
+    const spec = __dirname === root ? require('./openapi.json') : await require('./openapi').openapi();
+    allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
+    await contract();
+    const oldExpiry = await expiry('legacy');
+    const nextExpiry = await expiry('next');
+    assert.deepEqual(nextExpiry, oldExpiry);
+    console.log(JSON.stringify({ expiry: nextExpiry }));
+  }
+  if (mode !== 'contract') await performanceBaseline();
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

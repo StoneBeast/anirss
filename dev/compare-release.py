@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -27,7 +28,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("next_fpk", type=Path)
     parser.add_argument("--legacy-ref", default="v1.16.2")
+    parser.add_argument("--mode", choices=("contract", "performance", "all"), default="all")
+    parser.add_argument("--soak-seconds", type=int, default=120)
+    parser.add_argument("--runner-output", type=Path, help="Export trusted unpacked packages and tests to a new tar.gz for an isolated POSIX machine")
     args = parser.parse_args()
+    if args.soak_seconds < 1:
+        parser.error("--soak-seconds must be positive")
     candidate = args.next_fpk.resolve(strict=True)
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", args.legacy_ref + "^{commit}"], cwd=ROOT, text=True
@@ -54,7 +60,21 @@ def main():
             print(json.dumps({"package": label, "bytes": package.stat().st_size,
                               "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
                               "commit": commit if label == "legacy" else None}), flush=True)
-        subprocess.run(["node", str(ROOT / "dev/compare-release.js"), str(root)], cwd=ROOT, check=True)
+        if args.runner_output:
+            for file in ("compare-release.js", "compare-gateway.js", "auth-helper.js"):
+                shutil.copyfile(ROOT / "dev" / file, root / file)
+            routes = subprocess.check_output(["node", "-e",
+                "require('./dev/openapi').openapi().then(d => process.stdout.write(JSON.stringify(d)))"],
+                cwd=ROOT)
+            (root / "openapi.json").write_bytes(routes)
+            with tarfile.open(args.runner_output.resolve(), "x:gz") as runner:
+                for name in ("legacy", "next", "compare-release.js", "compare-gateway.js", "auth-helper.js", "openapi.json"):
+                    runner.add(root / name, arcname=name)
+        else:
+            subprocess.run(["node", str(ROOT / "dev/compare-release.js"), str(root),
+                            args.mode, str(args.soak_seconds)], cwd=ROOT, check=True)
+            if os.name == "posix" and args.mode != "performance":
+                subprocess.run(["node", str(ROOT / "dev/compare-gateway.js"), str(root)], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":
