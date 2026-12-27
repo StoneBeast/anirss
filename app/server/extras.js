@@ -1,14 +1,56 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
+const __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+  if (k2 === undefined) k2 = k;
+  let desc = Object.getOwnPropertyDescriptor(m, k);
+  if (!desc || ('get' in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+    desc = { enumerable: true, get: function() { return m[k]; } };
+  }
+  Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+  if (k2 === undefined) k2 = k;
+  o[k2] = m[k];
+}));
+const __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+  Object.defineProperty(o, 'default', { enumerable: true, value: v });
+}) : function(o, v) {
+  o['default'] = v;
+});
+const __importStar = (this && this.__importStar) || (function () {
+  let ownKeys = function(o) {
+    ownKeys = Object.getOwnPropertyNames || function (o) {
+      const ar = [];
+      for (const k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+      return ar;
+    };
+    return ownKeys(o);
+  };
+  return function (mod) {
+    if (mod && mod.__esModule) return mod;
+    const result = {};
+    if (mod != null) for (let k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== 'default') __createBinding(result, mod, k[i]);
+    __setModuleDefault(result, mod);
+    return result;
+  };
+})();
 const fs = require('fs');
 const path = require('path');
-const { uid, nowMs, httpError, badRequest, filenameFromUrl, truncate, guessEpisode } = require('./util');
-const { fetchBuffer } = require('./http');
-const { extractArchive, archiveKind, MAX_TOTAL_BYTES } = require('./archive');
-const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
-const hardlink = require('./hardlink');
-const { getLibrary, libraryName, libraryImportTemplate, resolveLibraryPath, resolveExtraDownloadDirectory } = require('./library-paths');
-
+const util = require('./util');
+const proxy = require('./proxy');
+const http_1 = require('./http');
+const archive = require('./archive');
+const bencode_1 = require('./bencode');
+const hardlink = __importStar(require('./hardlink'));
+const library_paths_1 = require('./library-paths');
+const { uid, nowMs, httpError, badRequest, filenameFromUrl, truncate, guessEpisode } = util;
+const { proxyFor } = proxy;
+const { extractArchive, archiveKind, MAX_TOTAL_BYTES } = archive;
+function requestedSubtitleLabel(input) {
+  if (input?.label == null) {return undefined;}
+  const value = String(input?.label ?? '').trim();
+  if (value && !hardlink.subtitleLabel(value)) {throw badRequest('字幕标识最多 64 个字符，请用单个点分隔各段，避免路径符号', 'BAD_SUBTITLE_LABEL');}
+  return value;
+}
 /** 把名称变成可用于路径的一段（与前端同名逻辑保持一致） */
 function sanitizeShareName(name) {
   return String(name == null ? '' : name)
@@ -19,17 +61,16 @@ function sanitizeShareName(name) {
     .trim()
     .slice(0, 120);
 }
-
 function clampOffset(v) {
   return Math.max(-999, Math.min(999, Math.trunc(Number(v) || 0)));
 }
-
 function torrentFileName(value) {
   return String(value || 'file.torrent').replace(/[\\/]+/g, '_').slice(0, 200);
 }
-
 function downloadOptions(src) {
   return {
+    expandDownloadName: src.expandDownloadName === true,
+    useTaskNameFolder: src.useTaskNameFolder === true,
     savePath: String(src.savePath || '').trim(),
     downloadLibraryId: String(src.downloadLibraryId || ''),
     libraryId: String(src.libraryId || ''),
@@ -49,8 +90,12 @@ function downloadOptions(src) {
       : clampOffset(src.subOffset),
   };
 }
-
 class ExtrasService {
+  store;
+  qb;
+  log;
+  hardlinkBusy;
+  hardlinkTicking;
   constructor(store, { qb, log }) {
     this.store = store;
     this.qb = qb;
@@ -58,14 +103,11 @@ class ExtrasService {
     this.hardlinkBusy = new Set();
     this.hardlinkTicking = false;
   }
-
   get data() {
     // 导入配置会替换 store.data，补番与引擎都读取当前对象。
     return this.store.data;
   }
-
   // ---------- 补番硬链接 ----------
-
   publicHardlinkConfig() {
     const cfg = this.data.hardlink || {};
     return {
@@ -80,7 +122,6 @@ class ExtrasService {
       defaultDest: String(cfg.defaultDest || ''),
     };
   }
-
   saveHardlink(input) {
     const src = input || {};
     const cur = this.data.hardlink || {};
@@ -88,11 +129,11 @@ class ExtrasService {
     if (defaultDest && !path.isAbsolute(defaultDest)) {
       throw badRequest('默认硬链接目录必须是绝对路径（例如 /volume1/media/动画）', 'BAD_HARDLINK_DEST');
     }
-    if (defaultDest) defaultDest = path.normalize(defaultDest).replace(/[\\/]+$/, '');
+    if (defaultDest) {defaultDest = path.normalize(defaultDest).replace(/[\\/]+$/, '');}
     const mode = src.mode === undefined ? (cur.mode === 'mirror' ? 'mirror' : 'season') : (src.mode === 'mirror' ? 'mirror' : 'season');
     const text = (value, fallback, max) => (value === undefined ? String(fallback == null ? '' : fallback) : String(value || '')).trim().slice(0, max || 300);
     let renamePattern = text(src.renamePattern, cur.renamePattern == null ? '${name} - ${episode2}' : cur.renamePattern, 200);
-    if (!renamePattern) renamePattern = '${name} - ${episode2}';
+    if (!renamePattern) {renamePattern = '${name} - ${episode2}';}
     if (!/\$\{?\{?\s*episode2?\s*\}?\}/i.test(renamePattern)) {
       throw badRequest('重命名模板必须包含 ${episode} 或 ${episode2}，否则每集都会重名', 'BAD_RENAME_PATTERN');
     }
@@ -127,15 +168,14 @@ class ExtrasService {
     }
     return this.publicHardlinkConfig();
   }
-
   /**
-   * 校验并渲染硬链接目标目录。
-   * 支持 ${name}（补番名称）、${season}（季），以及媒体库预设里的数字变量：
-   * 第 1 个变量 = 名称，第 2 个及以后 = 季。
-   */
+     * 校验并渲染硬链接目标目录。
+     * 支持 ${name}（补番名称）、${season}（季），以及媒体库预设里的数字变量：
+     * 第 1 个变量 = 名称，第 2 个及以后 = 季。
+     */
   resolveHardlinkDest(input, name, season, seriesName) {
     const raw = String(input == null ? '' : input).trim();
-    if (!raw) return '';
+    if (!raw) {return '';}
     const show = sanitizeShareName(name);
     const legacyName = seriesName ? sanitizeShareName(seriesName) : show;
     const seasonText = Number.isFinite(Number(season)) && Number(season) > 0 ? String(Math.trunc(Number(season))) : '';
@@ -149,8 +189,8 @@ class ExtrasService {
       return index === 1 ? legacyName : seasonText;
     });
     filled = filled.replace(/\$\{series\}/g, () => {
-      const series = libraryName(seriesName || name);
-      if (!series) throw badRequest('请填写系列目录名');
+      const series = (0, library_paths_1.libraryName)(seriesName || name);
+      if (!series) {throw badRequest('请填写系列目录名');}
       return series;
     });
     if (/\$\{/.test(filled)) {
@@ -160,18 +200,16 @@ class ExtrasService {
       throw badRequest('硬链接目录必须是绝对路径（例如 /volume1/media/动画）', 'BAD_HARDLINK_DEST');
     }
     const dest = path.normalize(filled).replace(/[\\/]+$/, '');
-    if (!dest) throw badRequest('硬链接目录无效', 'BAD_HARDLINK_DEST');
+    if (!dest) {throw badRequest('硬链接目录无效', 'BAD_HARDLINK_DEST');}
     return dest.slice(0, 800);
   }
-
   /** 检查目录是否可写（用于解释「无法创建目录」并给出真实权限） */
   probeHardlinkPath(input) {
     const raw = String(input == null ? '' : input).trim();
-    if (!raw) throw badRequest('请填写要检查的目录', 'BAD_HARDLINK_PROBE');
-    if (!path.isAbsolute(raw)) throw badRequest('目录必须是绝对路径', 'BAD_HARDLINK_DEST');
+    if (!raw) {throw badRequest('请填写要检查的目录', 'BAD_HARDLINK_PROBE');}
+    if (!path.isAbsolute(raw)) {throw badRequest('目录必须是绝对路径', 'BAD_HARDLINK_DEST');}
     return hardlink.probePath(raw);
   }
-
   importedHardlinkConfig(src) {
     const cur = this.data.hardlink || {};
     const pick = (key, fallback, max) => String(src[key] == null ? (cur[key] == null ? fallback : cur[key]) : src[key]).slice(0, max);
@@ -186,68 +224,85 @@ class ExtrasService {
       defaultDest: String(src.defaultDest || '').slice(0, 800),
     };
   }
-
   // ---------- 外挂字幕库 ----------
-
   subsDir(extraId) {
-    return path.join(this.store.dir, 'subtitles', String(extraId));
+    // 导入的记录也必须只指向字幕库下的单个任务目录。
+    if (!extraId || /[\\/:\0]|[. ]$/.test(extraId)) {
+      throw badRequest('补番记录标识无效', 'BAD_EXTRA_ID');
+    }
+    return path.join(this.store.dir, 'subtitles', extraId);
   }
-
   /** 字幕库接受哪些文件：硬链接设置里的字幕扩展名 + 常见字体 */
   extraSubAccepted(name) {
     const cfg = this.publicHardlinkConfig();
     const subExts = hardlink.parseExtensions(cfg.subExts);
-    for (const ext of ['ttf', 'otf', 'ttc', 'otc', 'woff', 'woff2']) subExts.add(ext);
+    for (const ext of ['ttf', 'otf', 'ttc', 'otc', 'woff', 'woff2']) {subExts.add(ext);}
     const base = String(name || '').replace(/\\/g, '/').split('/').pop();
     const idx = base.lastIndexOf('.');
-    if (idx <= 0 || idx === base.length - 1) return false;
+    if (idx <= 0 || idx === base.length - 1) {return false;}
     return subExts.has(base.slice(idx + 1).toLowerCase());
   }
-
   /**
-   * 落一个字幕文件到字幕库（保留压缩包内的目录层级），并同步到补番记录。
-   * 相对路径已经过 safeRelPath 清洗，不含 .. 越界段。
-   */
-  writeExtraSubFile(extra, relName, data) {
+     * 落一个字幕文件到字幕库（保留压缩包内的目录层级），并同步到补番记录。
+     * 相对路径已经过 safeRelPath 清洗，不含 .. 越界段。
+     */
+  writeExtraSubFile(extra, relName, data, label) {
     const rel = hardlink.safeRelPath(relName);
-    if (!rel) return null;
+    if (!rel) {return null;}
     const dir = this.subsDir(extra.id);
     const full = path.join(dir, ...rel.split('/'));
-    if (!full.startsWith(dir + path.sep)) return null;
+    if (!full.startsWith(dir + path.sep)) {return null;}
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, data, { mode: 0o644 });
+    const existing = extra.subs?.find((s) => s.name === rel);
+    // 同名字幕可能已硬链接入库，替换目录项，避免改写媒体库中的文件。
+    const output = existing ? path.join(path.dirname(full), uid('.subtitle-')) : full;
+    const fd = fs.openSync(output, 'wx', 0o644);
+    try {
+      try {
+        fs.writeFileSync(fd, data);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (existing) {fs.renameSync(output, full);}
+    } catch (error) {
+      try {
+        fs.unlinkSync(output);
+      } catch { /* 保留原始写入错误 */ }
+      throw error;
+    }
     extra.subs = Array.isArray(extra.subs) ? extra.subs : [];
-    const existing = extra.subs.find((s) => s.name === rel);
-    const entry = { name: rel, size: data.length, at: nowMs() };
-    if (existing) Object.assign(existing, entry);
-    else extra.subs.push(entry);
+    const entry = { name: rel, size: data.length, at: nowMs(), label };
+    if (existing) {Object.assign(existing, entry);} else {extra.subs.push(entry);}
     return entry;
   }
-
   /**
-   * 把字幕库里的文件转成硬链接规划用的合成条目：
-   * progress=1 视为已完成，abs 指向字幕库真实路径，跨分区时允许复制兜底。
-   */
+     * 把字幕库里的文件转成硬链接规划用的合成条目：
+     * progress=1 视为已完成，abs 指向字幕库真实路径，跨分区时允许复制兜底。
+     */
   extraSubFileEntries(extra) {
     const out = [];
     const dir = this.subsDir(extra.id);
     for (const s of extra.subs || []) {
       const full = path.join(dir, ...String(s.name).split('/'));
-      if (!full.startsWith(dir + path.sep)) continue;
+      if (!full.startsWith(dir + path.sep)) {continue;}
       let st = null;
-      try { st = fs.statSync(full); } catch { continue; }
-      if (!st.isFile()) continue;
-      out.push({ name: s.name, size: st.size, progress: 1, priority: 1, abs: full, allowCopy: true });
+      try {
+        st = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      if (!st.isFile()) {continue;}
+      const prefix = s.label && `@${s.label}/`;
+      const name = prefix && s.name.startsWith(prefix) ? s.name.slice(prefix.length) : s.name;
+      out.push({ name, size: st.size, progress: 1, priority: 1, subtitleLabel: s.label, abs: full, allowCopy: true });
     }
     return out;
   }
-
   /** 解析/下载到的内容入库：压缩包自动解压，非压缩包按单文件处理 */
   extraSubsBytes(extra) {
     return (extra.subs || []).reduce((n, s) => n + (Number(s.size) || 0), 0);
   }
-
-  ingestExtraSubs(extra, fileName, data, added, skipped) {
+  async ingestExtraSubs(extra, fileName, data, added, skipped, customLabel) {
     const name = String(fileName || 'file').replace(/[\\/]+/g, '_').slice(0, 200);
     if (!data || !data.length) {
       skipped.push({ name, reason: '文件为空' });
@@ -266,7 +321,28 @@ class ExtrasService {
         skipped.push({ name: relName, reason: '字幕库累计超过 256MB，请先删除部分文件' });
         return false;
       }
-      const storedEntry = this.writeExtraSubFile(extra, relName, buf);
+      const font = /\.(?:ttf|otf|ttc|otc|woff2?)$/i.test(relName);
+      const label = font ? undefined : customLabel;
+      // 不同组提交同名文件时分别保存，避免覆盖已有硬链接的源文件。
+      const storedName = customLabel && !font ? `@${customLabel}/${relName}` : relName;
+      if (storedName.length > 400) {
+        skipped.push({ name: relName, reason: '字幕路径过长' });
+        return false;
+      }
+      const rel = hardlink.safeRelPath(storedName);
+      const existing = extra.subs?.find((s) => s.name === rel);
+      if (existing ? existing.label !== label : fs.existsSync(path.join(this.subsDir(extra.id), rel))) {
+        skipped.push({ name: relName, reason: '字幕路径已被其他标识占用' });
+        return false;
+      }
+      let storedEntry;
+      try {
+        storedEntry = this.writeExtraSubFile(extra, storedName, buf, label);
+      } catch (error) {
+        // 后续条目失败时不会进入 finishExtraSubs，仍须保存已落盘的条目。
+        if (added.length) {this.store.scheduleSave();}
+        throw error;
+      }
       if (storedEntry) {
         added.push({ name: storedEntry.name, size: storedEntry.size });
         return true;
@@ -277,37 +353,41 @@ class ExtrasService {
     if (kind) {
       let entries;
       try {
-        entries = extractArchive(name, data).entries;
+        if (kind === '7z') {
+          const seven = require('./seven');
+          entries = await seven.extractSeven(data);
+        } else {
+          entries = extractArchive(name, data).entries;
+        }
       } catch (e) {
         skipped.push({ name, reason: e.message });
         return;
       }
       let stored = 0;
       for (const entry of entries) {
-        if (store(entry.name, entry.data)) stored++;
+        if (store(entry.name, entry.data)) {stored++;}
       }
-      if (!stored) skipped.push({ name, reason: `压缩包（${kind}）里没有可用的字幕/字体` });
+      if (!stored) {skipped.push({ name, reason: `压缩包（${kind}）里没有可用的字幕/字体` });}
       return;
     }
     if (!this.extraSubAccepted(name)) {
-      skipped.push({ name, reason: '不是可识别的字幕/字体扩展名，也不是支持的压缩包（zip/tar）' });
+      skipped.push({ name, reason: '不是可识别的字幕/字体扩展名，也不是支持的压缩包（zip/7z/tar）' });
       return;
     }
     store(name, data);
   }
-
   /** 入库后的公共收尾：保存记录，已完成的补番自动重新硬链接一次 */
   async finishExtraSubs(extra, added, skipped) {
-    if (added.length) this.store.scheduleSave();
+    if (added.length) {this.store.scheduleSave();}
     let link = null;
     if (added.length && extra.hardlink && extra.hardlink.dest
-      && extra.hardlink.enabled !== false && extra.ok) {
+            && extra.hardlink.enabled !== false && extra.ok) {
       try {
         await this.refreshExtraQb([extra]);
         const progress = Number(extra.qb && extra.qb.progress) || 0;
         if (progress >= 0.9999 && !this.hardlinkBusy.has(extra.id)) {
           const result = await this.linkExtraRecord(extra);
-          if (result && !result.notReady) {
+          if (result && !('notReady' in result)) {
             link = {
               ok: !!result.ok, linked: result.linked || 0, copied: result.copied || 0,
               existed: result.existed || 0, conflicts: result.conflicts || 0,
@@ -319,16 +399,16 @@ class ExtrasService {
     }
     return { ok: true, added, skipped, link };
   }
-
   /** 补番页批量上传字幕/压缩包 */
   async addExtraSubsUpload(id, input) {
     const extra = this.data.extras.find((e) => e.id === id);
-    if (!extra) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
-    const files = Array.isArray(input && input.files) ? input.files : [];
-    if (!files.length) throw badRequest('请选择要上传的字幕文件或压缩包', 'EMPTY_SUBS_UPLOAD');
-    if (files.length > 20) throw badRequest('一次最多上传 20 个文件，大包请压缩后上传', 'TOO_MANY_FILES');
+    if (!extra) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
+    const files = Array.isArray(input?.files) ? input.files : [];
+    if (!files.length) {throw badRequest('请选择要上传的字幕文件或压缩包', 'EMPTY_SUBS_UPLOAD');}
+    if (files.length > 20) {throw badRequest('一次最多上传 20 个文件，大包请压缩后上传', 'TOO_MANY_FILES');}
     const added = [];
     const skipped = [];
+    const label = requestedSubtitleLabel(input);
     for (const f of files.slice(0, 20)) {
       const name = String(f && f.name || 'file');
       let data = null;
@@ -338,40 +418,41 @@ class ExtrasService {
         skipped.push({ name, reason: '文件内容不是有效的 base64' });
         continue;
       }
-      this.ingestExtraSubs(extra, name, data, added, skipped);
+      await this.ingestExtraSubs(extra, name, data, added, skipped, label);
     }
     this.log('info', `补番「${extra.name}」上传字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
   }
-
-  /** 从链接自动下载字幕（字幕文件或 zip/tar 压缩包） */
+  /** 从链接自动下载字幕（字幕文件或 zip/7z/tar 压缩包） */
   async addExtraSubsFromUrl(id, input) {
     const extra = this.data.extras.find((e) => e.id === id);
-    if (!extra) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
+    if (!extra) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
+    const label = requestedSubtitleLabel(input);
     const url = String(input && input.url || '').trim();
-    if (!/^https?:\/\//i.test(url)) throw badRequest('请填写 http/https 的字幕下载链接', 'BAD_SUBS_URL');
-    const res = await fetchBuffer(url, {
+    if (!/^https?:\/\//i.test(url)) {throw badRequest('请填写 http/https 的字幕下载链接', 'BAD_SUBS_URL');}
+    const res = await (0, http_1.fetchBuffer)(url, {
       timeout: 60000,
       maxBytes: 96 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('subtitles', this.data.proxy),
       headers: { 'Accept': 'application/zip, application/x-tar, application/octet-stream, text/*, */*' },
     });
     const fileName = filenameFromUrl(res.url || url, 'subs.zip');
     const added = [];
     const skipped = [];
-    this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped);
+    await this.ingestExtraSubs(extra, fileName, res.buffer, added, skipped, label);
     this.log('info', `补番「${extra.name}」从链接抓取字幕：新增 ${added.length} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`);
     return this.finishExtraSubs(extra, added, skipped);
   }
-
   /** 删除字幕库文件（单个或全部） */
   removeExtraSubs(id, input) {
     const extra = this.data.extras.find((e) => e.id === id);
-    if (!extra) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
+    if (!extra) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
     const options = input || {};
     const dir = this.subsDir(extra.id);
     if (options.all) {
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch { /* ignore */ }
       const count = (extra.subs || []).length;
       extra.subs = [];
       this.store.save();
@@ -379,9 +460,9 @@ class ExtrasService {
       return { ok: true, removed: count };
     }
     const name = String(options.name || '').replace(/\\/g, '/').trim();
-    if (!name) throw badRequest('请指定要删除的字幕文件，或用 all=1 清空', 'EMPTY_SUBS_NAME');
+    if (!name) {throw badRequest('请指定要删除的字幕文件，或用 all=1 清空', 'EMPTY_SUBS_NAME');}
     const full = path.join(dir, ...hardlink.safeRelPath(name).split('/'));
-    if (!full.startsWith(dir + path.sep)) throw badRequest('字幕路径无效', 'BAD_SUBS_NAME');
+    if (!full.startsWith(dir + path.sep)) {throw badRequest('字幕路径无效', 'BAD_SUBS_NAME');}
     let removed = 0;
     try {
       if (fs.existsSync(full)) {
@@ -392,16 +473,18 @@ class ExtrasService {
     // 顺手清掉空目录
     let parent = path.dirname(full);
     while (parent.startsWith(dir + path.sep) && parent !== dir) {
-      try { fs.rmdirSync(parent); } catch { break; }
+      try {
+        fs.rmdirSync(parent);
+      } catch {
+        break;
+      }
       parent = path.dirname(parent);
     }
     extra.subs = (extra.subs || []).filter((s) => s.name !== name);
     this.store.save();
     return { ok: true, removed };
   }
-
   // ---------- 补番记录与下载 ----------
-
   publicExtra(x) {
     const e = x || {};
     const guess = guessEpisode(e.name);
@@ -431,6 +514,7 @@ class ExtrasService {
       createdAt: e.createdAt || 0,
       subs: (e.subs || []).slice(0, 100).map((s) => ({
         name: s.name,
+        label: s.label || '',
         size: Number(s.size) || 0,
         at: Number(s.at) || 0,
       })),
@@ -444,7 +528,7 @@ class ExtrasService {
           layout: e.hardlink.layout || '',
           destResolved,
           lastDest: e.hardlink.lastDest || (e.hardlink.done && !e.hardlink.error
-            && (e.hardlink.linked || e.hardlink.existed) ? destResolved : ''),
+                        && (e.hardlink.linked || e.hardlink.existed) ? destResolved : ''),
           season: e.hardlink.season || 0,
           enabled: e.hardlink.enabled !== false,
           rename: !!e.hardlink.rename,
@@ -467,58 +551,62 @@ class ExtrasService {
         : null,
     };
   }
-
   extrasPublic(limit) {
     return this.data.extras.slice(0, limit).map((x) => this.publicExtra(x));
   }
-
   pushExtra(rec) {
     const clean = { ...rec };
     delete clean.buffer;
     this.data.extras.unshift(clean);
-    if (this.data.extras.length > 300) this.data.extras.length = 300;
+    if (this.data.extras.length > 300) {this.data.extras.length = 300;}
     this.store.scheduleSave();
   }
-
   magnetName(magnet) {
     try {
       const idx = String(magnet).indexOf('?');
-      if (idx < 0) return '';
+      if (idx < 0) {return '';}
       const params = new URLSearchParams(String(magnet).slice(idx + 1));
       return String(params.get('dn') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     } catch {
       return '';
     }
   }
-
   extraName(input, fileName, emptyName = '未命名补番') {
     const magnet = String(input.magnet || '').trim();
-    const hash = magnetInfoHash(magnet);
+    const hash = (0, bencode_1.magnetInfoHash)(magnet);
     const fallback = fileName ? fileName.replace(/\.torrent$/i, '') : this.magnetName(magnet) || (hash ? `磁力 ${hash.slice(0, 8)}` : '');
     return truncate(String(input.name || '').trim() || fallback || emptyName, 160);
   }
-
   resolveExtraPaths(payload, name) {
     const season = Math.max(0, Math.min(999, Math.trunc(Number(payload.season) || 0)));
-    const library = payload.libraryId ? getLibrary(this.data.paths, payload.libraryId) : null;
+    const library = payload.libraryId ? (0, library_paths_1.getLibrary)(this.data.paths, payload.libraryId) : null;
     const { seriesName, downloadFolder } = payload;
     const context = { name, seriesName, season };
     const fromLibrary = library && !payload.hardlinkDest && payload.hardlinkEnabled !== false;
-    const dest = payload.hardlinkDest || (fromLibrary ? resolveLibraryPath(library, context).path : '');
+    const dest = payload.hardlinkDest || (fromLibrary ? (0, library_paths_1.resolveLibraryPath)(library, context).path : '');
     const destResolved = dest ? this.resolveHardlinkDest(dest, name, season, seriesName) : '';
-    const layout = fromLibrary ? libraryImportTemplate(library) : '';
+    const layout = fromLibrary ? (0, library_paths_1.libraryImportTemplate)(library) : '';
     let savePath = '';
     if (!payload.qbDefaultPath) {
-      const directory = payload.downloadLibraryId ? getLibrary(this.data.paths, payload.downloadLibraryId).root : payload.savePath;
-      savePath = resolveExtraDownloadDirectory(directory, downloadFolder);
+      let directory = payload.downloadLibraryId ? (0, library_paths_1.getLibrary)(this.data.paths, payload.downloadLibraryId).root : payload.savePath;
+      let expandedName = false;
+      if (!payload.downloadLibraryId && payload.expandDownloadName) {
+        directory = directory.replace(/\$?\{\{\s*name\s*\}\}|\$\{\s*name\s*\}/gi, () => {
+          expandedName = true;
+          const part = sanitizeShareName(name);
+          if (!part) {throw badRequest('请填写有效的补番任务名称');}
+          return part;
+        });
+      }
+      const fallback = payload.useTaskNameFolder && directory && !expandedName ? name : '';
+      savePath = (0, library_paths_1.resolveExtraDownloadDirectory)(directory, downloadFolder || fallback);
     }
     return { libraryId: library?.id || '', season, dest, destResolved, layout, savePath };
   }
-
   previewPaths(input) {
     const src = input || {};
     const entries = Array.isArray(src.entries) && src.entries.length ? src.entries : [{}];
-    if (entries.length > 300) throw badRequest('一次最多预览 300 个补番任务');
+    if (entries.length > 300) {throw badRequest('一次最多预览 300 个补番任务');}
     return {
       entries: entries.map((value) => {
         const entry = value || {};
@@ -533,14 +621,13 @@ class ExtrasService {
       }),
     };
   }
-
   async addExtra(input) {
     const src = input || {};
     const magnet = String(src.magnet || '').trim();
-    if (!magnet) throw badRequest('请粘贴磁力链接', 'EMPTY_MAGNET');
-    if (!/^magnet:\?/i.test(magnet)) throw badRequest('磁力链接应以 magnet:? 开头', 'BAD_MAGNET');
-    const hash = magnetInfoHash(magnet);
-    if (!hash) throw badRequest('无法从磁力链接解析 infohash，请检查链接', 'BAD_MAGNET_HASH');
+    if (!magnet) {throw badRequest('请粘贴磁力链接', 'EMPTY_MAGNET');}
+    if (!/^magnet:\?/i.test(magnet)) {throw badRequest('磁力链接应以 magnet:? 开头', 'BAD_MAGNET');}
+    const hash = (0, bencode_1.magnetInfoHash)(magnet);
+    if (!hash) {throw badRequest('无法从磁力链接解析 infohash，请检查链接', 'BAD_MAGNET_HASH');}
     const name = this.extraName(src);
     return this.submitExtra({
       source: 'magnet',
@@ -550,25 +637,25 @@ class ExtrasService {
       ...downloadOptions(src),
     });
   }
-
   async addExtraFile(input) {
     const src = input || {};
     const b64 = String(src.fileBase64 || '').replace(/^data:[^,]+,/, '');
-    if (!b64) throw badRequest('请选择 .torrent 文件', 'EMPTY_FILE');
+    if (!b64) {throw badRequest('请选择 .torrent 文件', 'EMPTY_FILE');}
     let buffer;
     try {
       buffer = Buffer.from(b64, 'base64');
     } catch {
       throw badRequest('种子文件内容无效', 'BAD_FILE');
     }
-    if (!buffer || !buffer.length) throw badRequest('种子文件内容为空', 'EMPTY_FILE');
-    if (buffer.length > 8 * 1024 * 1024) throw badRequest('种子文件过大（上限 8MB）', 'FILE_TOO_LARGE');
+    if (!buffer || !buffer.length) {throw badRequest('种子文件内容为空', 'EMPTY_FILE');}
+    if (buffer.length > 8 * 1024 * 1024) {throw badRequest('种子文件过大（上限 8MB）', 'FILE_TOO_LARGE');}
     let parsed;
     try {
-      parsed = parseTorrentInfo(buffer);
+      parsed = (0, bencode_1.parseTorrentInfo)(buffer);
     } catch (e) {
       throw badRequest(`种子文件解析失败：${e.message}`, 'BAD_TORRENT');
     }
+    if (!parsed) {throw badRequest('种子文件解析失败：缺少有效的 info 字典', 'BAD_TORRENT');}
     const fileName = torrentFileName(src.fileName);
     const name = this.extraName(src, fileName);
     return this.submitExtra({
@@ -580,7 +667,6 @@ class ExtrasService {
       ...downloadOptions(src),
     });
   }
-
   async submitExtra(payload) {
     const name = truncate(String(payload.name || '未命名补番'), 160);
     const { season, libraryId, dest, layout, savePath } = this.resolveExtraPaths(payload, name);
@@ -626,11 +712,15 @@ class ExtrasService {
         retryAt: 0,
       },
     };
-    if (!/^[a-f0-9]{40}$/.test(rec.hash)) throw badRequest('无法确定种子 infohash', 'BAD_HASH');
+    if (!/^[a-f0-9]{40}$/.test(rec.hash)) {throw badRequest('无法确定种子 infohash', 'BAD_HASH');}
     const dupRecord = this.data.extras.find((x) => x.ok && x.hash === rec.hash);
-    if (dupRecord) throw httpError(409, `该种子已在补番记录中：${dupRecord.name}`, 'EXTRA_DUPLICATE');
+    if (dupRecord) {throw httpError(409, `该种子已在补番记录中：${dupRecord.name}`, 'EXTRA_DUPLICATE');}
     let inQb = false;
-    try { inQb = await this.qb().hasTorrent(rec.hash); } catch { inQb = false; }
+    try {
+      inQb = await this.qb().hasTorrent(rec.hash);
+    } catch {
+      inQb = false;
+    }
     if (inQb) {
       rec.error = 'qBittorrent 中已存在相同种子（infohash 相同）';
       this.pushExtra(rec);
@@ -638,8 +728,7 @@ class ExtrasService {
     }
     try {
       const opts = { savePath: rec.savePath, category: rec.category, tags: rec.tags, paused: rec.paused };
-      if (rec.source === 'file') await this.qb().addTorrent({ ...opts, buffer: payload.buffer, filename: rec.fileName });
-      else await this.qb().addTorrent({ ...opts, urls: rec.magnet });
+      if (rec.source === 'file') {await this.qb().addTorrent({ ...opts, buffer: payload.buffer, filename: rec.fileName });} else {await this.qb().addTorrent({ ...opts, urls: rec.magnet });}
       rec.ok = true;
       this.pushExtra(rec);
       this.log('info', `补番已提交「${rec.name}」${rec.savePath ? ` → ${rec.savePath}` : ''}（${rec.source === 'file' ? '种子文件' : '磁力链接'}）`);
@@ -651,10 +740,9 @@ class ExtrasService {
       throw e;
     }
   }
-
   /** 把 qB 的 torrents/info 条目转成记录里保存的 qb 快照 */
   qbSnapshot(t, fallbackName) {
-    if (!t) return null;
+    if (!t) {return null;}
     return {
       state: String(t.state || ''),
       progress: Number(t.progress) || 0,
@@ -667,7 +755,6 @@ class ExtrasService {
       at: nowMs(),
     };
   }
-
   /** 刷新一批补番记录的 qB 状态，返回 hash → info 的映射 */
   async refreshExtraQb(list) {
     let info = [];
@@ -688,12 +775,11 @@ class ExtrasService {
     }
     return { map, error, changed };
   }
-
   async extrasStatus() {
     const list = this.data.extras.filter((x) => x.hash);
-    if (!list.length) return { ok: true, at: nowMs(), extras: this.extrasPublic(), missing: 0 };
+    if (!list.length) {return { ok: true, at: nowMs(), extras: this.extrasPublic(), missing: 0 };}
     const { error, changed } = await this.refreshExtraQb(list);
-    if (changed) this.store.scheduleSave();
+    if (changed) {this.store.scheduleSave();}
     const linked = await this.autoHardlink(list);
     return {
       ok: !error,
@@ -704,43 +790,37 @@ class ExtrasService {
       extras: this.extrasPublic(),
     };
   }
-
   // ---------- 补番硬链接 ----------
-
   /** 这条记录是否还等着做硬链接 */
   // ---------- 自动与手动入库 ----------
-
   wantsHardlink(x) {
     return !!(x && x.ok && x.hash && x.hardlink && x.hardlink.dest
-      && x.hardlink.enabled !== false && !x.hardlink.done);
+            && x.hardlink.enabled !== false && !x.hardlink.done);
   }
-
   bumpHardlinkRetry(hl) {
     hl.attempts = (Number(hl.attempts) || 0) + 1;
     const delay = Math.min(60 * 60000, 2 * 60000 * Math.pow(2, Math.min(5, hl.attempts - 1)));
     hl.retryAt = nowMs() + delay;
   }
-
   /** 下载完成（progress 到 1）后自动硬链接，最多一次处理 3 条 */
   async autoHardlink(list) {
     const ready = list.filter((x) => this.wantsHardlink(x)
-      && Number(x.qb && x.qb.progress) >= 0.9999
-      && nowMs() >= Number(x.hardlink.retryAt || 0));
+            && Number(x.qb && x.qb.progress) >= 0.9999
+            && nowMs() >= Number(x.hardlink.retryAt || 0));
     let done = 0;
     for (const x of ready.slice(0, 3)) {
       try {
         const result = await this.linkExtraRecord(x);
-        if (result) done++;
+        if (result) {done++;}
       } catch { /* 单条失败不影响其它记录 */ }
     }
     return done;
   }
-
   /** 对一条记录执行硬链接（自动与手动共用） */
   async linkExtraRecord(x) {
-    if (!x || !x.hardlink || !x.hardlink.dest) return null;
-    if (x.hardlink.enabled === false) return null;
-    if (this.hardlinkBusy.has(x.id)) return null;
+    if (!x || !x.hardlink || !x.hardlink.dest) {return null;}
+    if (x.hardlink.enabled === false) {return null;}
+    if (this.hardlinkBusy.has(x.id)) {return null;}
     this.hardlinkBusy.add(x.id);
     const prevError = x.hardlink.error;
     const fail = (message) => {
@@ -748,7 +828,7 @@ class ExtrasService {
       this.bumpHardlinkRetry(x.hardlink);
       this.store.scheduleSave();
       // 同一错误只记一次，避免轮询刷日志
-      if (prevError !== message) this.log('error', `补番硬链接失败「${x.name}」：${message}`);
+      if (prevError !== message) {this.log('error', `补番硬链接失败「${x.name}」：${message}`);}
       return null;
     };
     try {
@@ -760,9 +840,9 @@ class ExtrasService {
         return fail(`读取 qBittorrent 任务失败：${e.message}`);
       }
       const t = info[0] || null;
-      if (!t) return fail('qBittorrent 中找不到该任务（可能已被删除）');
+      if (!t) {return fail('qBittorrent 中找不到该任务（可能已被删除）');}
       const snapshot = this.qbSnapshot(t, x.name);
-      if (snapshot) x.qb = snapshot;
+      if (snapshot) {x.qb = snapshot;}
       const progress = Number(t.progress) || 0;
       if (progress < 0.9999) {
         x.hardlink.error = `等待下载完成（${Math.round(progress * 100)}%）`;
@@ -778,7 +858,7 @@ class ExtrasService {
       }
       // 外挂字幕库里的文件一起参与规划（配对、重命名与种子内字幕同一套逻辑）
       const subEntries = this.extraSubFileEntries(x);
-      if (subEntries.length) files = files.concat(subEntries);
+      if (subEntries.length) {files = files.concat(subEntries);}
       const result = await hardlink.runHardlink({
         savePath: String(t.save_path || (x.qb && x.qb.savePath) || ''),
         destRoot: this.resolveHardlinkDest(x.hardlink.dest, x.name, x.hardlink.season, x.seriesName),
@@ -809,9 +889,12 @@ class ExtrasService {
       hl.skipped = result.skipped || 0;
       hl.bytes = result.bytes || 0;
       hl.error = result.ok ? '' : (result.error || '硬链接失败');
+      if (result.ok && result.stats?.subtitleUnmatched) {
+        hl.error = `${result.stats.subtitleUnmatched} 个字幕未匹配到视频，请检查文件名和集数偏移后重新入库`;
+      }
       // 没有匹配扩展名的文件时重试也没意义，照样标记完成并留下提示
       hl.done = !!result.ok || !!result.empty;
-      if (result.ok && (result.linked || result.copied || result.existed)) hl.lastDest = result.destRoot;
+      if (result.ok && (result.linked || result.copied || result.existed)) {hl.lastDest = result.destRoot;}
       if (hl.done) {
         hl.attempts = 0;
         hl.retryAt = 0;
@@ -821,7 +904,7 @@ class ExtrasService {
         this.log('info', `补番硬链接「${x.name}」：${content} → ${result.destRoot}${hl.error ? `（${hl.error}）` : ''}`);
       } else {
         this.bumpHardlinkRetry(hl);
-        if (prevError !== hl.error) this.log('error', `补番硬链接失败「${x.name}」：${hl.error}`);
+        if (prevError !== hl.error) {this.log('error', `补番硬链接失败「${x.name}」：${hl.error}`);}
       }
       this.store.scheduleSave();
       return result;
@@ -829,12 +912,11 @@ class ExtrasService {
       this.hardlinkBusy.delete(x.id);
     }
   }
-
   /** 修改某条补番的硬链接目录 / 季 / 开关 / 偏移（空目录 = 取消硬链接；subOffset 传空 = 跟随整体偏移） */
   updateExtraHardlink(id, input) {
     const x = this.data.extras.find((e) => e.id === id);
-    if (!x) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
-    if (this.hardlinkBusy.has(x.id)) throw httpError(409, '硬链接正在执行，请稍后修改入库设置', 'HARDLINK_BUSY');
+    if (!x) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
+    if (this.hardlinkBusy.has(x.id)) {throw httpError(409, '硬链接正在执行，请稍后修改入库设置', 'HARDLINK_BUSY');}
     const src = input || {};
     const season = src.season === undefined
       ? Number(x.hardlink && x.hardlink.season) || 0
@@ -843,7 +925,7 @@ class ExtrasService {
     const previousLayout = x.hardlink?.layout || '';
     const template = String(src.dest === undefined ? (previousLayout || x.hardlink?.dest || '') : (src.dest || '')).trim();
     const layout = template === previousLayout ? previousLayout : '';
-    if (layout.includes('${season}') && season < 1) throw badRequest('请填写 1–999 的季号以展开媒体库目录');
+    if (layout.includes('${season}') && season < 1) {throw badRequest('请填写 1–999 的季号以展开媒体库目录');}
     const resolved = this.resolveHardlinkDest(template, x.name, season, seriesName);
     const dest = layout ? resolved : template;
     if (!x.hardlink) {
@@ -865,12 +947,12 @@ class ExtrasService {
     const curOffset = Number(x.hardlink.offset) || 0;
     const curSubOffset = x.hardlink.subOffset == null ? null : (Number(x.hardlink.subOffset) || 0);
     const changed = dest !== x.hardlink.dest
-      || layout !== previousLayout
-      || seriesName !== (x.seriesName || '')
-      || season !== (Number(x.hardlink.season) || 0)
-      || rename !== !!x.hardlink.rename
-      || offset !== curOffset
-      || subOffset !== curSubOffset;
+            || layout !== previousLayout
+            || seriesName !== (x.seriesName || '')
+            || season !== (Number(x.hardlink.season) || 0)
+            || rename !== !!x.hardlink.rename
+            || offset !== curOffset
+            || subOffset !== curSubOffset;
     const reenabled = enabled && x.hardlink.enabled === false;
     if (changed || reenabled) {
       if (!x.hardlink.lastDest && x.hardlink.done && !x.hardlink.error) {
@@ -900,10 +982,10 @@ class ExtrasService {
       this.store.save();
       const shown = resolved || '不硬链接';
       const extraBits = [];
-      if (rename) extraBits.push('重命名');
-      if (offset) extraBits.push(`整体${offset > 0 ? '+' : ''}${offset}`);
+      if (rename) {extraBits.push('重命名');}
+      if (offset) {extraBits.push(`整体${offset > 0 ? '+' : ''}${offset}`);}
       if (subOffset == null) {
-        if (offset) extraBits.push('字幕跟随整体');
+        if (offset) {extraBits.push('字幕跟随整体');}
       } else if (subOffset) {
         extraBits.push(`字幕${subOffset > 0 ? '+' : ''}${subOffset}`);
       }
@@ -915,39 +997,36 @@ class ExtrasService {
     }
     return this.publicExtra(x);
   }
-
   /** 手动触发某条补番的硬链接 */
   async linkExtra(id) {
     const x = this.data.extras.find((e) => e.id === id);
-    if (!x) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
-    if (!x.hardlink || !x.hardlink.dest) throw badRequest('这条补番没有设置硬链接目录', 'HARDLINK_NO_DEST');
-    if (x.hardlink.enabled === false) throw badRequest('这条补番已关闭入库，可在「详情 → 入库设置」中开启', 'HARDLINK_DISABLED');
-    if (this.hardlinkBusy.has(x.id)) throw httpError(409, '硬链接正在执行，请稍等', 'HARDLINK_BUSY');
+    if (!x) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
+    if (!x.hardlink || !x.hardlink.dest) {throw badRequest('这条补番没有设置硬链接目录', 'HARDLINK_NO_DEST');}
+    if (x.hardlink.enabled === false) {throw badRequest('这条补番已关闭入库，可在「详情 → 入库设置」中开启', 'HARDLINK_DISABLED');}
+    if (this.hardlinkBusy.has(x.id)) {throw httpError(409, '硬链接正在执行，请稍等', 'HARDLINK_BUSY');}
     const result = await this.linkExtraRecord(x);
-    if (!result) throw httpError(409, x.hardlink.error || '硬链接未执行', 'HARDLINK_FAILED');
-    if (result.notReady) throw httpError(409, result.error || '尚未下载完成', 'HARDLINK_NOT_READY');
+    if (!result) {throw httpError(409, x.hardlink.error || '硬链接未执行', 'HARDLINK_FAILED');}
+    if ('notReady' in result) {throw httpError(409, result.error || '尚未下载完成', 'HARDLINK_NOT_READY');}
     return { ok: !!result.ok, result, extra: this.publicExtra(x) };
   }
-
   /** 后台巡检：只处理等着硬链接的记录，避免每轮都拉全部补番状态 */
   async hardlinkTick() {
-    if (this.hardlinkTicking || !this.data.qb.baseUrl) return;
+    if (this.hardlinkTicking || !this.data.qb.baseUrl) {return;}
     const now = nowMs();
     const pending = this.data.extras.filter((x) => this.wantsHardlink(x) && now >= Number(x.hardlink.retryAt || 0));
-    if (!pending.length) return;
+    if (!pending.length) {return;}
     this.hardlinkTicking = true;
     try {
       const { error, changed } = await this.refreshExtraQb(pending);
-      if (changed) this.store.scheduleSave();
-      if (!error) await this.autoHardlink(pending);
+      if (changed) {this.store.scheduleSave();}
+      if (!error) {await this.autoHardlink(pending);}
     } catch { /* 下一轮再说 */ } finally {
       this.hardlinkTicking = false;
     }
   }
-
   async deleteExtra(id, opts) {
     const x = this.data.extras.find((e) => e.id === id);
-    if (!x) throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');
+    if (!x) {throw httpError(404, '补番记录不存在', 'EXTRA_NOT_FOUND');}
     const options = opts || {};
     let deletedTorrent = false;
     if (options.deleteTorrent && x.hash) {
@@ -955,16 +1034,17 @@ class ExtrasService {
       deletedTorrent = true;
     }
     this.data.extras = this.data.extras.filter((e) => e.id !== id);
-    try { fs.rmSync(this.subsDir(id), { recursive: true, force: true }); } catch { /* ignore */ }
+    try {
+      fs.rmSync(this.subsDir(id), { recursive: true, force: true });
+    } catch { /* ignore */ }
     this.store.save();
     this.log('info', `已删除补番记录「${x.name}」${deletedTorrent ? '（同时删除 qB 任务）' : ''}`);
     return { ok: true, deletedTorrent };
   }
-
   /**
-   * 补番记录的「可迁移」形态：只保留配置，丢掉与本机 qBittorrent / 硬链接进度绑定的运行态。
-   * 导出与导入共用，避免旧备份或手工文件把 qB 快照、已完成标记带回来。
-   */
+     * 补番记录的「可迁移」形态：只保留配置，丢掉与本机 qBittorrent / 硬链接进度绑定的运行态。
+     * 导出与导入共用，避免旧备份或手工文件把 qB 快照、已完成标记带回来。
+     */
   portableExtra(x) {
     const e = x || {};
     const hl = e.hardlink && typeof e.hardlink === 'object' ? e.hardlink : {};
@@ -984,5 +1064,4 @@ class ExtrasService {
     };
   }
 }
-
 module.exports = { ExtrasService };

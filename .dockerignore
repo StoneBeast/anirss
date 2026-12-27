@@ -20,3 +20,6 @@ LICENSE
 Dockerfile
 .dockerignore
 docker-compose.yml
+web
+dist
+tmp

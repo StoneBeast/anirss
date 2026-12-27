@@ -11,7 +11,7 @@ const {
   deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes, cleanFeedTitle,
   parseSizeText, classifySizeItem, sizeStats,
 } = require('../app/server/meta');
-const { normalizeProxy, isNoProxy } = require('../app/server/proxy');
+const { normalizeProxy, isNoProxy, publicProxy, prepareProxyRequest, proxyError } = require('../app/server/proxy');
 const { extractArchive, archiveKind } = require('../app/server/archive');
 const { buildZip } = require('./zip-builder');
 const zlib = require('zlib');
@@ -42,6 +42,69 @@ async function testAsync(name, fn) {
     throw e;
   }
 }
+
+test('状态缓存：条件命中不构建，压缩与原文复用快照，版本变化后刷新', () => {
+  const { createStateCache } = require('../app/server/state-cache');
+  let revision = 1;
+  let builds = 0;
+  const read = createStateCache({
+    stateEtag: () => `"${revision}"`,
+    state: () => ({ revision, builds: ++builds }),
+  });
+  assert.deepStrictEqual(read('"1"', true), { etag: '"1"', body: null });
+  assert.strictEqual(builds, 0);
+  const plain = read(undefined, false);
+  const compressed = read(undefined, true);
+  assert.strictEqual(read(undefined, false).body, plain.body);
+  assert.strictEqual(read(undefined, true).body, compressed.body);
+  assert.deepStrictEqual(zlib.gunzipSync(compressed.body), plain.body);
+  assert.strictEqual(read(plain.etag, false).body, null);
+  assert.strictEqual(builds, 1);
+  revision++;
+  const changed = read(plain.etag, true);
+  assert.strictEqual(changed.etag, '"2"');
+  assert.deepStrictEqual(JSON.parse(zlib.gunzipSync(changed.body)), { revision: 2, builds: 2 });
+  assert.strictEqual(read(changed.etag, true).body, null);
+  assert.strictEqual(builds, 2);
+});
+
+test('公共工具：正式版身份、正则错误详情与缓存淘汰', () => {
+  const { APP_NAME, APP_VERSION, UA, ByteLruCache } = require('../app/server/util');
+  assert.strictEqual(APP_NAME, 'anirss');
+  assert.strictEqual(APP_VERSION, require('../package.json').version);
+  assert.ok(UA.endsWith(`anirss/${APP_VERSION}`));
+  assert.throws(() => compileFilters('ok\n[\n(', ''), (error) => {
+    assert.strictEqual(error.status, 400);
+    assert.strictEqual(error.code, 'BAD_REGEX');
+    assert.deepStrictEqual(error.details.map((item) => item.line), [2, 3]);
+    return true;
+  });
+  const cache = new ByteLruCache(5, 2);
+  cache.set('a', 1, 2);
+  cache.set('b', 2, 2);
+  assert.strictEqual(cache.get('a'), 1);
+  cache.set('c', 3, 1);
+  assert.deepStrictEqual([...cache.keys()], ['a', 'c']);
+  cache.set('c', 4, 5);
+  assert.deepStrictEqual([...cache.keys()], ['c']);
+  assert.strictEqual(cache.bytes, 5);
+});
+
+test('媒体库路径：保留空布局，区分媒体库和下载变量，兼容远端目录格式', () => {
+  const {
+    normalizeLibraryPath, previewLibraryPaths, resolveDownloadDirectory, resolveExtraDownloadDirectory,
+  } = require('../app/server/library-paths');
+  const root = path.resolve('media');
+  const library = { root, layout: '${series}/S${season}' };
+  assert.deepStrictEqual(normalizeLibraryPath({ layout: '' }, library), { root, layout: '' });
+  assert.throws(() => normalizeLibraryPath({ root, layout: '../outside' }), { status: 400 });
+  assert.throws(() => normalizeLibraryPath({ root, layout: '${downloadFolder}' }), { status: 400 });
+  assert.match(previewLibraryPaths(library, { name: 'Demo', season: 0 }).import.error, /季号/);
+  const context = { seriesName: 'Series', downloadFolder: 'Release', season: 2 };
+  assert.strictEqual(resolveDownloadDirectory('/data/${series}/${downloadFolder}', context), '/data/Series/Release');
+  assert.strictEqual(resolveExtraDownloadDirectory('/data', 'a/b'), '/data/a_b');
+  assert.strictEqual(resolveExtraDownloadDirectory('C:\\data', 'Demo'), 'C:\\data\\Demo');
+});
 
 test('媒体库迁移：保留预设身份和已有任务的下载位置', () => {
   const { Store } = require('../app/server/store');
@@ -82,6 +145,17 @@ test('媒体库迁移：保留预设身份和已有任务的下载位置', () =>
     fs.unlinkSync(configFile);
     fs.rmdirSync(dir);
   }
+});
+
+test('RSS：编码回退、磁力优先、空源与网页错误', () => {
+  const { decodeBuffer } = require('../app/server/rss');
+  assert.strictEqual(decodeBuffer(Buffer.from([0xd6, 0xd0]), 'text/xml; charset=gb2312'), '中');
+  assert.strictEqual(decodeBuffer(Buffer.from('追番'), 'text/xml; charset=unknown-charset'), '追番');
+  const url = 'https://example.test/feed';
+  const xml = '<rss><item><enclosure url="/a.torrent"/><link href="magnet:?xt=urn:btih:abc"/></item></rss>';
+  assert.strictEqual(parseFeed(xml, url).items[0].torrentUrl, 'magnet:?xt=urn:btih:abc');
+  assert.deepStrictEqual(parseFeed('<rss/>', url).items, []);
+  assert.throws(() => parseFeed('<html>offline</html>', url), { status: 502, code: 'NOT_A_FEED' });
 });
 
 test('RSS 2.0：CDATA、实体、相对 enclosure、guid', () => {
@@ -194,6 +268,20 @@ test('文件名与大小格式化', () => {
   assert.strictEqual(formatBytes(1024 * 1024), '1.0 MB');
 });
 
+test('IP 列表：地址族隔离、前缀边界、去重及严格模式错误码', () => {
+  const { parseIpList, ipMatchesParsed } = require('../app/server/ip');
+  const allV4 = parseIpList('0.0.0.0/0');
+  assert.strictEqual(ipMatchesParsed('255.255.255.255', allV4), true);
+  assert.strictEqual(ipMatchesParsed('::1', allV4), false);
+  const list = parseIpList(['::ffff:c000:0201', '192.0.2.1', '2001:db8::/127', 'bad']);
+  assert.deepStrictEqual(list.map((entry) => entry.raw), ['192.0.2.1', '2001:db8::/127']);
+  assert.strictEqual(ipMatchesParsed('192.0.2.2', list), false);
+  assert.strictEqual(ipMatchesParsed('2001:db8::1', list), true);
+  assert.strictEqual(ipMatchesParsed('2001:db8::2', list), false);
+  assert.throws(() => parseIpList('::1/129', { strict: true }), { status: 400, code: 'BAD_IP_CIDR' });
+  assert.throws(() => parseIpList('::1;::2', { strict: true, max: 1 }), { status: 400, code: 'IP_LIST_TOO_LONG' });
+});
+
 test('torrent infohash 解析', () => {
   const info = 'd4:name4:test6:lengthi1024ee';
   const raw = Buffer.from(`d8:announce3:url4:info${info}e`, 'utf8');
@@ -205,6 +293,20 @@ test('torrent infohash 解析', () => {
   assert.strictEqual(parseTorrentInfo(Buffer.alloc(0)), null);
 });
 
+test('torrent 保留二进制 info 边界，截断数据返回 null', () => {
+  const prefix = Buffer.from('d4:info');
+  const info = Buffer.concat([Buffer.from('d4:name3:'), Buffer.from([0xff, 0, 0x65]), Buffer.from('e')]);
+  const raw = Buffer.concat([prefix, info, Buffer.from('7:comment1:xe')]);
+  assert.deepStrictEqual(parseTorrentInfo(raw), {
+    hash: crypto.createHash('sha1').update(info).digest('hex'),
+    infoStart: prefix.length,
+    infoEnd: prefix.length + info.length,
+  });
+  for (const input of [null, 'de', Buffer.from('de'), raw.subarray(0, -1), Buffer.from('d4:info9:xe')]) {
+    assert.strictEqual(parseTorrentInfo(input), null);
+  }
+});
+
 test('magnet infohash（hex / base32）', () => {
   const hex = '0123456789abcdef0123456789abcdef01234567';
   assert.strictEqual(magnetInfoHash(`magnet:?xt=urn:btih:${hex}`), hex);
@@ -212,6 +314,8 @@ test('magnet infohash（hex / base32）', () => {
     magnetInfoHash('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&dn=x'),
     '0'.repeat(40),
   );
+  assert.strictEqual(magnetInfoHash('magnet:?dn=x&xt=urn:btih:'.concat(hex.toUpperCase())), hex);
+  assert.strictEqual(magnetInfoHash('magnet:?xt=urn:btih:'.concat('1'.repeat(32))), '');
   assert.strictEqual(magnetInfoHash('not-a-magnet'), '');
 });
 
@@ -278,6 +382,12 @@ test('解析 Mikan 搜索页：多部作品、去重、排除导航链接', () =
   assert.strictEqual(works[0].homeUrl, 'https://mikanime.tv/Home/Bangumi/4032');
 });
 
+test('正式版忽略 Next 代理作用范围', () => {
+  const proxy = normalizeProxy({ scopes: [], enabled: true, host: 'localhost:7890' });
+  assert.strictEqual(Object.hasOwn(proxy, 'scopes'), false);
+  assert.strictEqual(Object.hasOwn(publicProxy(proxy), 'scopes'), false);
+});
+
 test('代理配置规范化与 noProxy', () => {
   const http = normalizeProxy({ enabled: true, host: 'http://127.0.0.1:7890', username: 'u', password: 'p' });
   assert.strictEqual(http.type, 'http');
@@ -289,6 +399,21 @@ test('代理配置规范化与 noProxy', () => {
   assert.strictEqual(socks.port, 1080);
   assert.strictEqual(isNoProxy({ noProxy: 'localhost, .lan' }, 'nas.lan'), true);
   assert.strictEqual(isNoProxy({ noProxy: 'localhost, .lan' }, 'mikanime.tv'), false);
+});
+
+test('代理配置合并、公开字段和绕过规则', () => {
+  const base = normalizeProxy({ enabled: true, host: 'https://proxy.invalid', password: 'demo', noProxy: '*.lan;example.org:80' });
+  assert.strictEqual(base.port, 443);
+  const next = normalizeProxy({ username: 'user' }, base);
+  assert.strictEqual(next.password, 'demo');
+  assert.strictEqual(publicProxy(next).hasPassword, true);
+  assert.strictEqual(Object.hasOwn(publicProxy(next), 'password'), false);
+  assert.strictEqual(isNoProxy(next, 'NAS.LAN'), true);
+  assert.strictEqual(isNoProxy(next, 'notexample.org'), false);
+  assert.strictEqual(isNoProxy(next, 'a.example.org'), true);
+  assert.strictEqual(normalizeProxy({ type: 'socks5h' }).type, 'socks5');
+  assert.strictEqual(normalizeProxy({ port: 65536 }).port, 0);
+  assert.strictEqual(proxyError({ message: 'offline' }).code, 'PROXY_ERROR');
 });
 
 test('追番标题清理', () => {
@@ -323,6 +448,23 @@ test('解析番组主页字幕组列表', () => {
   assert.strictEqual(list[0].name, 'TSDM字幕组');
   assert.strictEqual(list[1].name, '桜都字幕组');
   assert.ok(list[1].rssUrl.includes('subgroupid=203'));
+});
+
+test('解析字幕组无发布者链接的直属名称和空名称兜底', () => {
+  const html = `
+    <div class="subgroup-text" id="202">
+      &#x751F;&#x8089;/&#x4E0D;&#x660E;&#x5B57;&#x5E55;
+      <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=202"><i></i></a>
+    </div>
+    <div class="subgroup-text" id="99"><a href="/RSS/Bangumi?bangumiId=4059&subgroupid=99"><i></i></a></div>
+    <div class="subgroup-text" id="100"><a href="/RSS/Bangumi?bangumiId=4059&subgroupid=100">旧 RSS 组</a></div>`;
+  const list = parseSubgroups(html, 'https://mikanime.tv/Home/Bangumi/4059', '4059');
+  assert.deepStrictEqual(list.map(({ id, name }) => ({ id, name })), [
+    { id: '202', name: '生肉/不明字幕' },
+    { id: '99', name: '字幕组 99' },
+    { id: '100', name: '旧 RSS 组' },
+  ]);
+  assert.ok(list[0].rssUrl.includes('subgroupid=202'));
 });
 
 test('集数识别：常见命名', () => {
@@ -385,6 +527,20 @@ test('体积文本解析与单集/合集分类', () => {
   assert.deepStrictEqual(stats, {
     sizeMin: 300, sizeMax: 320, sizeCount: 2, batchSize: 9999, batchLabel: '第 1–12 集', batchCount: 1,
   });
+});
+
+test('番组主页：同集多版本去重，特别篇单计，无标题时回退到行数', () => {
+  const row = (title) => `<tr><td class="js-episode-select"></td><td><a class="magnet-link-wrap">${title}</a></td></tr>`;
+  const html = `<div class="subgroup-text" id="1"></div>${row('Demo [01]')}${row('Demo [01v2]')}${row('Demo OVA')}
+    <div class="subgroup-text" id="2"></div>${row('')}${row('')}`;
+  const [first, second] = parseMikanHome(html, 'https://example.test/Home/Bangumi/42').subgroups;
+  assert.deepStrictEqual(first.episodes, [1]);
+  assert.strictEqual(first.episodeRows, 3);
+  assert.strictEqual(first.episodeCount, 1);
+  assert.strictEqual(first.specials, 1);
+  assert.strictEqual(second.episodeCount, 2);
+  assert.deepStrictEqual(second.episodes, []);
+  assert.strictEqual(second.name, '字幕组 2');
 });
 
 test('番组主页：字幕组单集体积范围与合集合计', () => {
@@ -501,6 +657,38 @@ test('硬链接：正片/字幕识别与规划', () => {
   assert.deepStrictEqual(bothShifted.files.filter((f) => f.kind === 'sub').map((f) => f.dest),
     ['某番剧 - 13.ass']);
 
+  const pairs = Array.from({ length: 12 }, (_, i) => {
+    const stem = `[Haruhana] Gimai Seikatsu - ${String(i + 1).padStart(2, '0')}`;
+    return { video: `${stem} [HEVC-10bit 1080p][CHI_JPN].mkv`, sub: `${stem}.chs_jpn.ass` };
+  });
+  const paired = planSeason({ files: [
+    ...pairs.map(({ video }) => ({ name: video, size: 1 })),
+    ...pairs.map(({ sub }) => ({ name: sub, size: 1, subtitleLabel: '' })).reverse(),
+  ] });
+  assert.strictEqual(paired.stats.subtitleUnmatched, 0);
+  for (const { video, sub } of pairs) {
+    const item = paired.files.find((f) => f.src === sub);
+    assert.strictEqual(item.pairedVideo, video);
+    assert.strictEqual(item.dest, `${video.slice(0, -4)}.ass`);
+  }
+
+  const fractional = planSeason({ files: [
+    { name: 'Show - 12.mkv', size: 1 },
+    { name: 'Show - 12.5.chs_jpn.ass', size: 1 },
+  ] });
+  assert.strictEqual(fractional.stats.subtitleUnmatched, 1);
+
+  const manual = planSeason({
+    files: [
+      { name: '01.mkv', size: 1 },
+      { name: 'chs/01.CHS.ass', size: 1, subtitleLabel: '星空组.V2' },
+      { name: 'cht/01.CHT.ass', size: 1, subtitleLabel: '' },
+      { name: '01.ass', size: 1, subtitleLabel: '' },
+    ],
+  });
+  assert.deepStrictEqual(manual.files.filter((f) => f.kind === 'sub').map((f) => f.dest),
+    ['01.星空组.V2.ass', '01.ass', '01.2.ass']);
+
   // 多份字幕：按语言后缀区分，避免重名冲突
   const multiSub = planSeason({
     files: [
@@ -567,6 +755,416 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  test('下载器测试草稿：相同配置可复用，修改密码或 TLS 选项后指纹失效', () => {
+    const { qbFingerprint } = require('../app/server/connection-targets');
+    const draft = { baseUrl: 'https://box.local', username: 'admin', password: '', skipTlsVerify: false };
+    const fingerprint = qbFingerprint(draft);
+    assert.ok(qbFingerprint({ ...draft }) === fingerprint);
+    assert.ok(qbFingerprint({ ...draft, password: crypto.randomUUID() }) !== fingerprint);
+    assert.ok(qbFingerprint({ ...draft, skipTlsVerify: true }) !== fingerprint);
+  });
+
+  test('引擎连接目标：规范化默认端口和主机名，保留路径及账号大小写', () => {
+    const { qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = require('../app/server/engine');
+    const qb = { baseUrl: 'https://BOX.local:443/Qb///', username: 'Admin' };
+    assert.strictEqual(qbTargetKey(qb), 'https://box.local:443/Qb|Admin');
+    assert.ok(sameQbTarget(qb, { ...qb, baseUrl: 'https://box.local/Qb' }));
+    for (const baseUrl of ['http://box.local/Qb', 'https://box.local:8443/Qb', 'https://box.local/qb']) {
+      assert.ok(!sameQbTarget(qb, { ...qb, baseUrl }));
+    }
+    assert.ok(!sameQbTarget(qb, { ...qb, username: 'admin' }));
+    assert.strictEqual(qbTargetKey(null), '|');
+    assert.strictEqual(qbTargetKey({ baseUrl: ' bad url ' }), 'bad url|');
+    const proxy = { type: 'http', host: 'BOX.local', port: '8080', username: 'Admin' };
+    assert.strictEqual(proxyTargetKey(proxy), 'http|box.local|8080|Admin');
+    assert.ok(sameProxyTarget(proxy, { ...proxy, host: 'box.local', port: 8080 }));
+    assert.ok(!sameProxyTarget(proxy, { ...proxy, port: 8081 }));
+    assert.ok(!sameProxyTarget(proxy, { ...proxy, username: 'admin' }));
+  });
+
+  test('调度器停止和重启时取消首次追番和硬链接巡检', () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.log = () => {};
+    const pending = new Set();
+    const { setTimeout, clearTimeout } = global;
+    try {
+      global.setTimeout = (fn) => {
+        pending.add(fn);
+        return fn;
+      };
+      global.clearTimeout = (fn) => pending.delete(fn);
+      for (let i = 0; i < 2; i++) {
+        engine.start();
+        engine.start();
+        assert.strictEqual(pending.size, 2);
+        engine.stop();
+        assert.strictEqual(pending.size, 0);
+      }
+    } finally {
+      engine.stop();
+      global.setTimeout = setTimeout;
+      global.clearTimeout = clearTimeout;
+    }
+  });
+
+  await testAsync('真实搜索验收要求 Odd Taxi 电影和 TV 均命中指定 ID，按链接优先读取字幕组名称', async () => {
+    const { compareTargets, extractGroups } = require('./test-mikan-live');
+    const groups = extractGroups(`
+      <div class="subgroup-text" id="1">标题<a href="/RSS/Bangumi">RSS 组</a></div>
+      <div class="subgroup-text" id="2">直属文字<a href="/RSS/Bangumi"><i></i></a></div>
+      <div class="subgroup-text" id="3">标题<a href="/RSS/Bangumi">RSS</a><a href="/Home/PublishGroup/3">发布组</a></div>`);
+    assert.deepStrictEqual(groups.map((group) => group.name), ['RSS 组', '直属文字', '发布组']);
+    const compare = async (...ids) => {
+      const results = ids.map((id) => ({ id, groups: groups.map((group) => ({ ...group, rssPresent: true })) }));
+      const comparisons = await compareTargets('Odd Taxi', { status: 200, enriched: true, results },
+        async () => ({ status: 200, groups }));
+      return comparisons.map(({ id, complete }) => [id, complete]);
+    };
+    assert.deepStrictEqual(await compare('999'), [['2789', false], ['2431', false]]);
+    assert.deepStrictEqual(await compare('2431'), [['2789', false], ['2431', true]]);
+    assert.deepStrictEqual(await compare('2431', '2789'), [['2789', true], ['2431', true]]);
+  });
+
+  await testAsync('追番调度：按到期时间限流、重复检查去重，失败后继续出队并落盘', async () => {
+    const { Engine } = require('../app/server/engine');
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-scheduler-'));
+    const file = path.join(dir, 'config.json');
+    const options = { secret: { env: {} } };
+    const store = new Store(file, options);
+    try {
+      const engine = new Engine(store);
+      const now = Date.now();
+      // 使用本地就会被拒绝的无效 RSS 地址，验证失败路径且不发起网络请求。
+      store.data.subs = ['fourth', 'third', 'second', 'first', 'disabled', 'later'].map((id, i) => ({
+        id, name: id, enabled: id !== 'disabled', intervalMin: 10,
+        createdAt: id === 'later' ? now : now - (20 + i) * 60000,
+        url: 'invalid', seen: {}, skippedItemKeys: [], include: '', exclude: '',
+      }));
+      store.data.qb.baseUrl = '';
+      engine.tick();
+      assert.strictEqual(engine.checking.size, 0);
+      store.data.qb.baseUrl = 'http://127.0.0.1:1';
+      engine.tick();
+      assert.deepStrictEqual([...engine.checking], ['first', 'second']);
+      assert.ok(engine.publicSub(engine.findSub('third')).queued);
+      assert.ok(!engine.publicSub(engine.findSub('fourth')).queued);
+      engine.tick();
+      assert.ok(engine.publicSub(engine.findSub('fourth')).queued);
+      assert.ok(!engine.publicSub(engine.findSub('later')).queued);
+      assert.deepStrictEqual(engine.checkAll(), { started: 1, total: 5, queued: 3, checking: 2 });
+      assert.deepStrictEqual(engine.checkAll(), { started: 0, total: 5, queued: 3, checking: 2 });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(engine.checking.size, 0);
+      assert.ok(store.data.subs.every((sub) => !engine.publicSub(sub).queued));
+      store.flush();
+      const reloaded = new Store(file, options);
+      assert.strictEqual(reloaded.data.subs.length, 6);
+      for (const sub of reloaded.data.subs) {
+        if (sub.enabled) {
+          assert.strictEqual(sub.lastCheck.ok, false);
+          assert.match(sub.lastCheck.error, /无效的地址/);
+        } else {
+          assert.ok(!sub.lastCheck);
+        }
+      }
+    } finally {
+      await new Promise((resolve) => setImmediate(resolve));
+      store.flush();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('离线改密：校验密码文件权限、仅使用首行，重载后可用新账号登录', async () => {
+    const { spawnSync } = require('node:child_process');
+    const { Store } = require('../app/server/store');
+    const { AuthManager } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-offline-'));
+    const file = path.join(dir, 'password');
+    const config = path.join(dir, 'config.json');
+    const password = crypto.randomUUID();
+    const open = () => new Store(config, { secret: { env: {} } });
+    const reset = (source) => {
+      const result = spawnSync(process.execPath, [
+        require.resolve('../app/server/index.js'), '--reset-auth', '--username', 'offline-admin', '--password-file', source,
+      ], { env: { ANIRSS_DATA: dir }, windowsHide: true, encoding: 'utf8', timeout: 10000 });
+      if (result.error) throw result.error;
+      assert.ok(!result.stdout.includes(password) && !result.stderr.includes(password));
+      return result;
+    };
+    try {
+      open().flush();
+      const rejectFile = (source, message) => {
+        const result = reset(source);
+        assert.strictEqual(result.status, 1);
+        assert.match(result.stderr, message);
+      };
+      rejectFile(file, /密码文件不存在/);
+      rejectFile(dir, /路径不是普通文件/);
+      fs.writeFileSync(file, `${password}\r\nignored`, { mode: 0o600 });
+      if (process.platform !== 'win32') {
+        fs.chmodSync(file, 0o644);
+        rejectFile(file, /权限过于宽松/);
+        fs.chmodSync(file, 0o600);
+      }
+      assert.strictEqual(open().data.auth.initialized, false);
+      assert.strictEqual(reset(file).status, 0);
+      const store = open();
+      const auth = new AuthManager(store);
+      try {
+        const login = await auth.login({ username: 'offline-admin', password }, { clientIp: '127.0.0.1' });
+        assert.ok(login.record);
+      } finally {
+        auth.flushSessions();
+        store.flush();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('容器改密：拒绝无效命令和超限正文，互斥执行并在失败后释放', async () => {
+    const { createResetServer } = require('../app/server/control');
+    const { once } = require('node:events');
+    let release;
+    let entered;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const started = new Promise((resolve) => { entered = resolve; });
+    let calls = 0;
+    const server = createResetServer(async () => {
+      if (++calls === 1) {
+        entered();
+        await gate;
+        throw Object.assign(new Error('输入不符合要求'), { status: 400 });
+      }
+      if (calls === 2) return Promise.reject();
+      return { username: 'admin' };
+    });
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/reset-password`;
+      const post = (body) => fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(5000),
+      });
+      assert.strictEqual((await fetch(url)).status, 404);
+      assert.strictEqual((await fetch(url, { method: 'POST', body: '{}' })).status, 415);
+      assert.strictEqual((await post('{')).status, 400);
+      assert.strictEqual((await post('{"password":123}')).status, 400);
+      const body = JSON.stringify({ password: crypto.randomUUID() }).padEnd(4096);
+      assert.strictEqual((await post(`${body} `)).status, 413);
+      assert.strictEqual(calls, 0);
+      const first = post(body);
+      await Promise.race([started, first.then(() => assert.fail('限额内请求应进入改密回调'))]);
+      assert.strictEqual((await post(body)).status, 409);
+      release();
+      const rejected = await first;
+      assert.strictEqual(rejected.status, 400);
+      assert.deepStrictEqual(await rejected.json(), { error: '输入不符合要求' });
+      const failed = await post(body);
+      assert.strictEqual(failed.status, 500);
+      assert.deepStrictEqual(await failed.json(), { error: '无法提交密码重置，请检查服务日志或重新登录确认状态' });
+      const retry = await post(body);
+      assert.strictEqual(retry.status, 200);
+      assert.deepStrictEqual(await retry.json(), { username: 'admin' });
+      assert.strictEqual(calls, 3);
+    } finally {
+      release();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  await testAsync('重置密码：终端不回显，确认和取消都恢复输入状态', async () => {
+    const { readNewPassword } = require('../app/server/password-input');
+    const { PassThrough } = require('stream');
+    const stdin = new PassThrough();
+    stdin.isTTY = true;
+    stdin.setRawMode = (raw) => { stdin.isRaw = raw; };
+    const input = Object.getOwnPropertyDescriptor(process, 'stdin');
+    const output = Object.getOwnPropertyDescriptor(process, 'stdout');
+    let prompts = '';
+    const checkCleanup = (raw) => {
+      assert.strictEqual(stdin.isRaw, raw);
+      assert.ok(stdin.isPaused());
+      for (const event of ['data', 'error', 'end']) assert.strictEqual(stdin.listenerCount(event), 0);
+    };
+    try {
+      Object.defineProperty(process, 'stdin', { value: stdin, configurable: true });
+      Object.defineProperty(process, 'stdout', { value: { write(s) { prompts += s; } }, configurable: true });
+      const confirmed = readNewPassword();
+      assert.ok(stdin.isRaw);
+      const sample = Buffer.from('模拟输入🙂abcd');
+      stdin.write(sample.subarray(0, 2));
+      stdin.write(sample.subarray(2));
+      stdin.write('x\x7f\r');
+      await new Promise((resolve) => setImmediate(resolve));
+      stdin.write(Buffer.concat([sample, Buffer.from('\n')]));
+      assert.ok(await confirmed === sample.toString());
+      checkCleanup(false);
+      assert.ok(prompts === '请输入新的管理员密码（至少 8 位）：\n请再次输入以确认：\n');
+      stdin.isRaw = true;
+      for (const cancel of ['\x03', '\x04']) {
+        const pending = readNewPassword();
+        stdin.write(cancel);
+        await assert.rejects(pending, /已取消输入/);
+        checkCleanup(true);
+      }
+      stdin.isTTY = false;
+      await assert.rejects(readNewPassword(), /--password-stdin/);
+      stdin.end('first-line\r\nignored');
+      assert.ok(await readNewPassword({ fromStdin: true }) === 'first-line');
+    } finally {
+      Object.defineProperty(process, 'stdin', input);
+      Object.defineProperty(process, 'stdout', output);
+      stdin.destroy();
+    }
+  });
+
+  await testAsync('HTTP 代理请求方案与直连分流', async () => {
+    const proxy = normalizeProxy({ enabled: true, host: 'proxy.invalid:8080', noProxy: 'local.invalid' });
+    assert.strictEqual(await prepareProxyRequest(proxy, 'https://local.invalid/'), null);
+    assert.strictEqual(await prepareProxyRequest({ ...proxy, enabled: false }, 'https://remote.invalid/'), null);
+    const url = new URL('http://remote.invalid:9090/feed?q=1');
+    const plan = await prepareProxyRequest(proxy, url);
+    assert.deepStrictEqual(plan.target, { protocol: 'http:', hostname: proxy.host, port: 8080, path: url.href });
+    assert.deepStrictEqual(plan.headers, { Host: url.host });
+    assert.strictEqual(plan.agent, undefined);
+  });
+
+  await testAsync('搜索：部分字幕组失败保留主页结果，同词重试可补全', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.runSearchCore = async (job) => {
+      const result = { subgroups: [{ id: '203', name: '示例' }] };
+      job.groups = [{ bangumiId: '4059', merged: result.subgroups, result }];
+      job.data = { results: [result] };
+    };
+    const base = { id: 'test', url: 'https://example.org' };
+    const search = () => engine.searchJobFor(base, '示例', 4);
+    engine.fetchSubgroupRss = async () => { throw new Error('timeout'); };
+    const first = search();
+    const response = await engine.enrichSearch(first);
+    assert.strictEqual(response.enriched, false);
+    assert.strictEqual(response.timings.rssPartial, true);
+    assert.strictEqual(response.results[0].subgroups[0].countSource, 'home');
+    const retry = search();
+    assert.notStrictEqual(retry, first);
+    engine.fetchSubgroupRss = async () => ({ count: 2, episodes: [1, 2], items: 2 });
+    assert.strictEqual((await engine.enrichSearch(retry)).enriched, true);
+    assert.strictEqual(search(), retry);
+    const partial = engine.searchJobFor(base, '缺页', 4);
+    await partial.core;
+    partial.data.partial = true;
+    await engine.enrichSearch(partial);
+    assert.notStrictEqual(engine.searchJobFor(base, '缺页', 4), partial);
+  });
+
+  await testAsync('搜索：慢主页先显示作品，full 复用请求补齐名称和 RSS，保留其他缺页', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'test', url: 'https://example.org' });
+    engine.fetchSearchFeed = async () => ({ items: [{ link: `/Home/Episode/${'a'.repeat(40)}` }] });
+    engine.fetchEpisodeInfo = async () => ({ bangumiId: '4059', subgroupId: '1256' });
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchSubgroupRss = async () => ({ count: 2, episodes: [1, 2], items: 2 });
+    for (const missing of [false, true]) {
+      if (missing) engine.fetchSearchFeed = async () => { throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' }); };
+      let calls = 0;
+      let finish;
+      const home = new Promise((resolve) => { finish = resolve; });
+      engine.fetchHomeMetaFor = () => { calls++; return home; };
+      const q = String(missing);
+      const timer = setTimeout(() => finish(null), 4000);
+      try {
+        const core = await engine.searchBangumi({ q, phase: 'core' });
+        assert.strictEqual(core.homePending, true);
+        if (missing) assert.deepStrictEqual(core.results[0].subgroups, []);
+        else assert.strictEqual(core.results[0].subgroups[0].name, '字幕组 1256');
+        finish({ subgroups: [{ id: '1256', name: 'Nix-Raws', episodes: [], episodeCount: 0 }] });
+        const full = await engine.searchBangumi({ q });
+        assert.strictEqual(calls, 1);
+        assert.strictEqual(full.partial, missing);
+        assert.strictEqual(full.results[0].subgroups[0].name, 'Nix-Raws');
+        assert.strictEqual(full.results[0].subgroups[0].matched, missing ? 0 : 1);
+        assert.strictEqual(full.results[0].subgroups[0].episodeCount, 2);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  });
+
+  await testAsync('搜索：缺页后中断再搜应补页，搜索页超时不能当作无匹配', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'test', url: 'https://example.org' });
+    engine.fetchSearchFeed = async () => ({ items: [] });
+    engine.fetchSearchWorks = async () => { throw new Error('timeout'); };
+    const search = () => engine.searchBangumi({ q: '示例', phase: 'core' });
+    await assert.rejects(search(), { code: 'SEARCH_TIMEOUT' });
+    engine.fetchSearchWorks = async () => [];
+    await assert.rejects(search(), { code: 'SEARCH_EMPTY' });
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchHomeMetaFor = async () => { throw new Error('timeout'); };
+    assert.strictEqual((await search()).partial, true);
+    engine.fetchHomeMetaFor = async () => ({ title: '补全标题', subgroups: [] });
+    const retry = await search();
+    assert.strictEqual(retry.partial, false);
+    assert.strictEqual(retry.results[0].title, '补全标题');
+  });
+
+  await testAsync('搜索：相同单集和字幕组按站点隔离，并发与缓存只在站内复用', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.episodePending = new Map();
+    engine.episodeCache = new Map();
+    engine.subgroupPending = new Map();
+    engine.subgroupCache = new Map();
+    const urls = [];
+    engine.searchFetch = async (url) => {
+      urls.push(url);
+      return { title: url, items: [], buffer: Buffer.from('<html></html>'), url };
+    };
+    const sites = ['https://a.example.org', 'https://b.example.org'];
+    const load = (site) => Promise.all([
+      engine.fetchEpisodeInfo(site, 'a'.repeat(40)),
+      engine.fetchSubgroupRss(site, '4059', '203'),
+    ]);
+    await Promise.all([...sites, ...sites].map(load));
+    assert.strictEqual(urls.length, 4);
+    for (const site of sites) {
+      const [, feed] = await load(site);
+      assert.strictEqual(new URL(feed.url).origin, site);
+      assert.strictEqual(urls.filter((url) => url.startsWith(site)).length, 2);
+    }
+    assert.strictEqual(urls.length, 4);
+  });
+
+  await testAsync('搜索：RSS 超时可用搜索页和番组主页，两个来源均无结果时保留错误', async () => {
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchJobs = new Map();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'demo', url: 'https://example.org' });
+    const timeout = Object.assign(new Error('RSS timeout'), { code: 'TIMEOUT' });
+    engine.fetchSearchFeed = async () => { throw timeout; };
+    engine.fetchSearchWorks = async () => [];
+    const search = () => engine.searchBangumi({ q: '示例', phase: 'core' });
+    await assert.rejects(search(), (err) => err === timeout);
+    engine.fetchSearchWorks = async () => [{ bangumiId: '4059', title: '示例' }];
+    engine.fetchHomeMetaFor = async () => ({ subgroups: [{ id: '203', name: '字幕组' }] });
+    const response = await search();
+    assert.strictEqual(response.partial, true);
+    assert.strictEqual(response.results[0].subgroups[0].id, '203');
+    engine.fetchSearchFeed = async () => ({ items: [] });
+    assert.strictEqual((await search()).partial, false);
+  });
+
   await testAsync('检查更新：按版本号比较并返回正式发布页', async () => {
     const { createUpdateChecker } = require('../app/server/updates');
     const { APP_VERSION } = require('../app/server/util');
@@ -586,6 +1184,33 @@ test('硬链接：正片/字幕识别与规划', () => {
     const older = patch > 0 ? `${major}.${minor}.${patch - 1}` : minor > 0 ? `${major}.${minor - 1}.999` : `${major - 1}.999.999`;
     const checkOlder = createUpdateChecker({ fetchRelease: fetchRelease(older) });
     assert.strictEqual((await checkOlder()).updateAvailable, false);
+  });
+
+  await testAsync('JSON 请求体：空白、分块 UTF-8、对象限制、各档字节上限和中断', async () => {
+    const { Readable, PassThrough } = require('node:stream');
+    const { readJson, BODY_LIMIT } = require('../app/server/json-body');
+    const parse = (...chunks) => readJson(Readable.from(chunks));
+    assert.deepStrictEqual(await parse(), {});
+    assert.deepStrictEqual(await parse(Buffer.from(' \n\t')), {});
+    const json = Buffer.from('{"name":"动画","enabled":false,"value":null}');
+    assert.deepStrictEqual(await parse(json.subarray(0, 10), json.subarray(10)), JSON.parse(json));
+    for (const value of ['null', '[]', 'true', '1', '"text"', '{']) {
+      await assert.rejects(parse(Buffer.from(value)), { status: 400, code: 'BAD_BODY' });
+    }
+    assert.strictEqual(BODY_LIMIT, 2 * 1024 * 1024);
+    for (const limit of [4096, 16384, BODY_LIMIT, 12 * 1024 * 1024, 64 * 1024 * 1024]) {
+      const padding = Buffer.alloc(limit - json.length, 32);
+      const exact = Readable.from([padding, json]);
+      assert.deepStrictEqual(await readJson(exact, limit), JSON.parse(json));
+      const over = Readable.from([padding, json, Buffer.from(' ')]);
+      await assert.rejects(readJson(over, limit), { status: 413, code: 'BODY_TOO_LARGE' });
+      assert.ok(over.destroyed);
+    }
+    const interrupted = new PassThrough();
+    const result = readJson(interrupted);
+    interrupted.write('{');
+    interrupted.destroy(new Error('connection closed'));
+    await assert.rejects(result, /connection closed/);
   });
 
   await testAsync('检查更新：合并并发请求并缓存成功结果，失败后可重试', async () => {
@@ -629,6 +1254,46 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
+  await testAsync('qBittorrent 会话过期只重登一次并复用连接', async () => {
+    const { QBClient } = require('../app/server/qb');
+    const { once } = require('events');
+    const calls = [];
+    const sockets = new Set();
+    let logins = 0;
+    const server = require('http').createServer((req, res) => {
+      req.resume();
+      sockets.add(req.socket);
+      calls.push([req.url, req.headers.cookie]);
+      if (req.url === '/api/v2/auth/login') {
+        res.setHeader('Set-Cookie', `SID=test${++logins}; HttpOnly`);
+        return res.end('Ok.');
+      }
+      if (req.url === '/api/v2/app/version' && logins === 2) return res.end('v5.0');
+      res.writeHead(403).end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const client = new QBClient({ baseUrl: `http://127.0.0.1:${server.address().port}` });
+      assert.strictEqual(await client.ping(), 'v5.0');
+      assert.strictEqual(await client.ping(), 'v5.0');
+      await assert.rejects(client.getText('/denied'), { code: 'QB_HTTP' });
+      assert.strictEqual(logins, 3);
+      const login = '/api/v2/auth/login';
+      const version = '/api/v2/app/version';
+      assert.deepStrictEqual(calls.map(([url]) => url), [
+        login, version, login, version, version, '/denied', login, '/denied',
+      ]);
+      assert.strictEqual(sockets.size, 1);
+      assert.deepStrictEqual(calls.map(([, cookie]) => cookie), [
+        undefined, 'SID=test1', undefined, 'SID=test2', 'SID=test2', 'SID=test2', undefined, 'SID=test3',
+      ]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   await testAsync('qBittorrent 添加种子：兼容文本和 JSON 结果', async () => {
     const { QBClient } = require('../app/server/qb');
     const client = new QBClient({ baseUrl: 'http://127.0.0.1:8080' });
@@ -655,6 +1320,225 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
     client._rawRequest = async () => ({ status: 200, text: '{}' });
     await assert.rejects(() => client.addTorrent(options), { code: 'QB_UNKNOWN' });
+  });
+
+  await testAsync('补番：批量字幕部分失败后重启仍能识别成功项，任务目录限定为单层', async () => {
+    const { ExtrasService } = require('../app/server/extras');
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extra-batch-'));
+    const open = () => new Store(path.join(dir, 'config.json'), { secret: { env: {} } });
+    const store = open();
+    try {
+      const id = 'x_batch';
+      store.save(store.normalize({ ...store.data, extras: [{ id, name: 'Demo' }] }));
+      const service = new ExtrasService(store, { log() {} });
+      const write = service.writeExtraSubFile.bind(service);
+      service.writeExtraSubFile = (extra, name, ...rest) => {
+        if (name === 'second.srt') throw new Error('simulated write failure');
+        return write(extra, name, ...rest);
+      };
+      const files = ['first.srt', 'second.srt'].map((name) => ({ name, data: Buffer.from(name).toString('base64') }));
+      await assert.rejects(service.addExtraSubsUpload(id, { files }), /simulated write failure/);
+      store.flush();
+      const restored = open();
+      assert.deepStrictEqual(restored.data.extras[0].subs.map((sub) => sub.name), ['first.srt']);
+      assert.deepStrictEqual(fs.readdirSync(service.subsDir(id)), ['first.srt']);
+      for (const invalid of ['', '.', '..', 'a/b', 'a\\b']) {
+        assert.throws(() => service.subsDir(invalid), { code: 'BAD_EXTRA_ID' });
+      }
+    } finally {
+      store.flush();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('补番：重新上传同名字幕不改写已入库的硬链接，替换失败保留原文件', async () => {
+    const { ExtrasService } = require('../app/server/extras');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extra-sub-'));
+    const rename = fs.renameSync;
+    try {
+      const extra = { id: 'x_demo', name: 'Demo', subs: [] };
+      const service = new ExtrasService({ dir, data: { extras: [extra] }, scheduleSave() {} }, { log() {} });
+      const name = 'Demo.srt';
+      const upload = (text) => service.addExtraSubsUpload(extra.id, {
+        files: [{ name, data: Buffer.from(text).toString('base64') }],
+      });
+      await upload('original');
+      const folder = service.subsDir(extra.id);
+      const source = path.join(folder, name);
+      const linked = path.join(dir, name);
+      fs.linkSync(source, linked);
+      await upload('second');
+      assert.strictEqual(fs.readFileSync(linked, 'utf8'), 'original');
+      assert.strictEqual(fs.readFileSync(source, 'utf8'), 'second');
+      const before = structuredClone(extra.subs);
+      fs.renameSync = (from, to) => {
+        if (to === source) throw new Error('simulated replacement failure');
+        return rename(from, to);
+      };
+      await assert.rejects(upload('third'), /simulated replacement failure/);
+      assert.deepStrictEqual(extra.subs, before);
+      assert.deepStrictEqual(fs.readdirSync(folder), [name]);
+      assert.strictEqual(fs.readFileSync(source, 'utf8'), 'second');
+    } finally {
+      fs.renameSync = rename;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('媒体工具：上传字幕内容变化使预览失效，目标冲突时保留已有文件', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-sub-import-'));
+    try {
+      fs.writeFileSync(path.join(target, 'Demo - 01.mkv'), 'video');
+      const run = (text, token) => runMediaTool('subtitles', !!token, {
+        target, token, files: [{ name: 'Demo - 01.srt', data: Buffer.from(text).toString('base64') }],
+      }, { videoExts: 'mkv' }, null);
+      const preview = await run('first');
+      assert.strictEqual(preview.rows[0].status, 'ready');
+      const dest = path.join(target, 'Demo - 01.srt');
+      await assert.rejects(run('other', preview.token), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual(fs.existsSync(dest), false);
+      assert.strictEqual((await run('first', preview.token)).rows[0].status, 'done');
+      const conflict = await run('other');
+      assert.strictEqual((await run('other', conflict.token)).rows[0].status, 'conflict');
+      assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'first');
+    } finally {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('媒体工具：同名短标题不能抢走按集数配对的字幕', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-rename-season-'));
+    try {
+      for (const name of ['Demo.mkv', 'Demo.S01E02.1080p.mkv', 'Demo.S01E02.zh.srt']) {
+        fs.writeFileSync(path.join(target, name), 'sample');
+      }
+      fs.mkdirSync(path.join(target, 'New.S01E02.1080p.mkv'));
+      const body = { target, rule: 'replace', find: 'Demo', replacement: 'New' };
+      const { rows } = await runMediaTool('rename', false, body, { videoExts: 'mkv' }, null);
+      const status = (name) => rows.find((row) => row.source === name).status;
+      assert.strictEqual(status('Demo.S01E02.1080p.mkv'), 'conflict');
+      assert.strictEqual(status('Demo.S01E02.zh.srt'), 'skipped');
+      assert.strictEqual(status('Demo.mkv'), 'ready');
+    } finally {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('媒体工具：重命名冲突跳过配对字幕，删除原名失败时撤销新增链接', async () => {
+    const { runMediaTool } = require('../app/server/media-tools');
+    const fsp = require('node:fs/promises');
+    const unlink = fsp.unlink;
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-rename-unit-'));
+    try {
+      const original = path.join(target, 'Demo - 01.mkv');
+      const subtitle = path.join(target, 'Demo - 01.srt');
+      const dest = path.join(target, 'New - 01.mkv');
+      fs.writeFileSync(original, 'video');
+      fs.writeFileSync(subtitle, 'subtitle');
+      fs.writeFileSync(dest, 'occupied');
+      const tagged = path.join(target, 'Demo - 01.zh.srt');
+      fs.writeFileSync(tagged, 'tagged');
+      const run = (token, rule = 'replace') => runMediaTool('rename', !!token, {
+        target, token, rule, find: 'Demo', replacement: 'New',
+      }, { videoExts: 'mkv' }, null);
+      const conflict = await run((await run()).token);
+      const status = (name) => conflict.rows.find((row) => row.source === path.basename(name)).status;
+      assert.strictEqual(status(original), 'conflict');
+      assert.strictEqual(status(subtitle), 'skipped');
+      assert.strictEqual(status(tagged), 'skipped');
+      const regex = await run(undefined, 'regex');
+      assert.strictEqual(regex.rows.find((row) => row.source === path.basename(tagged)).status, 'skipped');
+      fs.unlinkSync(tagged);
+      assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'occupied');
+      assert.strictEqual(fs.readFileSync(subtitle, 'utf8'), 'subtitle');
+      fs.unlinkSync(dest);
+      fs.unlinkSync(subtitle);
+      const preview = await run();
+      fsp.unlink = async (file) => {
+        if (path.basename(file) === path.basename(original)) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return unlink(file);
+      };
+      const result = await run(preview.token);
+      assert.strictEqual(result.rows[0].status, 'failed');
+      assert.strictEqual(fs.readFileSync(original, 'utf8'), 'video');
+      assert.strictEqual(fs.existsSync(dest), false);
+    } finally {
+      fsp.unlink = unlink;
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('媒体库：授权根、预览过期、目标冲突和重复入库', async () => {
+    const { browseMediaDirectories, previewMediaLibrary, applyMediaLibrary } = require('../app/server/media-library');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-library-unit-'));
+    try {
+      const source = path.join(root, 'source');
+      const library = path.join(root, 'library');
+      fs.mkdirSync(source);
+      fs.mkdirSync(library);
+      const input = { source, library, name: 'Demo', season: 1 };
+      const config = { videoExts: 'mkv' };
+      const video = path.join(source, 'Demo - 01.mkv');
+      fs.writeFileSync(video, 'original');
+      const roots = await browseMediaDirectories('', [source, source]);
+      assert.deepStrictEqual(roots.directories.map((d) => d.path), [fs.realpathSync.native(source)]);
+      assert.strictEqual((await browseMediaDirectories(source, [source])).parent, '');
+      await assert.rejects(browseMediaDirectories(library, [source]), /已授权目录/);
+      await assert.rejects(browseMediaDirectories(source, []), /已授权目录/);
+
+      const preview = () => previewMediaLibrary(input, config);
+      const apply = ({ token }) => applyMediaLibrary({ ...input, token }, config);
+      const initial = await preview();
+      assert.strictEqual(initial.rows[0].status, 'ready');
+      fs.appendFileSync(video, ' changed');
+      await assert.rejects(apply(initial), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual(fs.existsSync(initial.destRoot), false);
+
+      const current = await preview();
+      const target = path.join(current.destRoot, current.rows[0].target);
+      fs.mkdirSync(current.destRoot, { recursive: true });
+      fs.writeFileSync(target, 'other');
+      await assert.rejects(apply(current), { status: 409, code: 'MEDIA_PREVIEW_CHANGED' });
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'conflict');
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), 'other');
+      fs.unlinkSync(target);
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'linked');
+      assert.strictEqual(fs.statSync(target, { bigint: true }).ino, fs.statSync(video, { bigint: true }).ino);
+      assert.strictEqual((await apply(await preview())).rows[0].status, 'existing');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('硬链接：跨分区复制仅限允许的文件，且不得覆盖并发创建的目标', async () => {
+    const { runHardlink } = require('../app/server/hardlink');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-link-copy-'));
+    const link = fs.linkSync;
+    try {
+      const destRoot = path.join(dir, 'dest');
+      const files = ['copy.srt', 'race.srt', 'video.mkv'].map((name) => {
+        fs.writeFileSync(path.join(dir, name), 'source');
+        return { name, size: 6, allowCopy: name.endsWith('.srt') };
+      });
+      fs.linkSync = (src, target) => {
+        if (path.basename(src) === 'race.srt') fs.writeFileSync(target, 'other');
+        throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+      };
+      const result = await runHardlink({ mode: 'mirror', savePath: dir, destRoot, files });
+      assert.strictEqual(fs.readFileSync(path.join(destRoot, 'race.srt'), 'utf8'), 'other');
+      assert.strictEqual(fs.readFileSync(path.join(destRoot, 'copy.srt'), 'utf8'), 'source');
+      assert.strictEqual(fs.existsSync(path.join(destRoot, 'video.mkv')), false);
+      assert.strictEqual(result.copied, 1);
+      assert.strictEqual(result.failed, 1);
+      assert.strictEqual(result.conflicts, 1);
+      assert.match(result.error, /跨文件系统/);
+    } finally {
+      fs.linkSync = link;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   await testAsync('硬链接：季目录真实文件、幂等与冲突', async () => {
@@ -763,6 +1647,19 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.deepStrictEqual(out.entries.map((e) => e.name), ['evil.ass', 'ok/ok2.ass', 'abs/path.ass']);
   });
 
+  await testAsync('字幕包：7z 解码失败释放线程，互斥解压后可再次读取完整内容', async () => {
+    const { extractSeven } = require('../app/server/seven');
+    // 与 Next 上传测试相同的 bsdtar 样本，01.ass 内容为 6 字节。
+    const sevenZip = Buffer.from('N3q8ryccAAOAmn7ZEAAAAAAAAABkAAAAAAAAAJs+56cAOhlKzhwvU+Rbf//+tAAAAQQGAAEJEAAHCwEAASMDAQEFXQAAgAAMBgAICgHkTqoPAAAFAREPADAAMQAuAGEAcwBzAAAAFAoBALR+Sxaqk90BEgoBAPtqSxaqk90BEwoBALR+Sxaqk90BFQYBACCAtoEAAA==', 'base64');
+    await assert.rejects(extractSeven(sevenZip.subarray(0, 10)), /7z 文件损坏/);
+    await assert.rejects(extractSeven(sevenZip.subarray(0, 32)), /7z 解压失败/);
+    const expected = [{ name: '01.ass', data: Buffer.from('test\r\n') }];
+    const decoding = extractSeven(sevenZip);
+    await assert.rejects(extractSeven(sevenZip), /正在解压其他 7z 文件/);
+    assert.deepStrictEqual(await decoding, expected);
+    assert.deepStrictEqual(await extractSeven(sevenZip), expected);
+  });
+
   test('字幕包：tar.gz 与 rar/7z 识别', () => {
     const tarBuf = (() => {
       const blocks = [];
@@ -846,7 +1743,7 @@ test('硬链接：正片/字幕识别与规划', () => {
     }
   });
 
-  test('导入配置：qB 地址规范化 / 清验证状态 / 跨目标清除旧密码、同目标保留', () => {
+  test('导入配置：本机连接优先 / 新设备仅导入非敏感字段', () => {
     const { Store } = require('../app/server/store');
     const { Engine, sameQbTarget, sameProxyTarget } = require('../app/server/engine');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-imp-'));
@@ -907,24 +1804,43 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.strictEqual(exported.extras[0].hardlink.dest, '/media/${name}', '硬链接目标应保留');
       assert.strictEqual(exported.extras[0].hardlink.season, 2);
 
-      // 3) 跨目标导入：更换地址或用户名后必须清除旧密码，防止凭据外泄
-      const diffRes = engine.importConfig({
-        qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true },
-        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u' },
-      });
+      // 3) 备份指向其他设备也不能替换本机连接或复用密码。
+      const backup = {
+        qb: { baseUrl: 'new.local:9000/', username: 'new', skipTlsVerify: true, password: 'ignored', verifiedAt: 42 },
+        proxy: { enabled: false, type: 'http', host: '10.0.0.2', port: 7891, username: 'u', password: 'ignored' },
+      };
+      const local = JSON.parse(JSON.stringify({ qb: store.data.qb, proxy: store.data.proxy }));
+      const client = engine.qbClient;
+      const diffRes = engine.importConfig(backup);
+      assert.deepStrictEqual(diffRes.imported, {});
+      assert.deepStrictEqual(diffRes.passwordsCleared, { qb: false, proxy: false });
+      assert.deepStrictEqual(store.data.qb, local.qb);
+      assert.deepStrictEqual(store.data.proxy, local.proxy);
+      assert.strictEqual(store.data.qb.skipTlsVerify, false);
+      assert.strictEqual(store.data.qb.verifiedAt, 1700000000000);
+      assert.strictEqual(engine.qbClient, client);
+      assert.ok(client);
 
-      assert.strictEqual(store.data.qb.baseUrl, 'http://new.local:9000', '地址应补协议并去掉尾斜杠');
-      assert.strictEqual(store.data.qb.username, 'new');
-      assert.strictEqual(store.data.qb.password, '', '跨目标导入必须清除旧 qB 密码');
-      assert.strictEqual(diffRes.passwordsCleared.qb, true);
-      assert.strictEqual(store.data.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
-      assert.strictEqual(store.data.qb.lastTest, null, '导入后应清掉旧测试结果');
-      assert.strictEqual(engine.qbClient, null, '导入后应重置 qB 客户端');
-
-      assert.strictEqual(store.data.proxy.host, '10.0.0.2');
-      assert.strictEqual(store.data.proxy.port, 7891);
-      assert.strictEqual(store.data.proxy.password, '', '跨目标导入必须清除旧代理密码');
-      assert.strictEqual(diffRes.passwordsCleared.proxy, true);
+      const fresh = new Engine(new Store(path.join(dir, 'fresh.json')));
+      assert.throws(() => fresh.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
+      fresh.qbClient = client;
+      assert.deepStrictEqual(fresh.importConfig(backup).imported, { qb: 1, proxy: 1 });
+      assert.strictEqual(fresh.data.qb.baseUrl, 'http://new.local:9000');
+      assert.strictEqual(fresh.data.qb.username, 'new');
+      assert.strictEqual(fresh.data.qb.skipTlsVerify, true);
+      assert.strictEqual(fresh.data.qb.password, '');
+      assert.strictEqual(fresh.data.qb.verifiedAt, 0);
+      assert.strictEqual(fresh.data.qb.lastTest, null);
+      assert.strictEqual(fresh.qbClient, null);
+      assert.strictEqual(fresh.data.proxy.host, '10.0.0.2');
+      assert.strictEqual(fresh.data.proxy.port, 7891);
+      assert.strictEqual(fresh.data.proxy.password, '');
+      assert.deepStrictEqual(fresh.importConfig(exported).imported.qb, undefined);
+      assert.strictEqual(fresh.data.qb.username, 'new');
+      const mixed = new Engine(new Store(path.join(dir, 'mixed.json')));
+      mixed.saveQb({});
+      assert.deepStrictEqual(mixed.importConfig(backup).imported, { proxy: 1 });
+      assert.strictEqual(mixed.data.qb.username, 'admin');
 
       // 4) saveQb / saveProxy 更换目标时不输入新密码同样清除旧密码
       engine.saveQb({ baseUrl: 'http://new.local:9000', username: 'new', password: 'pw1' });
@@ -962,10 +1878,56 @@ test('硬链接：正片/字幕识别与规划', () => {
       engine.extras.updateExtraHardlink(importedExtra.id, { season: 3 });
       assert.strictEqual(engine.state().extras[0].hardlink.season, 3, '补番服务应读写导入后替换的数据对象');
 
-      assert.throws(() => engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }), /http/);
+      assert.strictEqual(engine.importConfig({ qb: { baseUrl: 'ftp://bad.local' } }).imported.qb, undefined);
       assert.strictEqual(store.data.qb.baseUrl, 'http://other.local:9000', '非法地址不应改动现有配置');
     } finally {
       console.log = origLog;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('存储：迁移旧版硬链接扩展名并优先保留显式的新字段', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-extensions-unit-'));
+    try {
+      const file = path.join(dir, 'config.json');
+      const options = { secret: { env: {} } };
+      for (const [videoExts, expected] of [[undefined, 'mkv'], [null, 'mkv'], ['mp4', 'mp4'], ['', '']]) {
+        fs.writeFileSync(file, JSON.stringify({ hardlink: { extensions: 'mkv', videoExts } }));
+        assert.strictEqual(new Store(file, options).data.hardlink.videoExts, expected);
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8')).hardlink;
+        assert.strictEqual(Object.hasOwn(saved, 'extensions'), false);
+        assert.strictEqual(new Store(file, options).data.hardlink.videoExts, expected);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('存储：同步写入失败保留原配置和修订号，重试成功后再提交', () => {
+    const { Store } = require('../app/server/store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-store-unit-'));
+    try {
+      const file = path.join(dir, 'config.json');
+      const store = new Store(file, { secret: { env: {} } });
+      const { data, rev } = store;
+      const disk = fs.readFileSync(file, 'utf8');
+      const candidate = { ...data, updatedAt: 0, qb: { ...data.qb, username: 'retry' } };
+      const write = store.writer.write;
+      store.writer.write = () => { throw new Error('simulated write failure'); };
+      assert.throws(() => store.save(candidate), /simulated write failure/);
+      assert.strictEqual(store.data, data);
+      assert.strictEqual(store.rev, rev);
+      assert.strictEqual(candidate.updatedAt, 0);
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), disk);
+
+      store.writer.write = write;
+      store.save(candidate);
+      assert.strictEqual(store.data, candidate);
+      assert.strictEqual(store.rev, rev + 1);
+      assert.ok(candidate.updatedAt > 0);
+      assert.strictEqual(new Store(file, { secret: { env: {} } }).data.qb.username, 'retry');
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -993,6 +1955,40 @@ test('硬链接：正片/字幕识别与规划', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  await testAsync('搜索限流：高优先级先行，异常释放并发名额，同级按入队顺序执行', async () => {
+    const { createLimiter } = require('../app/server/limiter');
+    const limiter = createLimiter(1);
+    const order = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const first = limiter.run(() => gate);
+    const normal = limiter.run(() => { order.push('normal'); return 42; });
+    const failure = limiter.run(() => {
+      order.push('failure');
+      throw new Error('test failure');
+    }, { priority: 'high' });
+    const high = limiter.run(async () => { order.push('high'); return 'ok'; }, { priority: 'high' });
+    assert.deepStrictEqual(limiter.stats(), { active: 1, queued: 3, highQueued: 2, limit: 1 });
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('限流队列未在异常后排空')), 3000);
+    });
+    try {
+      release();
+      const results = await Promise.race([
+        Promise.all([first, assert.rejects(failure, /test failure/), high, normal]),
+        deadline,
+      ]);
+      assert.strictEqual(results[2], 'ok');
+      assert.strictEqual(results[3], 42);
+    } finally {
+      clearTimeout(timer);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(order, ['failure', 'high', 'normal']);
+    assert.deepStrictEqual(limiter.stats(), { active: 0, queued: 0, highQueued: 0, limit: 1 });
   });
 
   await testAsync('存储：同步提交优先于正在写入的后台快照', async () => {
@@ -1034,6 +2030,39 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.deepStrictEqual(errors, []);
     } finally {
       fs.promises.open = open;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await testAsync('安全：会话写入失败时回滚创建和退出，全部吊销仍以已保存版本为准', async () => {
+    const { Store } = require('../app/server/store');
+    const { AuthManager, COOKIE_SESSION } = require('../app/server/auth');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-session-failure-'));
+    try {
+      const config = path.join(dir, 'config.json');
+      const restart = () => new AuthManager(new Store(config, { secret: { env: {} } }));
+      const auth = restart();
+      const ctx = { clientIp: '127.0.0.1' };
+      const password = require('node:crypto').randomBytes(24).toString('hex');
+      const { rawToken, record } = await auth.setup({ password }, ctx);
+      const request = { headers: { cookie: `${COOKIE_SESSION}=${rawToken}` } };
+      const accepted = (manager) => manager.authenticateRequest(request, ctx, { isPoll: true }).ok;
+      // 固定最旧记录，满额时创建失败必须恢复被淘汰的原会话。
+      record.lastActiveAt -= 1000;
+      for (let i = 1; i < 64; i++) auth.createSession();
+      const before = fs.readFileSync(auth.sessionsFile, 'utf8');
+      auth.sessionWriter.write = () => { throw new Error('simulated session write failure'); };
+      assert.throws(() => auth.createSession(), /simulated session write failure/);
+      assert.strictEqual(auth.sessions.size, 64);
+      assert.ok(auth.sessions.get(record.idHash) === record);
+      assert.throws(() => auth.logout(record.idHash, record), /simulated session write failure/);
+      assert.strictEqual(accepted(auth), true);
+      assert.strictEqual(accepted(restart()), true);
+      await assert.rejects(auth.revokeAllSessions({ currentPassword: password }, ctx), /simulated session write failure/);
+      assert.ok(fs.readFileSync(auth.sessionsFile, 'utf8') === before);
+      assert.strictEqual(accepted(auth), false);
+      assert.strictEqual(accepted(restart()), false);
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -1298,6 +2327,30 @@ test('硬链接：正片/字幕识别与规划', () => {
       dnsLookup: async () => [{ address: '104.21.1.2', family: 4 }],
     });
     assert.strictEqual(typeof pub.lookup, 'function');
+    const answers = [{ address: '104.21.1.2', family: 4 }, { address: '2606:4700:4700::1111', family: 6 }];
+    const pinned = await validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => answers,
+    });
+    const lookup = (target, ...options) => new Promise((resolve, reject) => {
+      target.lookup('feed.example.test', ...options, (error, address, family) => {
+        if (error) reject(error);
+        else resolve(Array.isArray(address) ? address : { address, family });
+      });
+    });
+    assert.deepStrictEqual(await lookup(pinned), answers[0]);
+    const all = await lookup(pinned, { all: true });
+    assert.deepStrictEqual(all, answers);
+    all[0].address = '127.0.0.1';
+    assert.deepStrictEqual(await lookup(pinned, {}), { address: '104.21.1.2', family: 4 });
+    const literal = await validateOutboundTarget('https://[2606:4700:4700::1111]/', { allowLocal: false });
+    assert.deepStrictEqual(await lookup(literal, { all: true }), [answers[1]]);
+    await assert.rejects(() => validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => [...answers, { address: '10.0.0.1', family: 4 }],
+    }), { code: 'OUTBOUND_PRIVATE_DENIED', status: 403 });
+    const failure = new Error('DNS unavailable');
+    await assert.rejects(() => validateOutboundTarget('https://feed.example.test/', {
+      allowLocal: false, dnsLookup: async () => { throw failure; },
+    }), (error) => error.code === 'NETWORK' && error.status === 502 && error.cause === failure);
     await assert.rejects(() => validateOutboundTarget(new URL('https://evil.example.com/a'), {
       allowLocal: false,
       viaProxy: false,
@@ -1331,6 +2384,64 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.throws(() => decompress(br, 'br', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
     assert.throws(() => decompress(def, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
     assert.throws(() => decompress(rawDef, 'deflate', 1024), (e) => e.status === 413 && e.code === 'TOO_LARGE');
+  });
+
+  await testAsync('出站：逐跳校验、重定向上限和流式字节边界', async () => {
+    const { fetchBuffer, isHtmlResponse } = require('../app/server/http');
+    const { once } = require('events');
+    const hits = [];
+    const server = require('http').createServer((req, res) => {
+      hits.push(req.url);
+      if (req.url === '/start') return res.writeHead(302, { Location: '/end' }).end();
+      res.writeHead(200, { 'Content-Type': 'text/html', 'X-Fixture': 'ok' });
+      res.write('123');
+      res.end('4');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const url = `${origin}/start`;
+      const opts = { allowLocal: true, proxy: normalizeProxy({ enabled: false }), maxBytes: 4 };
+      const checked = [];
+      const result = await fetchBuffer(url, { ...opts, validateUrl(u) { checked.push(u.pathname); } });
+      assert.deepStrictEqual(checked, ['/start', '/end']);
+      assert.strictEqual(result.status, 200);
+      assert.strictEqual(result.url, `${origin}/end`);
+      assert.strictEqual(result.headers['x-fixture'], 'ok');
+      assert.strictEqual(isHtmlResponse(result), true);
+      assert.strictEqual(result.buffer.toString(), '1234');
+      await assert.rejects(fetchBuffer(url, { ...opts, validateUrl: (u) => u.pathname !== '/end' }),
+        { status: 403, code: 'OUTBOUND_DENIED' });
+      await assert.rejects(fetchBuffer(url, { ...opts, maxRedirects: 0 }), { code: 'TOO_MANY_REDIRECTS' });
+      assert.deepStrictEqual(hits, ['/start', '/end', '/start', '/start']);
+      await assert.rejects(fetchBuffer(url, { ...opts, maxBytes: 3 }), { status: 413, code: 'TOO_LARGE' });
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  await testAsync('出站：空代理选项沿用全局代理和绕过列表', async () => {
+    const { getProxy, setProxy } = require('../app/server/proxy');
+    const { fetchBuffer } = require('../app/server/http');
+    const { once } = require('events');
+    const previous = getProxy();
+    const server = require('http').createServer((req, res) => res.end(req.url));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const port = server.address().port;
+      setProxy(normalizeProxy({ enabled: true, host: '127.0.0.1', port, noProxy: '127.0.0.1' }));
+      const opts = { proxy: null, allowLocal: true };
+      const url = 'http://remote.invalid/feed';
+      assert.strictEqual((await fetchBuffer(url, opts)).buffer.toString(), url);
+      assert.strictEqual((await fetchBuffer(`http://127.0.0.1:${port}/local`, opts)).buffer.toString(), '/local');
+    } finally {
+      setProxy(previous);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   await testAsync('出站：超时后停止解析结果和代理握手的后续操作', async () => {

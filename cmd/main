@@ -8,11 +8,12 @@ set -u
 
 APP="${TRIM_APPDEST:-/var/apps/anirss/target}"
 VAR="${TRIM_PKGVAR:-/var/apps/anirss/var}"
-SOCK="$APP/app.sock"
+SOCK="${ANIRSS_SOCKET:-${QBRSS_SOCKET:-$APP/app.sock}}"
 PIDF="$VAR/app.pid"
 LOG="$VAR/app.log"
 SERVER="$APP/server/index.js"
 
+export ANIRSS_SOCKET="$SOCK"
 export PATH=/var/apps/nodejs_v24/target/bin:$PATH
 export ANIRSS_PORT="${ANIRSS_PORT:-${QBRSS_PORT:-${TRIM_SERVICE_PORT:-18181}}}"
 umask 027
@@ -59,7 +60,11 @@ do_start() {
     [ -f "$SERVER" ] || fail "服务端文件缺失：$SERVER"
 
     mkdir -p "$VAR" 2>/dev/null
-    rm -f "$SOCK" 2>/dev/null
+    # 由服务端识别并清理失效套接字，不删除已有文件或其他实例的监听。
+    local previous=""
+    if [ -S "$SOCK" ]; then
+        previous=$(stat -c '%d:%i:%z' "$SOCK") || fail "无法检查已有 Socket。"
+    fi
     : >>"$LOG" 2>/dev/null
 
     cd "$APP" || fail "无法进入应用目录：$APP"
@@ -69,24 +74,33 @@ do_start() {
     else
         nohup node "$SERVER" >>"$LOG" 2>&1 &
     fi
-    echo $! >"$PIDF"
-
-    local i
-    if [ "${ANIRSS_PORT}" != "0" ] && command -v curl >/dev/null 2>&1; then
-        # fnOS 桌面入口使用独立端口，优先确认 HTTP 服务真的可访问
-        for i in $(seq 1 80); do
-            if curl -fsS "http://127.0.0.1:${ANIRSS_PORT}/api/health" >/dev/null 2>&1; then
-                return 0
-            fi
-            sleep 0.25
-        done
-    else
-        for i in $(seq 1 80); do
-            [ -S "$SOCK" ] && return 0
-            sleep 0.25
-        done
+    local child=$!
+    if ! echo "$child" >"$PIDF"; then
+        kill -TERM "$child" 2>/dev/null
+        wait "$child" 2>/dev/null
+        fail "无法写入进程文件：$PIDF"
     fi
 
+    local probe="${ANIRSS_HOST:-${QBRSS_HOST:-127.0.0.1}}"
+    case "$probe" in
+        0.0.0.0) probe=127.0.0.1 ;;
+        ::) probe='[::1]' ;;
+        *:*) probe="[$probe]" ;;
+    esac
+
+    local i
+    for i in $(seq 1 80); do
+        is_running || fail "AniRSS 追番台启动失败：服务进程已退出。"
+        if [ -S "$SOCK" ] && { [ -z "$previous" ] || [ "$(stat -c '%d:%i:%z' "$SOCK")" != "$previous" ]; }; then
+            if [ "$ANIRSS_PORT" = "0" ] || ! command -v curl >/dev/null 2>&1 ||
+                curl -fsS --noproxy '*' --max-time 1 "http://${probe}:${ANIRSS_PORT}/api/health" >/dev/null 2>&1; then
+                return 0
+            fi
+        fi
+        sleep 0.25
+    done
+
+    do_stop
     fail "AniRSS 追番台启动失败：服务未能在预期时间内监听端口 ${ANIRSS_PORT} 或创建 Socket。"
 }
 
@@ -108,7 +122,7 @@ do_stop() {
         kill -KILL "$p" 2>/dev/null
         sleep 1
     fi
-    rm -f "$PIDF" "$SOCK" 2>/dev/null
+    rm -f "$PIDF" 2>/dev/null
     return 0
 }
 

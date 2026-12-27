@@ -43,6 +43,7 @@ async function main() {
       ANIRSS_DATA: DATA_DIR,
       ANIRSS_PORT: String(PORT),
       ANIRSS_HOST: '127.0.0.1',
+      TRIM_APPNAME: 'anirss-perf',
       ANIRSS_AUTH_USER: 'admin',
       ANIRSS_AUTH_PASS: 'perf-secret-123',
     },
@@ -63,10 +64,30 @@ async function main() {
   await waitHealth();
 
   try {
+    const prefix = '/app/anirss-perf';
+    const redirect = await fetch(APP + prefix, { redirect: 'manual' });
+    if (redirect.status !== 302 || redirect.headers.get('location') !== `${prefix}/`) fail('网关入口缺少尾斜杠跳转');
+    for (const [suffix, method, expected] of [
+      ['/api/health', 'GET', 200],
+      ['/api/state', 'GET', 401],
+      ['/app.js', 'HEAD', 200],
+      ['/app.js', 'POST', 405],
+      ['/%ZZ', 'GET', 400],
+      ['-other/api/health', 'GET', 404],
+    ]) {
+      const response = await fetch(APP + prefix + suffix, { method });
+      if (response.status !== expected) fail(`${method} ${suffix} 期望 ${expected}，实际 ${response.status}`);
+      await response.arrayBuffer();
+    }
+    console.log('✓ 网关前缀边界、鉴权、静态方法限制和无效编码');
+
     // --- 静态资源：gzip + ETag + 304 ---
     let res = await fetch(`${APP}/`);
     const htmlEtag = res.headers.get('etag');
     if (!htmlEtag) fail('index.html 缺少 ETag');
+    if (res.headers.get('cache-control') !== 'no-store'
+      || res.headers.get('x-frame-options') !== 'DENY'
+      || !res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'")) fail('首页缓存或嵌入限制异常');
     await res.arrayBuffer();
     res = await fetch(`${APP}/`, { headers: { 'If-None-Match': htmlEtag } });
     if (res.status !== 304) fail(`index.html If-None-Match 应返回 304，实际 ${res.status}`);
@@ -79,12 +100,19 @@ async function main() {
     await res.arrayBuffer(); // Node fetch 会自动解压，体积用 Content-Length 比较
     const plain = await fetch(`${APP}/app.js`, { headers: { 'Accept-Encoding': 'identity' } });
     const plainLen = Number(plain.headers.get('content-length'));
+    if (plain.headers.get('cache-control') !== 'no-cache' || plain.headers.has('content-encoding')
+      || plain.headers.get('etag') !== jsEtag) fail('未压缩脚本缓存头异常');
     await plain.arrayBuffer();
     if (!(gzLen > 0 && gzLen < plainLen)) fail(`gzip 体积异常：${gzLen} >= ${plainLen}`);
     console.log(`✓ app.js 压缩传输：${plainLen} -> ${gzLen} 字节（${Math.round(gzLen * 100 / plainLen)}%）`);
 
     res = await fetch(`${APP}/app.js`, { headers: { 'If-None-Match': jsEtag } });
     if (res.status !== 304) fail(`app.js If-None-Match 应返回 304，实际 ${res.status}`);
+    const head = await fetch(`${APP}/app.js`, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
+    if (head.status !== 200 || Number(head.headers.get('content-length')) !== plainLen
+      || (await head.arrayBuffer()).byteLength !== 0) fail('HEAD 应返回原始长度和空正文');
+    const hit = await fetch(`${APP}/app.js`, { headers: { 'If-None-Match': `"other", ${jsEtag}` } });
+    if (hit.status !== 304 || hit.headers.get('vary') !== 'Accept-Encoding') fail('多个 ETag 应匹配脚本缓存');
     console.log('✓ 静态资源 ETag/304');
 
     // 登录获取会话 Cookie 与 CSRF 令牌

@@ -2560,7 +2560,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
     }
     const ok = await askConfirm({
       title: '导入配置',
-      message: `会用「${file.name}」里的内容覆盖当前的媒体库预设、追番和补番记录（${S.data.subs.length} 个追番 → 导入文件的条数）。\n站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响；导出文件不含 qBittorrent 与代理的密码，导入时会保留本机已保存的密码。建议先导出当前的配置作为备份。`,
+      message: `会用「${file.name}」里的内容覆盖当前的媒体库预设、追番、补番记录和硬链接设置（${S.data.subs.length} 个追番 → 导入文件的条数）。\n站点为应用内置（蜜柑计划 / 蜜柑计划(境外)），不受导入影响。建议先导出当前的配置作为备份。`,
       confirmText: '覆盖导入',
       danger: true,
     });
@@ -2570,7 +2570,7 @@ import { defaultDownloadId, downloadPathLabel, libraryOptions, previewExtraPaths
       const t = r.totals || {};
       toast(`已导入：路径 ${t.paths || 0}、追番 ${t.subs || 0}、补番 ${t.extras || 0}`, 'success', '导入完成');
       await refresh();
-      await loadQbStatus(true);
+      if (r.imported?.qb) await loadQbStatus(true);
     } catch (e) {
       toast(e.message, 'error');
     }

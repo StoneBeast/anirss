@@ -238,20 +238,26 @@ function runScript(script) {
   });
 }
 
-async function preLoginChrome() {
-  const targets = await (await fetch(`${CDP}/json/list`)).json();
+async function withPage(action) {
+  const targets = await (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
   let page = targets.find((t) => t.type === 'page');
   if (!page) {
-    page = await (await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
+    page = await (await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(5000) })).json();
   }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error('CDP 连接超时')); ws.close(); }, 5000);
+    ws.onopen = () => { clearTimeout(timer); resolve(); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('CDP 连接失败')); };
+  });
   let id = 1;
   const call = (method, params) => new Promise((resolve, reject) => {
     const reqId = id++;
+    const timer = setTimeout(() => reject(new Error(`CDP 超时 ${method}`)), 10000);
     const onMsg = (ev) => {
       const m = JSON.parse(ev.data);
       if (m.id !== reqId) return;
+      clearTimeout(timer);
       ws.removeEventListener('message', onMsg);
       if (m.error) reject(new Error(m.error.message));
       else resolve(m.result);
@@ -260,6 +266,14 @@ async function preLoginChrome() {
     ws.send(JSON.stringify({ id: reqId, method, params: params || {} }));
   });
   try {
+    await action(call);
+  } finally {
+    ws.close();
+  }
+}
+
+async function preLoginChrome() {
+  await withPage(async (call) => {
     await call('Page.enable');
     await call('Runtime.enable');
     await call('Page.navigate', { url: `${APP}/#/overview` });
@@ -296,9 +310,14 @@ async function preLoginChrome() {
       });
       if (r.result && r.result.value === 'authed') break;
     }
-  } finally {
-    try { ws.close(); } catch { /* ignore */ }
-  }
+  });
+}
+
+async function captureFailure(script, dir) {
+  await withPage(async (call) => {
+    const { data } = await call('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(dir, `${path.basename(script)}.png`), Buffer.from(data, 'base64'));
+  });
 }
 
 async function main() {
@@ -356,9 +375,21 @@ async function main() {
   }
 
   const results = [];
+  const dir = path.join(ROOT, 'dist', 'ui-results', path.basename(TMP));
+  fs.mkdirSync(dir, { recursive: true });
+  console.log(`UI 测试记录：${dir}`);
   for (const script of scripts) {
     console.log(`\n▶ ${script}`);
-    results.push(await runScript(script));
+    const result = await runScript(script);
+    results.push(result);
+    fs.appendFileSync(path.join(dir, 'results.log'), `${JSON.stringify(result)}\n`);
+    if (result.code !== 0) {
+      try {
+        await captureFailure(script, dir);
+      } catch (err) {
+        console.warn(`无法保存截图：${err.message}`);
+      }
+    }
   }
 
   await closeChrome();

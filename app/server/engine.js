@@ -1,80 +1,28 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
-const {
-  APP_VERSION,
-  uid,
-  nowMs,
-  httpError,
-  badRequest,
-  normalizeBaseUrl,
-  validateFeedUrl,
-  composeUrl,
-  compileFilters,
-  matchTitle,
-  isMagnet,
-  filenameFromUrl,
-  looksLikeHtml,
-  isHttpUrl,
-  truncate,
-  clampNumber,
-  parseBool,
-  todayStart,
-  guessEpisode,
-  episodeRanges,
-  ByteLruCache,
-} = require('./util');
-const { fetchFeed } = require('./rss');
-const { fetchBuffer, isHtmlResponse } = require('./http');
-const { allowLocalFetch } = require('./outbound');
-const { createLimiter } = require('./limiter');
-const { QBClient } = require('./qb');
-const { ExtrasService } = require('./extras');
-const { getLibrary, resolveSubscriptionDownload, resolveDownloadDirectory } = require('./library-paths');
-const { parseTorrentInfo, magnetInfoHash } = require('./bencode');
-const { setProxy, publicProxy: proxyPublic, normalizeProxy, defaultProxy, proxyLabel } = require('./proxy');
-const {
-  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, parseMikanHome, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
-  classifySizeItem, sizeStats, parseSizeText,
-} = require('./meta');
-
-function qbTargetKey(cfg) {
-  const raw = String((cfg && cfg.baseUrl) || '').trim();
-  const user = String((cfg && cfg.username) || '');
-  if (!raw) return `|${user}`;
-  let u;
-  try {
-    u = new URL(normalizeBaseUrl(raw));
-  } catch {
-    return `${raw}|${user}`;
-  }
-  const proto = u.protocol.toLowerCase();
-  const host = u.hostname.toLowerCase();
-  const port = u.port || (proto === 'https:' ? '443' : '80');
-  const basePath = (u.pathname || '/').replace(/\/+$/, '') || '/';
-  return `${proto}//${host}:${port}${basePath}|${user}`;
-}
-
-function sameQbTarget(a, b) {
-  return qbTargetKey(a) === qbTargetKey(b);
-}
-
-function proxyTargetKey(cfg) {
-  const p = normalizeProxy(cfg || {}, defaultProxy());
-  const type = String(p.type || 'http').toLowerCase();
-  const host = String(p.host || '').trim().toLowerCase();
-  const port = Number(p.port) || 0;
-  const user = String(p.username || '');
-  return `${type}|${host}|${port}|${user}`;
-}
-
-function sameProxyTarget(a, b) {
-  return proxyTargetKey(a) === proxyTargetKey(b);
-}
-
+const store_1 = require('./store');
+const connectionTargets = require('./connection-targets');
+const { qbFingerprint, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = connectionTargets;
+const utilModule = require('./util');
+const { BUNDLED_API, APP_VERSION, uid, nowMs, httpError, badRequest, normalizeBaseUrl, validateFeedUrl, composeUrl, compileFilters, matchTitle, isMagnet, filenameFromUrl, looksLikeHtml, isHttpUrl, truncate, clampNumber, parseBool, todayStart, guessEpisode, ByteLruCache } = utilModule;
+const rss_1 = require('./rss');
+const http_1 = require('./http');
+const outboundModule = require('./outbound');
+const { allowLocalFetch } = outboundModule;
+const limiter_1 = require('./limiter');
+const qbModule = require('./qb');
+const { QBClient } = qbModule;
+const extrasModule = require('./extras');
+const { ExtrasService } = extrasModule;
+const library_paths_1 = require('./library-paths');
+const bencode_1 = require('./bencode');
+const proxyModule = require('./proxy');
+const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = proxyModule;
+const meta_1 = require('./meta');
+const search_groups_1 = require('./search-groups');
 const MAX_PREVIEW_ITEMS = 150;
 const MAX_DOWNLOADS = 1500;
 const MAX_LOGS = 300;
-
 // 站点搜索的并发与超时上限。
 // 实测 Mikan 单条请求 p90 ≈ 1.5~2s，12 个单集页 4 并发要 3 轮、6 并发只要 2 轮；
 // 再高（8/12）会出现 20s 级慢响应，所以 6 条在飞是「轮数」与「站点耐受」的折中。
@@ -85,146 +33,108 @@ const SEARCH_MAX_INFLIGHT = 6;
 const SEARCH_FEED_DEADLINE = 8000;
 const SEARCH_EPISODE_DEADLINE = 5000;
 const SEARCH_EPISODE_BUDGET = 8000;
-const SEARCH_HOME_DEADLINE = 7000;
+// 慢主页沿用同一请求，首屏只短等，余下时间交给 full。
+const SEARCH_HOME_DEADLINE = 40000;
+const SEARCH_HOME_PREVIEW = 1000;
 const SEARCH_RSS_DEADLINE = 5000;
-// 搜索页（/Home/Search）比番组主页重得多：它要列出站点上的全部作品，
-// 沿用主页的 7 秒会经常来不及，超时后只剩 RSS 里当前在播的那几部。
 const SEARCH_WORKS_DEADLINE = 12000;
 // 一次搜索最长等待：超出就返回已经拿到的部分，不再空等
 const SEARCH_CORE_BUDGET = 12000;
 const SEARCH_BUDGET = 14000;
+const SEARCH_SLOW_RSS_BUDGET = 2 * SEARCH_RSS_DEADLINE;
 const SEARCH_JOB_TTL = 5 * 60000;
-
-/** 搜索结果排序：集数多的在前，其次是本次命中数，最后按字幕组 id */
-function compareSubgroup(a, b) {
-  return (b.episodeCount - a.episodeCount) || (b.matched - a.matched) || Number(a.id) - Number(b.id);
-}
-
-/** 把字幕组 RSS 的统计结果合并进搜索结果项（体积优先取种子真实长度） */
-function applySubgroupRss(s, rss) {
-  if (rss.count > s.episodeCount) {
-    s.episodeCount = rss.count;
-    s.episodeText = episodeRanges(rss.episodes);
-    s.countSource = 'rss';
-  } else if (rss.episodes.length) {
-    s.countSource = 'rss';
-  }
-  s.rssItems = rss.items;
-  s.specials = Math.max(s.specials || 0, rss.specials || 0);
-  if (rss.sizeCount > 0 && rss.sizeCount >= (s.sizeCount || 0)) {
-    s.sizeMin = rss.sizeMin;
-    s.sizeMax = rss.sizeMax;
-    s.sizeCount = rss.sizeCount;
-  }
-  if (rss.batchSize > 0 && rss.batchSize >= (s.batchSize || 0)) {
-    s.batchSize = rss.batchSize;
-    s.batchLabel = rss.batchLabel;
-    s.batchCount = rss.batchCount;
-    s.batch = true;
-  }
-  return s;
-}
-
 /** 在剩余预算内等待 promise；超时只是提前返回，不取消已经发出的请求 */
 async function raceBudget(promise, deadlineAt, onTimeout) {
   const remain = deadlineAt - nowMs();
   if (!(remain > 0)) {
-    if (onTimeout) onTimeout();
+    if (onTimeout) {onTimeout();}
     return;
   }
   let timer = null;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => {
-      if (onTimeout) onTimeout();
+      if (onTimeout) {onTimeout();}
       resolve();
     }, remain);
-    if (timer.unref) timer.unref();
+    if (timer.unref) {timer.unref();}
   });
   try {
     await Promise.race([promise, timeout]);
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer) {clearTimeout(timer);}
   }
 }
-
 /** 等一个 promise，超时就用兜底值；不取消原任务（它完成后仍会写缓存，下次搜索直接用） */
 function withTimeout(promise, ms, fallback) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => {
-      if (settled) return;
+      if (settled) {return;}
       settled = true;
       resolve(value);
     };
     const timer = setTimeout(() => done(fallback), Math.max(0, ms));
-    if (timer.unref) timer.unref();
-    promise.then((value) => { clearTimeout(timer); done(value); },
-      () => { clearTimeout(timer); done(fallback); });
+    if (timer.unref) {timer.unref();}
+    promise.then((value) => { clearTimeout(timer); done(value); }, () => { clearTimeout(timer); done(fallback); });
   });
 }
-
 function sortByNewest(list) {
   return list.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
 }
-
-/** 搜索结果里字幕组的体积字段（单集范围 + 合集合计） */
-function sizeFields(src) {
-  return {
-    sizeMin: Number(src && src.sizeMin) || 0,
-    sizeMax: Number(src && src.sizeMax) || 0,
-    sizeCount: Number(src && src.sizeCount) || 0,
-    batchSize: Number(src && src.batchSize) || 0,
-    batchLabel: String((src && src.batchLabel) || '').slice(0, 40),
-    batchCount: Number(src && src.batchCount) || 0,
-  };
-}
-
 class Engine {
+  cache = new Map();
+  checking = new Set();
+  maxConcurrent = 2;
+  startedAt = nowMs();
+  qbClientKey = '';
+  // 封面/远程图片按字节预算淘汰（单图上限 8MB，按条数淘汰最坏能吃掉数百 MB 内存）
+  coverCache = new ByteLruCache(64 * 1024 * 1024, 200);
+  resolveCache = new Map();
+  // 站点搜索：job 级缓存（core 与 full 共享抓取结果）+ 各类出站请求的 in-flight 去重
+  searchJobs = new Map();
+  searchFeedCache = new Map();
+  searchWorksCache = new Map();
+  worksPending = new Map();
+  episodePending = new Map();
+  homePending = new Map();
+  subgroupPending = new Map();
+  // 每个站点一条请求队列，避免搜索把站点打爆（见 limiter.js）
+  searchLimiters = new Map();
+  episodeCache = new Map();
+  homeMetaCache = new Map();
+  subgroupCache = new Map();
+  imageCache = new ByteLruCache(64 * 1024 * 1024, 240);
+  ticking = false;
+  extras;
+  store;
+  queue;
+  qbClient;
+  qbStatusCache;
+  pendingQbTest;
+  timer;
+  hardlinkTimer;
+  initialCheck;
+  initialHardlink;
   /**
-   * 始终取 store 的最新数据对象。
-   * 配置变更提交后可能整体替换 store.data，
-   * 这里不能缓存引用，否则导入后引擎会一直读写 normalize 之前的旧对象。
-   */
+     * 始终取 store 的最新数据对象。
+     * 配置变更提交后可能整体替换 store.data，
+     * 这里不能缓存引用，否则导入后引擎会一直读写 normalize 之前的旧对象。
+     */
   get data() {
     return this.store.data;
   }
-
   constructor(store) {
     this.store = store;
-    this.cache = new Map();
-    this.checking = new Set();
     this.queue = [];
-    this.maxConcurrent = 2;
-    this.startedAt = nowMs();
     this.qbClient = null;
-    this.qbClientKey = '';
     this.qbStatusCache = { at: 0, data: null };
-    // 封面/远程图片按字节预算淘汰（单图上限 8MB，按条数淘汰最坏能吃掉数百 MB 内存）
-    this.coverCache = new ByteLruCache(64 * 1024 * 1024, 200);
-    this.resolveCache = new Map();
-    // 站点搜索：job 级缓存（core 与 full 共享抓取结果）+ 各类出站请求的 in-flight 去重
-    this.searchJobs = new Map();
-    this.searchFeedCache = new Map();
-    this.searchWorksCache = new Map();
-    this.worksPending = new Map();
-    this.episodePending = new Map();
-    this.homePending = new Map();
-    this.subgroupPending = new Map();
-    // 每个站点一条请求队列，避免搜索把站点打爆（见 limiter.js）
-    this.searchLimiters = new Map();
-    this.episodeCache = new Map();
-    this.homeMetaCache = new Map();
-    this.subgroupCache = new Map();
-    this.imageCache = new ByteLruCache(64 * 1024 * 1024, 240);
     this.timer = null;
-    this.ticking = false;
     this.extras = new ExtrasService(store, { qb: () => this.qb(), log: this.log.bind(this) });
     setProxy(this.data.proxy);
     this.log('info', `AniRSS 追番台 ${APP_VERSION} 已启动`);
     this.sweepStaleDownloads();
     this.store.save();
   }
-
   sweepStaleDownloads() {
     const cutoff = nowMs() - 15 * 60000;
     let count = 0;
@@ -236,20 +146,17 @@ class Engine {
         count++;
       }
     }
-    if (count) this.log('info', `已将 ${count} 条超时的提交记录标记为失败`);
+    if (count) {this.log('info', `已将 ${count} 条超时的提交记录标记为失败`);}
   }
-
   log(level, message) {
     const entry = { at: nowMs(), level, msg: truncate(message, 600) };
     this.data.logs.unshift(entry);
-    if (this.data.logs.length > MAX_LOGS) this.data.logs.length = MAX_LOGS;
+    if (this.data.logs.length > MAX_LOGS) {this.data.logs.length = MAX_LOGS;}
     this.store.bump(); // 日志进 /api/state，rev 要动一下让 ETag 失效
     const fn = level === 'error' ? console.error : console.log;
     fn(`[${level}] ${entry.msg}`);
   }
-
   // ---------- qBittorrent ----------
-
   qb() {
     const cfg = this.data.qb;
     const key = [cfg.baseUrl, cfg.username, cfg.password, cfg.skipTlsVerify ? 1 : 0].join('|');
@@ -260,13 +167,11 @@ class Engine {
     }
     return this.qbClient;
   }
-
   resetQb() {
     this.qbClient = null;
     this.qbClientKey = '';
     this.qbStatusCache = { at: 0, data: null };
   }
-
   publicQb() {
     const qb = this.data.qb;
     return {
@@ -278,11 +183,9 @@ class Engine {
       lastTest: qb.lastTest || null,
     };
   }
-
   publicProxyConfig() {
     return proxyPublic(this.data.proxy);
   }
-
   saveProxy(input) {
     const src = Object.assign({}, input || {});
     const prev = this.data.proxy;
@@ -311,7 +214,6 @@ class Engine {
     }
     return { ...this.publicProxyConfig(), passwordCleared };
   }
-
   async testProxy(input) {
     const src = input || {};
     const testUrl = String(src.url || 'https://mikanime.tv/');
@@ -325,7 +227,7 @@ class Engine {
     const target = normalizeProxy(rawProxy, prev);
     const startedAt = nowMs();
     try {
-      const res = await fetchBuffer(testUrl, {
+      const res = await (0, http_1.fetchBuffer)(testUrl, {
         timeout: 20000,
         maxBytes: 1024 * 1024,
         proxy: target,
@@ -341,7 +243,8 @@ class Engine {
         proxy: proxyPublic(target),
         error: '',
       };
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       return {
         ok: false,
         at: nowMs(),
@@ -354,7 +257,6 @@ class Engine {
       };
     }
   }
-
   publicMeta(sub) {
     const m = sub.meta || {};
     return {
@@ -372,24 +274,23 @@ class Engine {
       error: m.error || '',
     };
   }
-
   async refreshSubMeta(id, opts) {
     const sub = this.findSub(id);
     const options = opts || {};
-    if (!sub.meta || typeof sub.meta !== 'object') sub.meta = {};
-    const homeUrl = deriveHomeUrl(sub.url);
+    if (!sub.meta || typeof sub.meta !== 'object') {sub.meta = {};}
+    const homeUrl = (0, meta_1.deriveHomeUrl)(sub.url || '');
     if (!homeUrl) {
       sub.meta.error = '无法从追番地址推导番组主页（需要包含 bangumiId）';
       sub.meta.fetchedAt = nowMs();
       this.store.scheduleSave();
-      if (options.throwOnError) throw httpError(400, sub.meta.error, 'NO_HOME_URL');
+      if (options.throwOnError) {throw httpError(400, sub.meta.error, 'NO_HOME_URL');}
       return this.publicSub(sub);
     }
     try {
-      const meta = await fetchSubMeta(sub.url, { proxy: this.data.proxy });
+      const meta = await (0, meta_1.fetchSubMeta)(sub.url || '', { proxy: proxyFor('metadata', this.data.proxy) });
       const keep = {};
       for (const key of ['homeUrl', 'cover', 'title', 'bgmUrl', 'bgmId', 'airWeekday', 'episodes', 'startDate', 'officialSite', 'fetchedAt']) {
-        if (meta && meta[key] !== undefined) keep[key] = meta[key];
+        if (meta && meta[key] !== undefined) {keep[key] = meta[key];}
       }
       sub.meta = { ...sub.meta, ...keep, error: '' };
       sub.meta.homeUrl = sub.meta.homeUrl || homeUrl;
@@ -397,33 +298,37 @@ class Engine {
       this.store.scheduleSave();
       this.log('info', `已更新「${sub.name}」番组信息${meta && meta.title ? `：${meta.title}` : ''}${meta && meta.bgmUrl ? '（含 Bangumi 链接）' : ''}`);
       return this.publicSub(sub);
-    } catch (e) {
-      sub.meta.error = e.message;
+    } catch (error) {
+      const e = error;
+      // 上游错误可能带有响应正文，Next 的公开元数据和日志只保留固定提示。
+      const failure = (BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1') && (!e.status || e.status >= 500)
+        ? httpError(e.status || 500, '刷新番组信息失败，请稍后重试', e.status ? e.code : 'INTERNAL')
+        : e;
+      sub.meta.error = failure.message;
       sub.meta.fetchedAt = nowMs();
       sub.updatedAt = nowMs();
       this.store.scheduleSave();
-      this.log('error', `更新「${sub.name}」番组信息失败：${e.message}`);
-      if (options.throwOnError) throw e;
+      this.log('error', `更新「${sub.name}」番组信息失败：${failure.message}`);
+      if (options.throwOnError) {throw failure;}
       return this.publicSub(sub);
     }
   }
-
   async getCover(id) {
     const sub = this.findSub(id);
     if (!sub.meta || !sub.meta.cover) {
       await this.refreshSubMeta(sub.id, { throwOnError: true });
     }
     const coverUrl = sub.meta && sub.meta.cover;
-    if (!coverUrl) throw httpError(404, '该追番没有可用封面', 'NO_COVER');
+    if (!coverUrl) {throw httpError(404, '该追番没有可用封面', 'NO_COVER');}
     const cacheKey = `${sub.id}|${coverUrl}`;
     const cached = this.coverCache.get(cacheKey);
-    if (cached && nowMs() - cached.at < 6 * 3600000) return cached;
+    if (cached && nowMs() - cached.at < 6 * 3600000) {return cached;}
     const headers = { 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*' };
-    if (sub.meta.homeUrl) headers.Referer = sub.meta.homeUrl;
-    const res = await fetchBuffer(coverUrl, {
+    if (sub.meta?.homeUrl) {headers.Referer = sub.meta.homeUrl;}
+    const res = await (0, http_1.fetchBuffer)(coverUrl, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('images', this.data.proxy),
       headers,
     });
     const contentType = String(res.contentType || '').split(';')[0].trim() || 'image/jpeg';
@@ -434,7 +339,6 @@ class Engine {
     this.coverCache.set(cacheKey, item, item.buffer.length);
     return item;
   }
-
   async testQb(input) {
     const src = input || {};
     const stored = this.data.qb;
@@ -447,12 +351,14 @@ class Engine {
     }
     const skipTlsVerify = src.skipTlsVerify !== undefined ? !!src.skipTlsVerify : !!stored.skipTlsVerify;
     const cfg = { baseUrl, username, password, skipTlsVerify };
+    const pending = {};
+    this.pendingQbTest = pending;
     try {
       const result = await new QBClient(cfg).test();
       const same = sameTarget &&
-        String(password) === stored.password &&
-        !!skipTlsVerify === !!stored.skipTlsVerify;
-      if (same) stored.verifiedAt = nowMs();
+                String(password) === stored.password &&
+                !!skipTlsVerify === !!stored.skipTlsVerify;
+      if (same) {stored.verifiedAt = nowMs();}
       stored.lastTest = {
         at: nowMs(),
         ok: true,
@@ -462,11 +368,13 @@ class Engine {
         defaultSavePath: result.defaultSavePath,
         error: '',
       };
+      if (!same) {pending.fingerprint = qbFingerprint(cfg);}
       this.resetQb();
       this.store.save();
       this.log('info', `qBittorrent 连接成功：${result.version}`);
       return { ok: true, ...result, baseUrl: cfg.baseUrl };
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       stored.lastTest = {
         at: nowMs(),
         ok: false,
@@ -480,7 +388,6 @@ class Engine {
       throw e;
     }
   }
-
   saveQb(input) {
     const src = input || {};
     const qb = this.data.qb;
@@ -499,20 +406,20 @@ class Engine {
       nextPass = '';
     }
     const nextSkip = src.skipTlsVerify !== undefined ? !!src.skipTlsVerify : !!qb.skipTlsVerify;
-
     const changed = nextBase !== qb.baseUrl || nextUser !== qb.username ||
-      nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
-    const next = { ...qb, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
+            nextPass !== qb.password || nextSkip !== qb.skipTlsVerify;
+    const next = { ...qb, configured: true, baseUrl: nextBase, username: nextUser, password: nextPass, skipTlsVerify: nextSkip };
     if (changed) {
-      next.verifiedAt = 0;
-      next.lastTest = null;
+      const tested = qb.lastTest?.ok && this.pendingQbTest?.fingerprint === qbFingerprint(next);
+      next.verifiedAt = tested && qb.lastTest ? qb.lastTest.at : 0;
+      if (!tested) {next.lastTest = null;}
     }
     this.store.save({ ...this.data, qb: next });
+    this.pendingQbTest = null;
     this.resetQb();
     this.log('info', `qBittorrent 连接设置已保存：${nextBase || '(未设置)'}${passwordCleared ? '（目标已变更，已清除旧密码）' : ''}`);
     return { ...this.publicQb(), passwordCleared };
   }
-
   async qbStatus(force) {
     if (!this.data.qb.baseUrl) {
       return { ok: false, error: '尚未配置 qBittorrent 地址', at: nowMs() };
@@ -526,41 +433,36 @@ class Engine {
       const result = { ok: true, at: now, ...data };
       this.qbStatusCache = { at: now, data: result };
       return result;
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       const result = { ok: false, error: e.message, at: now };
       this.qbStatusCache = { at: now, data: result };
       return result;
     }
   }
-
   // ---------- URL / 校验 ----------
-
   resolveUrl(input) {
     const src = input || {};
     const baseId = src.baseId == null ? '' : String(src.baseId);
     const pathPart = src.path == null ? '' : String(src.path).trim();
     const rawUrl = src.url == null ? '' : String(src.url).trim();
-
     if (baseId) {
       const base = this.data.bases.find((b) => b.id === baseId);
-      if (!base) throw badRequest('选择的站点基础地址不存在，请重新选择', 'BASE_NOT_FOUND');
-      if (!pathPart) throw badRequest('请填写追番路径（基础地址后面的部分）', 'EMPTY_PATH');
-      if (/^https?:\/\//i.test(pathPart)) return { url: validateFeedUrl(pathPart), baseId: '', path: '', full: true };
+      if (!base) {throw badRequest('选择的站点基础地址不存在，请重新选择', 'BASE_NOT_FOUND');}
+      if (!pathPart) {throw badRequest('请填写追番路径（基础地址后面的部分）', 'EMPTY_PATH');}
+      if (/^https?:\/\//i.test(pathPart)) {return { url: validateFeedUrl(pathPart), baseId: '', path: '', full: true };}
       return { url: validateFeedUrl(composeUrl(base.url, pathPart)), baseId, path: pathPart, full: false };
     }
-
     const candidate = rawUrl || pathPart;
-    if (!candidate) throw badRequest('请选择站点并填写路径，或直接填写完整 RSS 地址', 'EMPTY_URL');
+    if (!candidate) {throw badRequest('请选择站点并填写路径，或直接填写完整 RSS 地址', 'EMPTY_URL');}
     return { url: validateFeedUrl(candidate), baseId: '', path: '', full: true };
   }
-
   normalizeSubInput(input, existing) {
     const src = input || {};
     const old = existing || {};
     const name = String(src.name !== undefined ? src.name : old.name || '').trim();
-    if (!name) throw badRequest('请填写追番名称', 'EMPTY_NAME');
-    if (name.length > 80) throw badRequest('追番名称不能超过 80 个字符', 'NAME_TOO_LONG');
-
+    if (!name) {throw badRequest('请填写追番名称', 'EMPTY_NAME');}
+    if (name.length > 80) {throw badRequest('追番名称不能超过 80 个字符', 'NAME_TOO_LONG');}
     const hasBaseField = src.baseId !== undefined || src.path !== undefined || src.url !== undefined;
     let baseId = src.baseId !== undefined ? String(src.baseId || '') : String(old.baseId || '');
     let pathPart = src.path !== undefined ? String(src.path || '').trim() : String(old.path || '');
@@ -572,44 +474,35 @@ class Engine {
         pathPart = '';
       } else if (baseId) {
         const base = this.data.bases.find((b) => b.id === baseId);
-        if (!base) throw badRequest('选择的站点基础地址不存在，请重新选择', 'BASE_NOT_FOUND');
-        if (!pathPart) throw badRequest('请填写追番路径（基础地址后面的部分）', 'EMPTY_PATH');
+        if (!base) {throw badRequest('选择的站点基础地址不存在，请重新选择', 'BASE_NOT_FOUND');}
+        if (!pathPart) {throw badRequest('请填写追番路径（基础地址后面的部分）', 'EMPTY_PATH');}
         url = validateFeedUrl(composeUrl(base.url, pathPart));
       } else {
         const candidate = String(src.url !== undefined ? src.url : pathPart || '').trim();
-        if (!candidate) throw badRequest('请填写完整 RSS 地址，或选择站点后填写路径', 'EMPTY_URL');
+        if (!candidate) {throw badRequest('请填写完整 RSS 地址，或选择站点后填写路径', 'EMPTY_URL');}
         url = validateFeedUrl(candidate);
         pathPart = '';
       }
     } else {
       url = validateFeedUrl(old.url);
     }
-
     const include = String(src.include !== undefined ? src.include : old.include || '').slice(0, 8000);
     const exclude = String(src.exclude !== undefined ? src.exclude : old.exclude || '').slice(0, 8000);
     const ignoreCase = src.ignoreCase !== undefined ? !!src.ignoreCase : old.ignoreCase !== false;
     compileFilters(include, exclude, ignoreCase);
-
     const savePath = String(src.savePath !== undefined ? src.savePath : old.savePath || '').trim().slice(0, 800);
     const libraryId = String(src.libraryId ?? old.libraryId ?? '');
     const librarySeason = Number(src.librarySeason ?? old.librarySeason ?? 0) || 0;
     const seriesName = src.seriesName === undefined ? (old.seriesName || '') : truncate(String(src.seriesName || '').trim() || name, 160);
     if (libraryId) {
-      const library = getLibrary(this.data.paths, libraryId);
-      if (!savePath) resolveSubscriptionDownload(library, { name, seriesName, librarySeason });
+      const library = (0, library_paths_1.getLibrary)(this.data.paths, libraryId);
+      if (!savePath) {(0, library_paths_1.resolveSubscriptionDownload)(library, { name, seriesName, librarySeason });}
     }
     const category = String(src.category !== undefined ? src.category : old.category || '').trim().slice(0, 120);
     const tags = String(src.tags !== undefined ? src.tags : old.tags || '').trim().slice(0, 200);
-    const intervalMin = clampNumber(
-      src.intervalMin !== undefined ? src.intervalMin : old.intervalMin,
-      1, 1440, 10,
-    );
-    const maxPerCheck = clampNumber(
-      src.maxPerCheck !== undefined ? src.maxPerCheck : old.maxPerCheck,
-      1, 50, 5,
-    );
+    const intervalMin = clampNumber(src.intervalMin !== undefined ? src.intervalMin : old.intervalMin, 1, 1440, 10);
+    const maxPerCheck = clampNumber(src.maxPerCheck !== undefined ? src.maxPerCheck : old.maxPerCheck, 1, 50, 5);
     const enabled = src.enabled !== undefined ? parseBool(src.enabled, true) : old.enabled !== false;
-
     return {
       name,
       baseId,
@@ -629,9 +522,7 @@ class Engine {
       enabled,
     };
   }
-
   // ---------- 追番 ----------
-
   publicSub(sub) {
     const now = nowMs();
     return {
@@ -667,55 +558,49 @@ class Engine {
       now,
     };
   }
-
   nextCheckAt(sub) {
-    if (sub.enabled === false) return 0;
+    if (sub.enabled === false) {return 0;}
     const last = (sub.lastCheck && sub.lastCheck.at) || sub.lastRunAt || sub.createdAt || nowMs();
     return last + (Number(sub.intervalMin) || 10) * 60000;
   }
-
   findSub(id) {
     const sub = this.data.subs.find((s) => s.id === id);
-    if (!sub) throw httpError(404, '追番不存在', 'SUB_NOT_FOUND');
+    if (!sub) {throw httpError(404, '追番不存在', 'SUB_NOT_FOUND');}
     return sub;
   }
-
   candidateSubUrl(input) {
     const src = input || {};
     const direct = String(src.url || '').trim();
-    if (direct && isHttpUrl(direct)) return direct;
+    if (direct && isHttpUrl(direct)) {return direct;}
     const baseId = String(src.baseId || '');
     const pathPart = String(src.path || '').trim();
     if (baseId && pathPart) {
       const base = this.data.bases.find((b) => b.id === baseId);
       if (base) {
-        try { return composeUrl(base.url, pathPart); } catch { /* ignore */ }
+        try {
+          return composeUrl(base.url, pathPart);
+        } catch { /* ignore */ }
       }
     }
     return '';
   }
-
   /** 从追番地址解析名称：优先 Mikan 番组标题，其次清理后的 RSS 标题 */
   async resolveName(input) {
     const url = typeof input === 'string' ? input : this.candidateSubUrl(input);
     const feedUrl = validateFeedUrl(url);
     const cached = this.resolveCache.get(feedUrl);
-    if (cached && nowMs() - cached.at < 10 * 60000) return cached.data;
-
+    if (cached && nowMs() - cached.at < 10 * 60000) {return cached.data;}
     let feedTitle = '';
     let meta = null;
     let warning = '';
-    const home = deriveHomeUrl(feedUrl);
+    const home = (0, meta_1.deriveHomeUrl)(feedUrl);
     const [feedRes, metaRes] = await Promise.allSettled([
-      fetchFeed(feedUrl, { timeout: 15000, proxy: this.data.proxy }),
-      home ? fetchSubMeta(feedUrl, { timeout: 20000, proxy: this.data.proxy }) : Promise.resolve(null),
+      (0, rss_1.fetchFeed)(feedUrl, { timeout: 15000, proxy: proxyFor('rss', this.data.proxy) }),
+      home ? (0, meta_1.fetchSubMeta)(feedUrl, { timeout: 20000, proxy: proxyFor('metadata', this.data.proxy) }) : Promise.resolve(null),
     ]);
-    if (feedRes.status === 'fulfilled') feedTitle = feedRes.value.title || '';
-    else warning = feedRes.reason && feedRes.reason.message ? feedRes.reason.message : 'RSS 拉取失败';
-    if (metaRes.status === 'fulfilled' && metaRes.value) meta = metaRes.value;
-    else if (metaRes.status === 'rejected') warning = warning ? `${warning}；番组信息获取失败` : '番组信息获取失败';
-
-    const name = (meta && meta.title ? meta.title : '') || cleanFeedTitle(feedTitle);
+    if (feedRes.status === 'fulfilled') {feedTitle = feedRes.value.title || '';} else {warning = feedRes.reason && feedRes.reason.message ? feedRes.reason.message : 'RSS 拉取失败';}
+    if (metaRes.status === 'fulfilled' && metaRes.value) {meta = metaRes.value;} else if (metaRes.status === 'rejected') {warning = warning ? `${warning}；番组信息获取失败` : '番组信息获取失败';}
+    const name = (meta && meta.title ? meta.title : '') || (0, meta_1.cleanFeedTitle)(feedTitle);
     if (!name) {
       throw httpError(502, `无法从追番地址获取名称（${truncate(feedUrl, 90)}）：${warning || '没有可用标题'}`, 'RESOLVE_FAILED');
     }
@@ -723,11 +608,10 @@ class Engine {
     this.resolveCache.set(feedUrl, { at: nowMs(), data });
     if (this.resolveCache.size > 100) {
       const first = this.resolveCache.keys().next().value;
-      this.resolveCache.delete(first);
+      if (first !== undefined) {this.resolveCache.delete(first);}
     }
     return data;
   }
-
   async createSub(input) {
     const src = Object.assign({}, input || {});
     if (!String(src.name || '').trim()) {
@@ -762,7 +646,8 @@ class Engine {
         seedOnly: sub.needsSeed,
         reason: 'create',
       });
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       warning = e.message;
       if (!sub.lastCheck) {
         sub.lastCheck = { at: nowMs(), ok: false, error: e.message, newCount: 0, downloaded: 0, failed: 0 };
@@ -773,13 +658,13 @@ class Engine {
     if (parseBool(src.fetchMeta, true)) {
       try {
         await this.refreshSubMeta(sub.id);
-      } catch (e) {
+      } catch (error) {
+        const e = error;
         warning = warning ? `${warning}；番组信息获取失败：${e.message}` : `番组信息获取失败：${e.message}`;
       }
     }
     return { sub: this.publicSub(sub), check: result, warning };
   }
-
   updateSub(id, input) {
     const sub = this.findSub(id);
     const norm = this.normalizeSubInput(input, sub);
@@ -798,25 +683,23 @@ class Engine {
       sub.needsSeed = false;
       const cleared = this.clearSubDedupe(sub);
       this.cache.delete(sub.id);
-      if (cleared) this.log('info', `追番「${sub.name}」已清空已见，${cleared} 条下载记录不再参与去重`);
+      if (cleared) {this.log('info', `追番「${sub.name}」已清空已见，${cleared} 条下载记录不再参与去重`);}
     }
     this.store.save();
-    if (urlChanged) this.refreshSubMeta(sub.id).catch(() => { /* 失败时保留错误信息 */ });
+    if (urlChanged) {this.refreshSubMeta(sub.id).catch(() => { });}
     return this.publicSub(sub);
   }
-
   deleteSub(id) {
     const sub = this.findSub(id);
     this.data.subs = this.data.subs.filter((s) => s.id !== id);
     for (const key of Array.from(this.coverCache.keys())) {
-      if (key.startsWith(`${sub.id}|`)) this.coverCache.delete(key);
+      if (key.startsWith(`${sub.id}|`)) {this.coverCache.delete(key);}
     }
     this.cache.delete(id);
     this.queue = this.queue.filter((job) => !job.sub || job.sub.id !== id);
     this.store.save();
     this.log('info', `已删除追番「${sub.name}」`);
   }
-
   resetSub(id, opts) {
     const sub = this.findSub(id);
     const options = opts || {};
@@ -831,7 +714,6 @@ class Engine {
     this.log('info', `已重置追番「${sub.name}」的 ${count} 条历史记录${cleared ? `，${cleared} 条下载记录不再参与去重` : ''}`);
     return { ...this.publicSub(sub), clearedRecords: cleared };
   }
-
   /** 补下当前 RSS 中已存在的匹配条目（会重置已见与去重，再立即检查下载） */
   async downloadExisting(id) {
     const sub = this.findSub(id);
@@ -843,7 +725,6 @@ class Engine {
     this.log('info', `补下现有匹配「${sub.name}」：下载 ${result.downloaded}，失败 ${result.failed}`);
     return result;
   }
-
   toggleSub(id, enabled) {
     const sub = this.findSub(id);
     sub.enabled = !!enabled;
@@ -851,9 +732,7 @@ class Engine {
     this.store.save();
     return this.publicSub(sub);
   }
-
   // ---------- 预览 ----------
-
   annotateItems(items, filters, sub, downloadedKeys) {
     const skippedKeys = new Set(sub?.skippedItemKeys);
     return items.map((item) => {
@@ -873,15 +752,13 @@ class Engine {
       };
     });
   }
-
   downloadedKeys(subId) {
     const set = new Set();
     for (const d of this.data.downloads) {
-      if (d.subId === subId && d.dedupe !== false && (d.status === 'ok' || d.status === 'duplicate')) set.add(d.itemKey);
+      if (d.subId === subId && d.dedupe !== false && (d.status === 'ok' || d.status === 'duplicate')) {set.add(d.itemKey);}
     }
     return set;
   }
-
   /** 该追番的历史下载记录不再参与去重（qB 里已经删掉任务时可以这样重新下载） */
   clearSubDedupe(sub) {
     let cleared = 0;
@@ -893,15 +770,10 @@ class Engine {
     }
     return cleared;
   }
-
   async previewInput(input) {
     const { url } = this.resolveUrl(input);
-    const filters = compileFilters(
-      input && input.include,
-      input && input.exclude,
-      input && input.ignoreCase !== false,
-    );
-    const feed = await fetchFeed(url, { proxy: this.data.proxy });
+    const filters = compileFilters(input && input.include, input && input.exclude, input && input.ignoreCase !== false);
+    const feed = await (0, rss_1.fetchFeed)(url, { proxy: proxyFor('rss', this.data.proxy) });
     const annotated = this.annotateItems(feed.items, filters, null, null);
     const matched = annotated.filter((it) => it.matched).length;
     return {
@@ -914,11 +786,10 @@ class Engine {
       items: annotated.slice(0, MAX_PREVIEW_ITEMS),
     };
   }
-
   async previewSub(id) {
     const sub = this.findSub(id);
     const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-    const feed = await fetchFeed(sub.url, { proxy: this.data.proxy });
+    const feed = await (0, rss_1.fetchFeed)(sub.url || '', { proxy: proxyFor('rss', this.data.proxy) });
     const annotated = this.annotateItems(feed.items, filters, sub, this.downloadedKeys(sub.id));
     const newCount = annotated.filter((it) => !it.seen).length;
     this.cache.set(sub.id, { at: nowMs(), feedTitle: feed.title, items: annotated });
@@ -934,11 +805,10 @@ class Engine {
       items: annotated.slice(0, MAX_PREVIEW_ITEMS),
     };
   }
-
   getCachedItems(id) {
     this.findSub(id);
     const cached = this.cache.get(id);
-    if (!cached) return { cached: false, at: 0, feedTitle: '', items: [] };
+    if (!cached) {return { cached: false, at: 0, feedTitle: '', items: [] };}
     return {
       cached: true,
       at: cached.at,
@@ -948,9 +818,7 @@ class Engine {
       truncated: cached.items.length > MAX_PREVIEW_ITEMS,
     };
   }
-
   // ---------- 检查 / 下载 ----------
-
   async checkSub(sub, opts) {
     const options = opts || {};
     if (this.checking.has(sub.id)) {
@@ -959,15 +827,13 @@ class Engine {
     this.queue = this.queue.filter((job) => !job.sub || job.sub.id !== sub.id);
     this.checking.add(sub.id);
     const startedAt = nowMs();
-
     try {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-      const feed = await fetchFeed(sub.url, { timeout: 25000, proxy: this.data.proxy });
+      const feed = await (0, rss_1.fetchFeed)(sub.url || '', { timeout: 25000, proxy: proxyFor('rss', this.data.proxy) });
       const includeExisting = options.includeExisting === true && options.download !== false;
       const seedOnly = !!options.seedOnly || (!includeExisting && !!sub.needsSeed);
       const max = clampNumber(sub.maxPerCheck, 1, 50, 5);
       const now = nowMs();
-
       const newItems = feed.items.filter((item) => !sub.seen[item.key]);
       const submittedUrls = includeExisting
         ? new Set(this.data.downloads.filter((record) => this.blocksSubmission(record, now)).map((record) => record.torrentUrl))
@@ -975,24 +841,22 @@ class Engine {
       const annotated = this.annotateItems(feed.items, filters, sub, includeExisting ? this.downloadedKeys(sub.id) : null);
       const matches = annotated.filter((item) => item.matched && item.downloadable);
       const pending = matches.filter((item) => !item.skipped
-        && (includeExisting ? !item.downloaded && !submittedUrls.has(item.torrentUrl) : !item.seen));
+                && (includeExisting ? !item.downloaded && !submittedUrls?.has(item.torrentUrl) : !item.seen));
       const targets = seedOnly || options.download === false ? [] : pending.slice(0, max);
       const pendingKeys = new Set(pending.map((item) => item.key));
-
       // 下载前先真实探测 qB 是否可用：不可用就不标记 seen，下一轮自动重试，避免漏掉新番
       if (targets.length) {
         try {
           await this.qb().ping();
-        } catch (e) {
+        } catch (error) {
+          const e = error;
           throw httpError(502, `qBittorrent 不可用，本次未标记条目：${e.message}`, 'QB_UNAVAILABLE');
         }
       }
-
       // 初始化记录全部条目。正常检查把待提交项留给本次或后续检查。
       for (const item of newItems) {
-        if (seedOnly || !pendingKeys.has(item.key)) sub.seen[item.key] = now;
+        if (seedOnly || !pendingKeys.has(item.key)) {sub.seen[item.key] = now;}
       }
-
       let downloaded = 0;
       let duplicates = 0;
       let failed = 0;
@@ -1008,9 +872,7 @@ class Engine {
           failed++;
         }
       }
-
-      if (seedOnly || includeExisting) sub.needsSeed = false;
-
+      if (seedOnly || includeExisting) {sub.needsSeed = false;}
       sub.lastCheck = {
         at: nowMs(),
         ok: true,
@@ -1027,7 +889,6 @@ class Engine {
       sub.lastRunAt = sub.lastCheck.at;
       sub.updatedAt = nowMs();
       this.store.pruneSeen(sub);
-
       const downloadedSet = this.downloadedKeys(sub.id);
       const finalItems = annotated.map((it) => ({
         ...it,
@@ -1036,18 +897,15 @@ class Engine {
       }));
       this.cache.set(sub.id, { at: nowMs(), feedTitle: feed.title, items: finalItems });
       this.store.scheduleSave();
-
       // 番组封面/元数据缺失或超过 7 天时后台刷新，不阻塞本次检查
       if (!sub.meta || !sub.meta.cover || nowMs() - (Number(sub.meta.fetchedAt) || 0) > 7 * 86400000) {
-        this.refreshSubMeta(sub.id).catch(() => { /* 已写入 meta.error */ });
+        this.refreshSubMeta(sub.id).catch(() => { });
       }
-
       if (seedOnly) {
         this.log('info', `「${sub.name}」已记录 ${newItems.length} 条现有条目（不下载），之后只处理新增`);
       } else {
         this.log('info', `「${sub.name}」检查完成：共 ${feed.items.length} 条，新增 ${newItems.length}，提交 ${downloaded - duplicates}${duplicates ? `，重复 ${duplicates}` : ''}${failed ? `，失败 ${failed}` : ''}`);
       }
-
       return {
         subId: sub.id,
         feedTitle: feed.title,
@@ -1064,7 +922,8 @@ class Engine {
         truncated: finalItems.length > MAX_PREVIEW_ITEMS,
         items: finalItems.slice(0, MAX_PREVIEW_ITEMS),
       };
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       sub.lastCheck = {
         at: nowMs(),
         ok: false,
@@ -1084,29 +943,21 @@ class Engine {
       this.pump();
     }
   }
-
   duplicateError(hash) {
-    return httpError(
-      409,
-      `qBittorrent 中已存在相同种子（infohash ${String(hash).slice(0, 12)}…），已跳过`,
-      'QB_DUPLICATE',
-    );
+    return httpError(409, `qBittorrent 中已存在相同种子（infohash ${String(hash).slice(0, 12)}…），已跳过`, 'QB_DUPLICATE');
   }
-
   downloadErrorMessage(err, target) {
     let msg = err && err.message ? err.message : '下载失败';
     const parts = [];
-    if (target && target.savePath) parts.push(`保存路径「${target.savePath}」`);
-    if (target && target.category) parts.push(`分类「${target.category}」`);
+    if (target && target.savePath) {parts.push(`保存路径「${target.savePath}」`);}
+    if (target && target.category) {parts.push(`分类「${target.category}」`);}
     if (err && err.code === 'QB_REJECTED') {
       msg += ' 应用已先检查过同种子，仍被拒绝时通常是保存路径或分类不可用；';
-      if (parts.length) msg += `请确认 ${parts.join('、')} 在 qBittorrent 侧存在且可写。`;
-      else msg += '请确认 qBittorrent 的默认保存路径存在且可写。';
+      if (parts.length) {msg += `请确认 ${parts.join('、')} 在 qBittorrent 侧存在且可写。`;} else {msg += '请确认 qBittorrent 的默认保存路径存在且可写。';}
       msg += ' 若 qBittorrent 是 Docker 版，请填容器内路径，而不是 NAS 宿主机路径。';
     }
     return truncate(msg, 1000);
   }
-
   async submitTorrent(target) {
     const qb = this.qb();
     const common = {
@@ -1115,59 +966,54 @@ class Engine {
       tags: target.tags || '',
     };
     const torrentUrl = String(target.torrentUrl || '');
-    if (!torrentUrl) throw badRequest('条目没有下载地址', 'EMPTY_TORRENT_URL');
+    if (!torrentUrl) {throw badRequest('条目没有下载地址', 'EMPTY_TORRENT_URL');}
     if (!isMagnet(torrentUrl) && !isHttpUrl(torrentUrl)) {
       throw badRequest('条目的下载地址不是有效的 http/https 或磁力链接', 'BAD_TORRENT_URL');
     }
-
     if (isMagnet(torrentUrl)) {
-      const hash = magnetInfoHash(torrentUrl);
-      if (hash && await qb.hasTorrent(hash)) throw this.duplicateError(hash);
+      const hash = (0, bencode_1.magnetInfoHash)(torrentUrl);
+      if (hash && await qb.hasTorrent(hash)) {throw this.duplicateError(hash);}
       await qb.addTorrent({ urls: torrentUrl, ...common });
       return 'magnet';
     }
-
     let buffer = null;
     let fetchError = null;
     try {
       let referer = '';
-      try { referer = `${new URL(torrentUrl).origin}/`; } catch { /* ignore */ }
-      const res = await fetchBuffer(torrentUrl, {
+      try {
+        referer = `${new URL(torrentUrl).origin}/`;
+      } catch { /* ignore */ }
+      const res = await (0, http_1.fetchBuffer)(torrentUrl, {
         timeout: 30000,
         maxBytes: 12 * 1024 * 1024,
-        proxy: this.data.proxy,
+        proxy: proxyFor('torrents', this.data.proxy),
         headers: {
           'Accept': 'application/x-bittorrent, application/octet-stream, */*',
           ...(referer ? { 'Referer': referer } : {}),
         },
       });
-      if (!res.buffer.length) throw new Error('种子文件为空');
-      if (isHtmlResponse(res) || looksLikeHtml(res.buffer)) throw new Error('返回的是网页而不是 .torrent 文件');
+      if (!res.buffer.length) {throw new Error('种子文件为空');}
+      if ((0, http_1.isHtmlResponse)(res) || looksLikeHtml(res.buffer)) {throw new Error('返回的是网页而不是 .torrent 文件');}
       buffer = res.buffer;
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       fetchError = e;
     }
-
     if (buffer) {
       // 先校验种子内容，避免把 Cloudflare 页面/半截文件当 .torrent 发给 qB，只得到 Fails.
-      const info = parseTorrentInfo(buffer);
+      const info = (0, bencode_1.parseTorrentInfo)(buffer);
       if (!info) {
         this.log('warn', `下载到的种子文件无法解析（${buffer.length} 字节），改为交给 qBittorrent 直接抓取`);
         try {
           await qb.addTorrent({ urls: torrentUrl, ...common });
           return 'url';
-        } catch (e2) {
-          throw httpError(
-            502,
-            `下载到的种子文件无效（${buffer.length} 字节），交给 qBittorrent 直接抓取也失败：${e2.message}`,
-            'DOWNLOAD_FAILED',
-          );
+        } catch (error) {
+          const e2 = error;
+          throw httpError(502, `下载到的种子文件无效（${buffer.length} 字节），交给 qBittorrent 直接抓取也失败：${e2.message}`, 'DOWNLOAD_FAILED');
         }
       }
-
       this.log('info', `种子解析成功：${buffer.length} 字节，infohash ${info.hash.slice(0, 12)}…`);
-      if (await qb.hasTorrent(info.hash)) throw this.duplicateError(info.hash);
-
+      if (await qb.hasTorrent(info.hash)) {throw this.duplicateError(info.hash);}
       try {
         await qb.addTorrent({
           buffer,
@@ -1175,10 +1021,10 @@ class Engine {
           ...common,
         });
         return 'file';
-      } catch (e) {
-        if (e.code !== 'QB_REJECTED') throw e;
-        if (e.debug) this.log('error', `qB add 调试：${JSON.stringify(e.debug)}`);
-
+      } catch (error) {
+        let e = error;
+        if (e.code !== 'QB_REJECTED') {throw e;}
+        if (e.debug) {this.log('error', `qB add 调试：${JSON.stringify(e.debug)}`);}
         // 旧 SID 可能让 qB 把上传当成异常会话来处理；用同一账号重新登录后重试一次
         if (e.debug && e.debug.hasCookie) {
           try {
@@ -1192,56 +1038,44 @@ class Engine {
               ...common,
             });
             return 'file';
-          } catch (eRetry) {
-            if (eRetry.code !== 'QB_REJECTED') throw eRetry;
+          } catch (error) {
+            const eRetry = error;
+            if (eRetry.code !== 'QB_REJECTED') {throw eRetry;}
             e = eRetry;
           }
         }
-
         this.log('warn', `qB 拒绝 .torrent（${buffer.length} 字节），改用 URL 交给 qBittorrent 重试`);
         try {
           await qb.addTorrent({ urls: torrentUrl, ...common });
           return 'url';
-        } catch (e2) {
-          throw httpError(
-            502,
-            `${e.message}；改用 URL 交给 qBittorrent 也失败：${e2.message}`,
-            'QB_REJECTED',
-          );
+        } catch (error) {
+          const e2 = error;
+          throw httpError(502, `${e.message}；改用 URL 交给 qBittorrent 也失败：${e2.message}`, 'QB_REJECTED');
         }
       }
     }
-
     try {
       await qb.addTorrent({ urls: torrentUrl, ...common });
       return 'url';
-    } catch (e2) {
-      throw httpError(
-        502,
-        `获取种子失败：${fetchError ? fetchError.message : '未知错误'}；交由 qBittorrent 直接下载也失败：${e2.message}`,
-        'DOWNLOAD_FAILED',
-      );
+    } catch (error) {
+      const e2 = error;
+      throw httpError(502, `获取种子失败：${fetchError ? fetchError.message : '未知错误'}；交由 qBittorrent 直接下载也失败：${e2.message}`, 'DOWNLOAD_FAILED');
     }
   }
-
   blocksSubmission(record, now) {
     return record.dedupe !== false
-      && (record.status === 'ok' || (record.status === 'pending' && now - Number(record.createdAt || 0) < 10 * 60000));
+            && (record.status === 'ok' || (record.status === 'pending' && now - Number(record.createdAt || 0) < 10 * 60000));
   }
-
   async downloadItem(sub, item, opts) {
     const options = opts || {};
     if (!item || !item.torrentUrl) {
       return { status: 'failed', error: '该条目没有种子链接' };
     }
     const ts = nowMs();
-    const existing = !options.force && this.data.downloads.some(
-      (record) => record.torrentUrl === item.torrentUrl && this.blocksSubmission(record, ts),
-    );
+    const existing = !options.force && this.data.downloads.some((record) => record.torrentUrl === item.torrentUrl && this.blocksSubmission(record, ts));
     if (existing) {
       return { status: 'duplicate', error: '相同地址已提交过，已跳过' };
     }
-
     const record = {
       id: uid('d_'),
       subId: sub.id,
@@ -1261,15 +1095,14 @@ class Engine {
       updatedAt: ts,
     };
     this.data.downloads.unshift(record);
-    if (this.data.downloads.length > MAX_DOWNLOADS) this.data.downloads.length = MAX_DOWNLOADS;
+    if (this.data.downloads.length > MAX_DOWNLOADS) {this.data.downloads.length = MAX_DOWNLOADS;}
     this.store.scheduleSave();
-
     try {
       if (sub.libraryId && !sub.savePath) {
-        const library = getLibrary(this.data.paths, sub.libraryId);
-        record.savePath = resolveSubscriptionDownload(library, sub);
+        const library = (0, library_paths_1.getLibrary)(this.data.paths, sub.libraryId);
+        record.savePath = (0, library_paths_1.resolveSubscriptionDownload)(library, sub);
       } else if (/\$\{/.test(record.savePath)) {
-        record.savePath = resolveDownloadDirectory(record.savePath, { name: sub.name, seriesName: sub.seriesName, season: sub.librarySeason });
+        record.savePath = (0, library_paths_1.resolveDownloadDirectory)(record.savePath, { name: sub.name, seriesName: sub.seriesName, season: sub.librarySeason });
       }
       const mode = await this.submitTorrent({
         torrentUrl: item.torrentUrl,
@@ -1286,7 +1119,8 @@ class Engine {
       this.log('info', `已提交下载「${item.title}」（${mode}）`);
       this.store.scheduleSave();
       return record;
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       if (e.code === 'QB_DUPLICATE') {
         record.status = 'duplicate';
         record.mode = isMagnet(item.torrentUrl) ? 'magnet' : 'file';
@@ -1304,27 +1138,25 @@ class Engine {
       return record;
     }
   }
-
   async findSubItem(sub, key) {
-    if (!key) throw badRequest('缺少条目 key', 'EMPTY_KEY');
+    if (!key) {throw badRequest('缺少条目 key', 'EMPTY_KEY');}
     const cached = this.cache.get(sub.id);
     let item = cached ? cached.items.find((it) => it.key === key) : null;
     if (!item) {
       const filters = compileFilters(sub.include, sub.exclude, sub.ignoreCase);
-      const feed = await fetchFeed(sub.url, { proxy: this.data.proxy });
+      const feed = await (0, rss_1.fetchFeed)(sub.url || '', { proxy: proxyFor('rss', this.data.proxy) });
       const annotated = this.annotateItems(feed.items, filters, sub, this.downloadedKeys(sub.id));
       this.cache.set(sub.id, { at: nowMs(), feedTitle: feed.title, items: annotated });
       item = annotated.find((it) => it.key === key);
     }
-    if (!item) throw httpError(404, '追番中找不到该条目，请重新预览', 'ITEM_NOT_FOUND');
+    if (!item) {throw httpError(404, '追番中找不到该条目，请重新预览', 'ITEM_NOT_FOUND');}
     return item;
   }
-
   async setSubItemSkipped(sub, key, skipped) {
-    if (typeof key !== 'string' || !key || typeof skipped !== 'boolean') throw badRequest('请选择要更新的条目和跳过状态');
+    if (typeof key !== 'string' || !key || typeof skipped !== 'boolean') {throw badRequest('请选择要更新的条目和跳过状态');}
     const item = await this.findSubItem(sub, key);
-    if (!item.torrentUrl) throw badRequest('该条目没有种子链接', 'NO_TORRENT');
-    if (this.checking.has(sub.id)) throw httpError(409, '该追番正在检查中，请稍候', 'ALREADY_CHECKING');
+    if (!item.torrentUrl) {throw badRequest('该条目没有种子链接', 'NO_TORRENT');}
+    if (this.checking.has(sub.id)) {throw httpError(409, '该追番正在检查中，请稍候', 'ALREADY_CHECKING');}
     const keys = new Set(sub.skippedItemKeys);
     if (skipped) {
       keys.add(key);
@@ -1335,17 +1167,15 @@ class Engine {
     sub.updatedAt = nowMs();
     const seen = !!sub.seen[key];
     const cached = this.cache.get(sub.id)?.items.find((entry) => entry.key === key);
-    if (cached) Object.assign(cached, { skipped, seen });
+    if (cached) {Object.assign(cached, { skipped, seen });}
     this.store.save();
     return { key, skipped, seen };
   }
-
   async downloadFromSub(subId, key, opts) {
     const sub = this.findSub(subId);
     const item = await this.findSubItem(sub, key);
-    if (!item.torrentUrl) throw badRequest('该条目没有种子链接，无法下载', 'NO_TORRENT');
-    if (sub.skippedItemKeys.includes(key)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
-
+    if (!item.torrentUrl) {throw badRequest('该条目没有种子链接，无法下载', 'NO_TORRENT');}
+    if (sub.skippedItemKeys.includes(item.key)) {throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');}
     sub.seen[item.key] = nowMs();
     const record = await this.downloadItem(sub, item, { force: !!(opts && opts.force) });
     item.seen = true;
@@ -1353,29 +1183,25 @@ class Engine {
     this.store.scheduleSave();
     return record;
   }
-
   /** 某条下载记录不再参与去重（qB 里删掉任务后可重新下载） */
   allowRedownload(recordId) {
     const record = this.data.downloads.find((d) => d.id === recordId);
-    if (!record) throw httpError(404, '下载记录不存在', 'DOWNLOAD_NOT_FOUND');
+    if (!record) {throw httpError(404, '下载记录不存在', 'DOWNLOAD_NOT_FOUND');}
     record.dedupe = false;
     record.updatedAt = nowMs();
     const sub = this.data.subs.find((s) => s.id === record.subId);
-    if (sub && record.itemKey) delete sub.seen[record.itemKey];
+    if (sub && record.itemKey) {delete sub.seen[record.itemKey];}
     this.store.save();
     this.log('info', `已允许重新下载「${truncate(record.title, 60)}」`);
     return { ok: true, record };
   }
-
   async retryDownload(id) {
     const record = this.data.downloads.find((d) => d.id === id);
-    if (!record) throw httpError(404, '下载记录不存在', 'DOWNLOAD_NOT_FOUND');
-    if (record.status === 'pending') throw httpError(409, '该记录正在提交中', 'ALREADY_PENDING');
+    if (!record) {throw httpError(404, '下载记录不存在', 'DOWNLOAD_NOT_FOUND');}
+    if (record.status === 'pending') {throw httpError(409, '该记录正在提交中', 'ALREADY_PENDING');}
     const subscription = this.data.subs.find((sub) => sub.id === record.subId);
-    if (subscription?.skippedItemKeys.includes(record.itemKey)) throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');
-    const duplicate = this.data.downloads.find(
-      (d) => d.id !== record.id && d.torrentUrl === record.torrentUrl && d.status === 'ok' && d.dedupe !== false,
-    );
+    if (record.itemKey !== undefined && subscription?.skippedItemKeys.includes(record.itemKey)) {throw httpError(409, '该条目已跳过，请先恢复下载', 'ITEM_SKIPPED');}
+    const duplicate = this.data.downloads.find((d) => d.id !== record.id && d.torrentUrl === record.torrentUrl && d.status === 'ok' && d.dedupe !== false);
     if (duplicate) {
       throw httpError(409, '相同地址已有一条成功记录，无需重试', 'DUPLICATE');
     }
@@ -1401,7 +1227,8 @@ class Engine {
       this.log('info', `重试成功「${record.title}」`);
       this.store.scheduleSave();
       return record;
-    } catch (e) {
+    } catch (error) {
+      const e = error;
       if (e.code === 'QB_DUPLICATE') {
         record.status = 'duplicate';
         record.error = e.message;
@@ -1418,7 +1245,6 @@ class Engine {
       return record;
     }
   }
-
   clearDownloads() {
     const count = this.data.downloads.length;
     this.data.downloads = [];
@@ -1426,80 +1252,84 @@ class Engine {
     this.log('info', `已清空 ${count} 条下载记录（追番去重记录不受影响）`);
     return { cleared: count };
   }
-
   // ---------- 调度 ----------
-
   isDue(sub) {
     return sub.enabled !== false && nowMs() >= this.nextCheckAt(sub);
   }
-
   enqueue(sub, opts) {
-    if (!sub || this.checking.has(sub.id)) return false;
-    if (this.queue.some((job) => job.sub && job.sub.id === sub.id)) return false;
+    if (!sub || this.checking.has(sub.id)) {return false;}
+    if (this.queue.some((job) => job.sub && job.sub.id === sub.id)) {return false;}
     this.queue.push({ sub, opts: opts || {} });
     this.pump();
     return true;
   }
-
   pump() {
     while (this.checking.size < this.maxConcurrent && this.queue.length) {
       const job = this.queue.shift();
-      if (!job || !job.sub || this.checking.has(job.sub.id)) continue;
-      this.checkSub(job.sub, job.opts).catch(() => { /* 已在 lastCheck 中记录 */ });
+      if (!job || !job.sub || this.checking.has(job.sub.id)) {continue;}
+      this.checkSub(job.sub, job.opts).catch(() => { });
     }
   }
-
   checkAll() {
     const enabled = this.data.subs.filter((s) => s.enabled !== false);
     let started = 0;
     for (const sub of enabled) {
-      if (this.enqueue(sub, { download: true })) started++;
+      if (this.enqueue(sub, { download: true })) {started++;}
     }
     return { started, total: enabled.length, queued: this.queue.length, checking: this.checking.size };
   }
-
   tick() {
-    if (this.ticking) return;
+    if (this.ticking) {return;}
     this.ticking = true;
     try {
-      if (!this.data.qb.baseUrl) return;
+      if (!this.data.qb.baseUrl) {return;}
       const due = this.data.subs
         .filter((sub) => this.isDue(sub) && !this.checking.has(sub.id))
         .sort((a, b) => this.nextCheckAt(a) - this.nextCheckAt(b))
         .slice(0, 3);
-      for (const sub of due) this.enqueue(sub, { download: true });
+      for (const sub of due) {this.enqueue(sub, { download: true });}
     } finally {
       this.ticking = false;
     }
   }
-
   start() {
-    if (this.timer) return;
+    if (this.timer) {return;}
     this.timer = setInterval(() => {
-      try { this.tick(); } catch (e) { this.log('error', `调度器异常：${e.message}`); }
+      try {
+        this.tick();
+      } catch (error) {
+        this.log('error', `调度器异常：${error.message}`);
+      }
     }, 15000);
     // 补番硬链接巡检：只扫等着链接的记录，下载完成后自动执行
     this.hardlinkTimer = setInterval(() => {
-      try { this.extras.hardlinkTick(); } catch { /* ignore */ }
+      try {
+        this.extras.hardlinkTick();
+      } catch { /* ignore */ }
     }, 30000);
-    setTimeout(() => {
-      try { this.tick(); } catch { /* ignore */ }
+    this.initialCheck = setTimeout(() => {
+      try {
+        this.tick();
+      } catch { /* ignore */ }
     }, 5000);
-    setTimeout(() => {
-      try { this.extras.hardlinkTick(); } catch { /* ignore */ }
+    this.initialHardlink = setTimeout(() => {
+      try {
+        this.extras.hardlinkTick();
+      } catch { /* ignore */ }
     }, 8000);
     this.log('info', '自动检查调度器已启动（每 15 秒扫描一次到期追番，每 30 秒巡检补番硬链接）');
   }
-
   stop() {
-    if (this.timer) clearInterval(this.timer);
-    if (this.hardlinkTimer) clearInterval(this.hardlinkTimer);
+    if (this.timer) {clearInterval(this.timer);}
+    if (this.hardlinkTimer) {clearInterval(this.hardlinkTimer);}
+    clearTimeout(this.initialCheck);
+    clearTimeout(this.initialHardlink);
+    this.initialCheck = undefined;
+    this.initialHardlink = undefined;
     this.timer = null;
     this.hardlinkTimer = null;
   }
-
   // ---------- 状态 / 统计 ----------
-
   stats() {
     const today = todayStart();
     const downloads = this.data.downloads;
@@ -1518,104 +1348,96 @@ class Engine {
       paths: this.data.paths.length,
     };
   }
-
   /* ============================================================
-   * 站点搜索 / 补番
-   * ============================================================ */
-
+     * 站点搜索 / 补番
+     * ============================================================ */
   pickSearchBase(baseId) {
     const id = String(baseId || '');
     let base = null;
-    if (id) base = this.data.bases.find((b) => b.id === id) || null;
-    else base = this.data.bases.find((b) => /mikan/i.test(b.url)) || this.data.bases[0] || null;
-    if (!base) throw badRequest('站点不存在，请重新选择站点', 'NO_BASE');
+    if (id) {base = this.data.bases.find((b) => b.id === id) || null;} else {base = this.data.bases.find((b) => /mikan/i.test(b.url)) || this.data.bases[0] || null;}
+    if (!base) {throw badRequest('站点不存在，请重新选择站点', 'NO_BASE');}
     let host = '';
-    try { host = new URL(base.url).hostname.toLowerCase(); } catch { /* ignore */ }
+    try {
+      host = new URL(base.url).hostname.toLowerCase();
+    } catch { /* ignore */ }
     const isLocal = host === '127.0.0.1' || host === 'localhost' || host === '::1';
     if (!/mikan/.test(host) && !isLocal) {
       throw badRequest(`「${base.name}」暂不支持在线搜索（目前支持 Mikan 系站点），请手动填写追番路径`, 'SEARCH_UNSUPPORTED');
     }
     return base;
   }
-
   async fetchEpisodeInfo(baseUrl, hash) {
-    const cached = this.episodeCache.get(hash);
-    if (cached && nowMs() - cached.at < 10 * 60000) return cached.data;
-    return this.dedupe(this.episodePending, hash, async () => {
-      const pageUrl = `${String(baseUrl).replace(/\/+$/, '')}/Home/Episode/${hash}`;
-      const res = await this.searchFetch(pageUrl, () => fetchBuffer(pageUrl, {
+    const pageUrl = `${String(baseUrl).replace(/\/+$/, '')}/Home/Episode/${hash}`;
+    const cached = this.episodeCache.get(pageUrl);
+    if (cached && nowMs() - cached.at < 10 * 60000) {return cached.data;}
+    return this.dedupe(this.episodePending, pageUrl, async () => {
+      const res = await this.searchFetch(pageUrl, () => (0, http_1.fetchBuffer)(pageUrl, {
         timeout: 15000,
         deadline: SEARCH_EPISODE_DEADLINE,
         maxBytes: 2 * 1024 * 1024,
         headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
+        proxy: proxyFor('metadata', this.data.proxy),
       }));
-      const data = parseEpisodePage(res.buffer.toString('utf8'), res.url || pageUrl);
-      this.episodeCache.set(hash, { at: nowMs(), data });
-      if (this.episodeCache.size > 200) this.episodeCache.delete(this.episodeCache.keys().next().value);
+      const data = (0, meta_1.parseEpisodePage)(res.buffer.toString('utf8'), res.url || pageUrl);
+      this.episodeCache.set(pageUrl, { at: nowMs(), data });
+      if (this.episodeCache.size > 200) {this.episodeCache.delete(this.episodeCache.keys().next().value);}
       return data;
     });
   }
-
   /** 站点级并发闸门：一次搜索的单集页 / 主页 / RSS 共用同一个队列 */
-  searchLimiterFor(url) {
+  searchLimiterFor(url, homesOnly = false) {
     let origin = '';
     try {
       origin = new URL(url).origin;
     } catch {
       origin = String(url);
     }
+    // 每站最多四个慢主页，给新搜索和单集请求留出两个并发位置。
+    if (homesOnly) {origin = `home:${origin}`;}
     let limiter = this.searchLimiters.get(origin);
     if (!limiter) {
-      limiter = createLimiter(SEARCH_MAX_INFLIGHT);
+      limiter = (0, limiter_1.createLimiter)(homesOnly ? SEARCH_MAX_INFLIGHT - 2 : SEARCH_MAX_INFLIGHT);
       this.searchLimiters.set(origin, limiter);
     }
     return limiter;
   }
-
   /** 在 host 级闸门内排队抓取（priority='high' 用于卡住整体进度的请求） */
   searchFetch(url, run, priority) {
     return this.searchLimiterFor(url).run(run, { priority: priority === 'high' ? 'high' : 'normal' });
   }
-
   /** 简单的 in-flight 去重：同 key 的并发请求共享同一个 Promise */
   dedupe(map, key, factory) {
     const existing = map.get(key);
-    if (existing) return existing;
+    if (existing) {return existing;}
     const promise = Promise.resolve().then(factory).finally(() => {
-      if (map.get(key) === promise) map.delete(key);
+      if (map.get(key) === promise) {map.delete(key);}
     });
     map.set(key, promise);
     return promise;
   }
-
   /** 某个字幕组的 RSS 里实际有多少集（比主页最近列表更准确） */
   async fetchSubgroupRss(baseUrl, bangumiId, subgroupId) {
-    const key = `${bangumiId}|${subgroupId}`;
-    const cached = this.subgroupCache.get(key);
-    if (cached && nowMs() - cached.at < 15 * 60000) return cached.data;
-    // 预热与收尾阶段可能同时要同一份 RSS，合并成一次请求
-    return this.dedupe(this.subgroupPending, key, () => this.fetchSubgroupRssOnce(baseUrl, bangumiId, subgroupId));
+    const url = (0, meta_1.rssUrlFor)(baseUrl, bangumiId, subgroupId);
+    const cached = this.subgroupCache.get(url);
+    if (cached && nowMs() - cached.at < 15 * 60000) {return cached.data;}
+    return this.dedupe(this.subgroupPending, url, () => this.fetchSubgroupRssOnce(url));
   }
-
-  async fetchSubgroupRssOnce(baseUrl, bangumiId, subgroupId) {
-    const key = `${bangumiId}|${subgroupId}`;
-    const url = rssUrlFor(baseUrl, bangumiId, subgroupId);
-    const feed = await this.searchFetch(url, () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: this.data.proxy }));
+  async fetchSubgroupRssOnce(url) {
+    const feed = await this.searchFetch(url, () => (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: proxyFor('search', this.data.proxy) }));
     const episodes = new Set();
     const sizeEntries = [];
     let specials = 0;
     for (const it of feed.items || []) {
-      const info = classifySizeItem(it.title);
+      const info = (0, meta_1.classifySizeItem)(it.title);
       const guess = info.guess;
       sizeEntries.push({
-        size: Number(it.size) || parseSizeText(it.description),
+        size: Number(it.size) || (0, meta_1.parseSizeText)(it.description),
         kind: info.kind,
         label: info.label,
       });
-      if (!guess) continue;
+      if (!guess) {continue;}
       if (guess.kind === 'range') {
-        for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) episodes.add(n);
+        for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) {episodes.add(n);}
       } else if (guess.kind === 'single' && guess.episode) {
         episodes.add(guess.episode);
       } else {
@@ -1630,95 +1452,94 @@ class Engine {
       count: episodes.size || (feed.items || []).length,
       specials,
       title: feed.title || '',
-      ...sizeStats(sizeEntries),
+      ...(0, meta_1.sizeStats)(sizeEntries),
     };
-    this.subgroupCache.set(key, { at: nowMs(), data });
-    if (this.subgroupCache.size > 200) this.subgroupCache.delete(this.subgroupCache.keys().next().value);
+    this.subgroupCache.set(url, { at: nowMs(), data });
+    if (this.subgroupCache.size > 200) {this.subgroupCache.delete(this.subgroupCache.keys().next().value);}
     return data;
   }
-
   async fetchHomeMetaFor(homeUrl) {
     const cached = this.homeMetaCache.get(homeUrl);
-    if (cached && nowMs() - cached.at < 10 * 60000) return cached.data;
+    if (cached && nowMs() - cached.at < 10 * 60000) {return cached.data;}
     return this.dedupe(this.homePending, homeUrl, async () => {
-      const res = await this.searchFetch(homeUrl, () => fetchBuffer(homeUrl, {
-        timeout: 20000,
-        deadline: SEARCH_HOME_DEADLINE,
-        maxBytes: 6 * 1024 * 1024,
-        headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
-      }), 'high');
-      const data = parseMikanHome(res.buffer.toString('utf8'), res.url || homeUrl);
+      const expires = nowMs() + SEARCH_HOME_DEADLINE;
+      const fetchHome = () => {
+        const remaining = expires - nowMs();
+        if (remaining <= 0) {throw httpError(504, '番剧详情页排队超时', 'TIMEOUT');}
+        return (0, http_1.fetchBuffer)(homeUrl, {
+          timeout: remaining,
+          deadline: remaining,
+          maxBytes: 6 * 1024 * 1024,
+          headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
+          proxy: proxyFor('metadata', this.data.proxy),
+        });
+      };
+      const res = await this.searchLimiterFor(homeUrl, true).run(() => this.searchFetch(homeUrl, fetchHome, 'high'));
+      const data = (0, meta_1.parseMikanHome)(res.buffer.toString('utf8'), res.url || homeUrl);
       this.homeMetaCache.set(homeUrl, { at: nowMs(), data });
-      if (this.homeMetaCache.size > 100) this.homeMetaCache.delete(this.homeMetaCache.keys().next().value);
+      if (this.homeMetaCache.size > 100) {this.homeMetaCache.delete(this.homeMetaCache.keys().next().value);}
       return data;
     });
   }
-
   /** 站点搜索页里的番剧列表。RSS/Search 只有「最近有更新」的条目，
-   *  早就完结的作品不会出现，所以搜索以这个页面补齐。 */
+     *  早就完结的作品不会出现，所以搜索以这个页面补齐。 */
   async fetchSearchWorks(baseUrl, q) {
     const url = `${String(baseUrl).replace(/\/+$/, '')}/Home/Search?searchStr=${encodeURIComponent(q)}`;
     const cached = this.searchWorksCache.get(url);
-    if (cached && nowMs() - cached.at < 5 * 60000) return cached.data;
+    if (cached && nowMs() - cached.at < 5 * 60000) {return cached.data;}
     // core / full 或两个用户搜同一个词时只发一次请求（搜索页很重，重复抓取会拖慢站点）
     return this.dedupe(this.worksPending, url, async () => {
-      const res = await this.searchFetch(url, () => fetchBuffer(url, {
+      const res = await this.searchFetch(url, () => (0, http_1.fetchBuffer)(url, {
         timeout: 20000,
         deadline: SEARCH_WORKS_DEADLINE,
         maxBytes: 8 * 1024 * 1024,
         headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-        proxy: this.data.proxy,
+        proxy: proxyFor('search', this.data.proxy),
       }), 'high');
-      const data = parseMikanSearch(res.buffer.toString('utf8'), res.url || baseUrl);
+      const data = (0, meta_1.parseMikanSearch)(res.buffer.toString('utf8'), res.url || baseUrl);
       this.searchWorksCache.set(url, { at: nowMs(), data });
-      if (this.searchWorksCache.size > 60) this.searchWorksCache.delete(this.searchWorksCache.keys().next().value);
+      if (this.searchWorksCache.size > 60) {this.searchWorksCache.delete(this.searchWorksCache.keys().next().value);}
       return data;
     });
   }
-
   /** 站点搜索 RSS：core / full 两次请求共用同一份结果；快速失败时重试一次 */
   async fetchSearchFeed(url) {
     const cached = this.searchFeedCache.get(url);
-    if (cached && nowMs() - cached.at < 5 * 60000) return cached.data;
+    if (cached && nowMs() - cached.at < 5 * 60000) {return cached.data;}
     let feed = null;
     let lastError = null;
     const started = nowMs();
     for (let attempt = 0; attempt < 2 && !feed; attempt++) {
       try {
-        feed = await this.searchFetch(
-          url,
-          () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: this.data.proxy }),
-          'high',
-        );
-      } catch (e) {
+        feed = await this.searchFetch(url, () => (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: proxyFor('search', this.data.proxy) }), 'high');
+      } catch (error) {
+        const e = error;
         lastError = e;
         const retryable = e && (e.code === 'NETWORK' || e.code === 'TIMEOUT');
         // 只有「很快就失败」才值得重试：站点整体很慢时再等一轮只会让首屏更久
-        if (!retryable || nowMs() - started > 4000) break;
+        if (!retryable || nowMs() - started > 4000) {break;}
       }
     }
-    if (!feed) throw lastError || httpError(502, '站点搜索失败', 'SEARCH_FAILED');
+    if (!feed) {throw lastError || httpError(502, '站点搜索失败', 'SEARCH_FAILED');}
     const data = { title: feed.title || '', items: feed.items || [] };
     this.searchFeedCache.set(url, { at: nowMs(), data });
-    if (this.searchFeedCache.size > 40) this.searchFeedCache.delete(this.searchFeedCache.keys().next().value);
+    if (this.searchFeedCache.size > 40) {this.searchFeedCache.delete(this.searchFeedCache.keys().next().value);}
     return data;
   }
-
   /**
-   * 一次搜索对应一个 job：`core` 在「站点搜索 + 单集页 + 番组主页」就绪时返回；
-   * `enrich()` 再补字幕组 RSS（体积 / 精确集数）。core 与 full 两次请求共享同一批抓取，
-   * 不会把同样的页面抓两遍。
-   */
-  searchJobFor(base, q, limit) {
+     * 一次搜索对应一个 job：`core` 先返回已到达的页面结果，
+     * `enrichSearch()` 再补慢主页与字幕组 RSS（体积 / 精确集数）。core 与 full 两次请求共享同一批抓取，
+     * 不会把同样的页面抓两遍。
+     */
+  searchJobFor(base, q, limit, phase) {
     const key = `${base.id}|${q.toLowerCase()}|${limit}`;
     const now = nowMs();
     for (const [k, job] of this.searchJobs) {
-      if (now - job.at > SEARCH_JOB_TTL) this.searchJobs.delete(k);
+      if (now - job.at > SEARCH_JOB_TTL) {this.searchJobs.delete(k);}
     }
     const existing = this.searchJobs.get(key);
-    if (existing) return existing;
-
+    // full 接续当前结果；用户重新发起 core 时，即使上次 full 未送达也能补页。
+    if (existing && !(phase === 'core' && existing.data?.partial)) {return existing;}
     const job = {
       key,
       at: now,
@@ -1733,7 +1554,7 @@ class Engine {
     };
     job.core = this.runSearchCore(job, base, q, limit);
     job.core.catch(() => {
-      if (this.searchJobs.get(key) === job) this.searchJobs.delete(key);
+      if (this.searchJobs.get(key) === job) {this.searchJobs.delete(key);}
     });
     this.searchJobs.set(key, job);
     if (this.searchJobs.size > 40) {
@@ -1746,7 +1567,6 @@ class Engine {
     }
     return job;
   }
-
   /** 第一阶段结果：番剧 / 发布组 / 集数（来自番组主页），体积先给主页大小 */
   searchCoreView(job) {
     return {
@@ -1755,52 +1575,70 @@ class Engine {
       enriched: !!job.enriched,
       pending: !job.enriched,
       phase: 'core',
+      homePending: job.groups.some((g) => !!g.pendingHome),
       timings: { ...job.timings, total: nowMs() - job.t0 },
     };
   }
-
   /** 第二阶段结果：字幕组 RSS 校正过后的精确集数与体积 */
   searchFullView(job) {
     return {
       ...job.data,
-      enriched: true,
+      enriched: job.enriched,
       pending: false,
       phase: 'full',
       timings: { ...job.timings, total: nowMs() - job.t0 },
     };
   }
-
   async enrichSearch(job) {
     await job.core;
     if (!job.enriched) {
       if (!job.enrichPromise) {
         job.enrichPromise = this.runSearchEnrich(job);
-        job.enrichPromise.catch(() => {});
+        job.enrichPromise.catch(() => { });
       }
       await job.enrichPromise;
     }
     return this.searchFullView(job);
   }
-
   async runSearchEnrich(job) {
     const started = nowMs();
     job.timings.rssPartial = false;
-    const work = Promise.all(job.groups.map((g) => this.enrichGroupRss(job, g)));
-    work.catch(() => {});
-    await raceBudget(work, job.t0 + SEARCH_BUDGET, () => { job.timings.rssPartial = true; });
-    job.timings.rss = nowMs() - started;
-    // 超时只当作「这次先这样」：标记未完成，下一次搜索会补上缺的那几个字幕组
+    const data = job.data;
+    if (!data) {throw new Error('搜索结果尚未就绪');}
+    let rssStarted;
+    const hasSlowHome = job.groups.some((g) => g.pendingHome);
+    const work = Promise.all(job.groups.map(async (g) => {
+      if (g.pendingHome && g.build) {
+        const home = await withTimeout(g.pendingHome, SEARCH_HOME_DEADLINE, null);
+        job.timings.homeEnrich = nowMs() - started;
+        if (home) {
+          const updated = g.build(home);
+          Object.assign(g.result, updated.result);
+          g.merged = updated.merged;
+        } else {
+          job.timings.homeIncomplete = true;
+          data.partial = true;
+        }
+        delete g.pendingHome;
+        delete g.build;
+      }
+      rssStarted ??= nowMs();
+      await this.enrichGroupRss(job, g);
+    }));
+    work.catch(() => { });
+    const deadline = hasSlowHome ? started + SEARCH_HOME_DEADLINE + SEARCH_SLOW_RSS_BUDGET : job.t0 + SEARCH_BUDGET;
+    await raceBudget(work, deadline, () => { job.timings.rssPartial = true; });
+    job.timings.enrich = nowMs() - started;
+    job.timings.rss = rssStarted ? nowMs() - rssStarted : 0;
     job.enriched = !job.timings.rssPartial;
-    job.at = nowMs(); // 完整结果的缓存有效期从这里算
-    // 搜索页那次被放弃了的话，不要把这半份结果缓存 5 分钟：
-    // 让下一次同词搜索重新走一遍 core（页面多半已进 works 缓存，重搜会立刻补全）。
-    if (job.timings.worksIncomplete && this.searchJobs.get(job.key) === job) {
+    job.at = nowMs();
+    // 保留已经成功的单页缓存，但下次同词搜索必须能重新请求缺失的页面。
+    if ((data.partial || !job.enriched) && this.searchJobs.get(job.key) === job) {
       this.searchJobs.delete(job.key);
     }
-    const suffix = job.timings.rssPartial ? '（部分字幕组超时，先返回主页大小）' : '';
-    this.log('info', `搜索「${job.query}」体积统计：${job.timings.rss}ms${suffix}`);
+    const suffix = job.timings.rssPartial ? '（部分字幕组统计未完成，先返回主页大小）' : '';
+    this.log('info', `搜索「${job.query}」补全详情和统计：${job.timings.enrich}ms${suffix}`);
   }
-
   /** 每个番剧组：用字幕组 RSS 校正集数与体积（最多 10 个发布组，请求由站点闸门排队） */
   async enrichGroupRss(job, g) {
     const candidates = g.merged
@@ -1809,15 +1647,15 @@ class Engine {
       .slice(0, 10);
     await Promise.all(candidates.map(async (s) => {
       try {
-        applySubgroupRss(s, await this.fetchSubgroupRss(job.base.url, g.bangumiId, s.id));
+        (0, search_groups_1.applySubgroupRss)(s, await this.fetchSubgroupRss(job.base.url, g.bangumiId, s.id));
       } catch {
+        job.timings.rssPartial = true;
         s.countSource = s.countSource || 'home';
       }
     }));
-    g.merged.sort(compareSubgroup);
+    g.merged.sort(search_groups_1.compareSubgroup);
     g.result.subgroups = g.merged.slice(0, 40);
   }
-
   /** 第一阶段：站点搜索 RSS → 单集页（拿番组/字幕组）→ 番组主页（名称/封面/集数/大小） */
   async runSearchCore(job, base, q, limit) {
     const tFeed = nowMs();
@@ -1826,38 +1664,42 @@ class Engine {
     // 后者是搜索页，老作品在里面，但 RSS 里没有。
     // 提前挂一个 catch：core 若在收到 works 之前就返回，残留的 rejection 也不会冒出来。
     const worksTask = this.fetchSearchWorks(base.url, q);
-    worksTask.catch(() => {});
-    const feed = await this.fetchSearchFeed(searchUrl);
+    worksTask.catch(() => { });
+    // RSS 超时时仍可用并行搜索页找到番剧；两个来源均无结果时保留原始错误。
+    let feedError;
+    const feed = await this.fetchSearchFeed(searchUrl).catch((err) => {
+      if (err.code !== 'TIMEOUT' && err.code !== 'NETWORK') {throw err;}
+      feedError = err;
+      job.timings.feedIncomplete = true;
+      return { items: [] };
+    });
     job.timings.feed = nowMs() - tFeed;
-
     const episodes = [];
     const seen = new Set();
     for (const it of feed.items || []) {
       const link = String(it.link || '');
       const enclosure = String(it.enclosure || '');
       const hash = (/\/Home\/Episode\/([0-9a-f]{40})/i.exec(link) || [])[1]
-        || (/\/Download\/\d+\/([0-9a-f]{40})\.torrent/i.exec(enclosure) || [])[1]
-        || (/btih:([0-9a-f]{40})/i.exec(enclosure) || [])[1];
-      if (!hash || seen.has(hash)) continue;
+                || (/\/Download\/\d+\/([0-9a-f]{40})\.torrent/i.exec(enclosure) || [])[1]
+                || (/btih:([0-9a-f]{40})/i.exec(enclosure) || [])[1];
+      if (!hash || seen.has(hash)) {continue;}
       seen.add(hash);
       episodes.push({ hash, title: String(it.title || ''), torrentUrl: enclosure });
-      if (episodes.length >= limit) break;
+      if (episodes.length >= limit) {break;}
     }
     // 注意：RSS 为空不代表「没搜到」——老作品只在搜索页里，
     // 要等下面合并完搜索页的结果再判断（见 !groups.size 那段）。
     job.timings.episodeCount = episodes.length;
-
     // 单集页只需要番组 id：拿到就立刻并行拉主页，不再等所有单集页结束
     const details = [];
     const homeTasks = new Map();
     const ensureHome = (bangumiId) => {
       if (!homeTasks.has(bangumiId)) {
-        const task = this.fetchHomeMetaFor(homeUrlFor(base.url, bangumiId)).catch(() => null);
+        const task = this.fetchHomeMetaFor((0, meta_1.homeUrlFor)(base.url, bangumiId)).catch(() => null);
         homeTasks.set(bangumiId, task);
       }
       return homeTasks.get(bangumiId);
     };
-
     const tEpisodes = nowMs();
     // 单集页总预算 + 整体预算取小：站点慢的时候宁可少统计几条，也不要让首屏等十几秒
     const episodeBudget = Math.min(tEpisodes + SEARCH_EPISODE_BUDGET, job.t0 + SEARCH_CORE_BUDGET);
@@ -1871,41 +1713,40 @@ class Engine {
       try {
         const info = await this.fetchEpisodeInfo(base.url, ep.hash);
         details.push({ ...ep, ...info });
-        if (info.bangumiId) ensureHome(info.bangumiId);
+        if (info.bangumiId) {ensureHome(info.bangumiId);}
       } catch {
         pageFailures++;
         details.push({ ...ep, bangumiId: '', subgroupId: '', title: ep.title });
       }
     });
     const pool = Promise.all(tasks);
-    pool.catch(() => {});
+    pool.catch(() => { });
     await raceBudget(pool, episodeBudget, () => { job.timings.episodesTruncated = true; });
     job.timings.episodes = nowMs() - tEpisodes;
-
+    job.timings.pageFailures = pageFailures;
     const groups = new Map();
     for (const d of details) {
-      if (!d.bangumiId) continue;
+      if (!d.bangumiId) {continue;}
       if (!groups.has(d.bangumiId)) {
         groups.set(d.bangumiId, {
           bangumiId: d.bangumiId,
           title: d.title || '',
           cover: d.cover || '',
-          homeUrl: d.homeUrl || homeUrlFor(base.url, d.bangumiId),
+          homeUrl: d.homeUrl || (0, meta_1.homeUrlFor)(base.url, d.bangumiId),
           subgroups: new Map(),
           hitCount: 0,
         });
       }
       const g = groups.get(d.bangumiId);
       g.hitCount++;
-      if (!g.title && d.title) g.title = d.title;
-      if (!g.cover && d.cover) g.cover = d.cover;
+      if (!g.title && d.title) {g.title = d.title;}
+      if (!g.cover && d.cover) {g.cover = d.cover;}
       if (d.subgroupId) {
         const s = g.subgroups.get(d.subgroupId) || { id: d.subgroupId, name: '', hitCount: 0, sampleTitle: d.title || '' };
         s.hitCount++;
         g.subgroups.set(d.subgroupId, s);
       }
     }
-
     // 搜索页在单集处理期间继续跑，到这里再收结果：最多等到它自己的 deadline，
     // 并且不超过「一次搜索」的整体预算。拿不到就先按 RSS 的结果返回；
     // 页面晚到会进缓存，下一次搜索直接用（这次的结果也不会被当作已完成缓存）。
@@ -1916,18 +1757,18 @@ class Engine {
     job.timings.works = nowMs() - tWorks;
     job.timings.worksIncomplete = worksGot === null;
     const works = worksGot || [];
+    if (feedError && !works.length) {throw feedError;}
     if (job.timings.worksIncomplete) {
       this.log('warn', `搜索「${q}」：搜索页没能返回（超时或失败），`
-        + '本次先按 RSS 结果返回（页面晚到会进缓存，重搜可补全）');
+                + '本次先按 RSS 结果返回（页面晚到会进缓存，重搜可补全）');
     }
-
     // 把搜索页里的作品补进结果：早就完结、近期没有更新的作品不会出现在 RSS/Search 里，
     // 只靠单集反推会漏掉它们（例如搜「死神」时只剩当前在播的那一部）
     works.slice(0, 24).forEach((w, index) => {
       const existing = groups.get(w.bangumiId);
       if (existing) {
-        if (!existing.title && w.title) existing.title = w.title;
-        if (!existing.cover && w.cover) existing.cover = w.cover;
+        if (!existing.title && w.title) {existing.title = w.title;}
+        if (!existing.cover && w.cover) {existing.cover = w.cover;}
         existing.order = index;
         return;
       }
@@ -1935,7 +1776,7 @@ class Engine {
         bangumiId: w.bangumiId,
         title: w.title || '',
         cover: w.cover || '',
-        homeUrl: homeUrlFor(base.url, w.bangumiId),
+        homeUrl: (0, meta_1.homeUrlFor)(base.url, w.bangumiId),
         subgroups: new Map(),
         hitCount: 0,
         // 只在搜索页里出现、RSS 里没有近期条目：前端据此不再显示「本次匹配 0 条」
@@ -1943,77 +1784,32 @@ class Engine {
         order: index,
       });
     });
-
     // 一条单集页都没抓到（站点超时/被限速）时，别把它当成「没有匹配的番剧」返回
     if (!groups.size) {
       const unfetched = episodes.length - details.length;
+      if (job.timings.worksIncomplete) {
+        throw httpError(504, '站点搜索页未能加载，请稍后重试', 'SEARCH_TIMEOUT');
+      }
       if (pageFailures > 0 || unfetched > 0 || job.timings.episodesTruncated) {
         throw httpError(504, '站点单集页面响应过慢，请稍后重试（搜索未完成）', 'SEARCH_TIMEOUT');
       }
       throw httpError(404, `没有找到与「${q}」匹配的番剧`, 'SEARCH_EMPTY');
     }
-
     const tHome = nowMs();
     const results = await Promise.all(Array.from(groups.values()).map(async (g) => {
-      const home = await ensureHome(g.bangumiId);
-      const homeSubs = (home && home.subgroups) || [];
-      const byId = new Map(homeSubs.map((s) => [String(s.id), s]));
-      const merged = [];
-      for (const s of g.subgroups.values()) {
-        const full = byId.get(String(s.id)) || null;
-        merged.push({
-          id: s.id,
-          name: (full && full.name) || s.name || `字幕组 ${s.id}`,
-          matched: s.hitCount,
-          sampleTitle: s.sampleTitle,
-          episodeCount: full ? full.episodeCount : 0,
-          episodeText: full ? episodeRanges(full.episodes) : '',
-          batch: !!(full && full.batch),
-          specials: full ? full.specials : 0,
-          exact: !!full,
-          ...sizeFields(full),
-          rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
-        });
+      const task = ensureHome(g.bangumiId);
+      const home = await withTimeout(task, SEARCH_HOME_PREVIEW, undefined);
+      if (home === null) {job.timings.homeIncomplete = true;}
+      const build = (meta) => (0, search_groups_1.buildSearchGroup)(g, meta, base);
+      const group = build(home);
+      if (home === undefined) {
+        group.pendingHome = task;
+        group.build = build;
       }
-      for (const s of homeSubs) {
-        if (g.subgroups.has(String(s.id))) continue;
-        merged.push({
-          id: String(s.id),
-          name: s.name,
-          matched: 0,
-          sampleTitle: '',
-          episodeCount: s.episodeCount,
-          episodeText: episodeRanges(s.episodes),
-          batch: !!s.batch,
-          specials: s.specials || 0,
-          exact: true,
-          ...sizeFields(s),
-          rssUrl: rssUrlFor(base.url, g.bangumiId, s.id),
-        });
-      }
-      merged.sort(compareSubgroup);
-
-      const result = {
-        bangumiId: g.bangumiId,
-        title: (home && home.title) || g.title,
-        cover: (home && home.cover) || g.cover,
-        homeUrl: g.homeUrl,
-        airWeekday: (home && home.airWeekday) || '',
-        episodes: (home && home.episodes) || '',
-        episodeTotal: Number(String((home && home.episodes) || '').replace(/[^\d]/g, ''))
-          || merged.reduce((max, s) => Math.max(max, s.episodeCount || 0), 0),
-        bgmUrl: (home && home.bgmUrl) || '',
-        matched: g.hitCount,
-        hitCount: g.hitCount,
-        fromWorks: !!g.fromWorks,
-        order: g.order || 0,
-        subgroups: merged.slice(0, 40),
-      };
-      job.groups.push({ bangumiId: g.bangumiId, merged, result, home });
-      return result;
+      job.groups.push(group);
+      return group.result;
     }));
     job.timings.homeWait = nowMs() - tHome;
-
     // 有近期更新的排在前面，其余按站点搜索结果的顺序
     results.sort((a, b) => b.hitCount - a.hitCount || (a.order - b.order) || a.title.localeCompare(b.title, 'zh'));
     job.data = {
@@ -2021,6 +1817,8 @@ class Engine {
       baseId: base.id,
       baseName: base.name,
       searchedAt: job.t0,
+      partial: !!(job.timings.feedIncomplete || job.timings.worksIncomplete
+                || job.timings.episodesTruncated || job.timings.pageFailures || job.timings.homeIncomplete),
       totalEpisodes: episodes.length,
       results,
     };
@@ -2028,53 +1826,54 @@ class Engine {
     const t = job.timings;
     const worksNote = t.worksIncomplete ? '搜索页未取到，按 RSS 结果返回' : `搜索页 ${works.length} 部`;
     this.log('info', `搜索「${q}」：${results.length} 部番剧 / ${episodes.length} 条单集`
-      + `（${worksNote}，feed ${t.feed}ms / 单集 ${t.episodes}ms / 主页等待 ${t.homeWait}ms / 搜索页等待 ${t.works}ms，共 ${t.core}ms）`);
+            + `（${worksNote}，feed ${t.feed}ms / 单集 ${t.episodes}ms / 主页等待 ${t.homeWait}ms / 搜索页等待 ${t.works}ms，共 ${t.core}ms）`);
     return job.data;
   }
-
   /**
-   * 在配置好的站点里搜索番剧，返回番剧 + 发布组（字幕组）列表。
-   * `phase=core` 只等到「番剧 / 发布组 / 主页大小」，`phase=full`（默认）再补字幕组 RSS 的精确体积。
-   */
+     * 在配置好的站点里搜索番剧，返回番剧 + 发布组（字幕组）列表。
+     * `phase=core` 短等主页后返回，`phase=full`（默认）再补慢主页和字幕组 RSS 的精确体积。
+     */
   async searchBangumi(input) {
     const src = input || {};
     const q = String(src.q || src.query || '').trim();
-    if (!q) throw badRequest('请输入要搜索的番剧名', 'EMPTY_QUERY');
-    if (q.length > 60) throw badRequest('搜索关键词过长', 'QUERY_TOO_LONG');
+    if (!q) {throw badRequest('请输入要搜索的番剧名', 'EMPTY_QUERY');}
+    if (q.length > 60) {throw badRequest('搜索关键词过长', 'QUERY_TOO_LONG');}
     const base = this.pickSearchBase(src.baseId);
     const limit = Math.min(24, Math.max(4, Number(src.limit) || 12));
     const phase = src.phase === 'core' ? 'core' : 'full';
-    const job = this.searchJobFor(base, q, limit);
+    const job = this.searchJobFor(base, q, limit, phase);
     await job.core;
-    if (phase === 'core') return this.searchCoreView(job);
+    if (phase === 'core') {return this.searchCoreView(job);}
     return this.enrichSearch(job);
   }
-
   isAllowedImageHost(rawUrl) {
     let host = '';
-    try { host = new URL(rawUrl).hostname.toLowerCase(); } catch { return false; }
+    try {
+      host = new URL(rawUrl).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
     const allowed = new Set(['mikanime.tv', 'mikanani.me', 'mikan.tv', 'bgm.tv', 'lain.bgm.tv', 'bangumi.tv']);
-    if (allowed.has(host)) return true;
-    if (allowLocalFetch() && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) return true;
+    if (allowed.has(host)) {return true;}
+    if (allowLocalFetch() && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) {return true;}
     for (const b of this.data.bases) {
       try {
-        if (new URL(b.url).hostname.toLowerCase() === host) return true;
+        if (new URL(b.url).hostname.toLowerCase() === host) {return true;}
       } catch { /* ignore */ }
     }
     return false;
   }
-
   /** 同源代理远程图片（仅允许配置站点与 Mikan/bgm 域名），用于搜索结果封面 */
   async fetchImage(rawUrl) {
     const target = String(rawUrl || '').trim();
-    if (!/^https?:\/\//i.test(target)) throw badRequest('图片地址无效', 'BAD_IMAGE_URL');
-    if (!this.isAllowedImageHost(target)) throw badRequest('该图片域名不在允许列表内', 'IMAGE_HOST_DENIED');
+    if (!/^https?:\/\//i.test(target)) {throw badRequest('图片地址无效', 'BAD_IMAGE_URL');}
+    if (!this.isAllowedImageHost(target)) {throw badRequest('该图片域名不在允许列表内', 'IMAGE_HOST_DENIED');}
     const cached = this.imageCache.get(target);
-    if (cached && nowMs() - cached.at < 6 * 3600000) return cached;
-    const res = await fetchBuffer(target, {
+    if (cached && nowMs() - cached.at < 6 * 3600000) {return cached;}
+    const res = await (0, http_1.fetchBuffer)(target, {
       timeout: 20000,
       maxBytes: 8 * 1024 * 1024,
-      proxy: this.data.proxy,
+      proxy: proxyFor('images', this.data.proxy),
       headers: { 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*' },
       validateUrl: (u) => {
         if (!this.isAllowedImageHost(u.href)) {
@@ -2084,17 +1883,16 @@ class Engine {
       },
     });
     const contentType = String(res.contentType || '').split(';')[0].trim() || 'image/jpeg';
-    if (!/^image\//i.test(contentType)) throw httpError(502, `返回的不是图片（${contentType || '未知类型'}）`, 'BAD_IMAGE');
+    if (!/^image\//i.test(contentType)) {throw httpError(502, `返回的不是图片（${contentType || '未知类型'}）`, 'BAD_IMAGE');}
     const item = { at: nowMs(), buffer: res.buffer, contentType };
     this.imageCache.set(target, item, item.buffer.length);
     return item;
   }
-
   /** 集数识别小工具：从文件名 / 种子名 / 磁力名猜集数 */
   guessEpisodeTool(text) {
     const input = String(text == null ? '' : text).trim();
-    if (!input) throw badRequest('请输入文件名或种子名称', 'EMPTY_TEXT');
-    if (input.length > 400) throw badRequest('文本过长', 'TEXT_TOO_LONG');
+    if (!input) {throw badRequest('请输入文件名或种子名称', 'EMPTY_TEXT');}
+    if (input.length > 400) {throw badRequest('文本过长', 'TEXT_TOO_LONG');}
     const lines = input.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 50);
     return {
       results: lines.map((line) => {
@@ -2111,12 +1909,10 @@ class Engine {
       }),
     };
   }
-
   /** 轻量状态指纹：启动时间 + 配置 rev + 并发标志，供 /api/state 协商缓存（304） */
   stateEtag() {
     return `"${this.startedAt}.${this.store.rev}.${this.checking.size}.${this.queue.length}"`;
   }
-
   /** 只构建下载记录列表（/api/downloads 用，避免拉起整个 state） */
   downloadsPublic(limit) {
     return sortByNewest(this.data.downloads)
@@ -2131,7 +1927,6 @@ class Engine {
         };
       });
   }
-
   state() {
     const downloads = this.downloadsPublic(200);
     return {
@@ -2156,11 +1951,10 @@ class Engine {
       checkingIds: Array.from(this.checking),
     };
   }
-
   /**
-   * 导入配置：接受 /api/export 的导出文件，或直接是旧的 config.json。
-   * 导入业务配置。qBittorrent 和代理目标一致时沿用本机密码。
-   */
+     * 导入配置：接受 /api/export 的导出文件，或直接是旧的 config.json。
+     * 导入业务配置。qBittorrent 和代理目标一致时沿用本机密码。
+     */
   importConfig(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw badRequest('配置文件内容不是有效的 JSON 对象', 'BAD_IMPORT');
@@ -2170,65 +1964,63 @@ class Engine {
     if (!keys.some((k) => src[k] !== undefined)) {
       throw badRequest('配置文件里没有可导入的配置项（站点 / 路径 / 追番 / 补番 / 连接 / 硬链接）', 'EMPTY_IMPORT');
     }
-
+    // 备份中的补番与硬链接配置要经过 Store.normalize 才是完整的内存模型。
     const next = { ...this.data };
     const counts = {};
     const passwordsCleared = { qb: false, proxy: false };
-    if (Array.isArray(src.bases)) { next.bases = src.bases; counts.bases = src.bases.length; }
-    if (Array.isArray(src.paths)) { next.paths = src.paths; counts.paths = src.paths.length; }
-    if (Array.isArray(src.subs)) { next.subs = src.subs; counts.subs = src.subs.length; }
-    if (Array.isArray(src.extras)) { next.extras = src.extras.map((x) => this.extras.portableExtra(x)); counts.extras = src.extras.length; }
-    if (src.qb && typeof src.qb === 'object') {
-      const qb = { ...next.qb };
-      next.qb = qb;
-      const prevTarget = { baseUrl: qb.baseUrl, username: qb.username };
-      const nextBaseUrl = src.qb.baseUrl ? normalizeBaseUrl(src.qb.baseUrl) : qb.baseUrl;
-      const nextUsername = src.qb.username !== undefined ? String(src.qb.username || '').slice(0, 120) : qb.username;
-      const sameTarget = sameQbTarget({ baseUrl: nextBaseUrl, username: nextUsername }, prevTarget);
-      qb.baseUrl = nextBaseUrl;
-      qb.username = nextUsername;
-      if (src.qb.skipTlsVerify !== undefined) qb.skipTlsVerify = !!src.qb.skipTlsVerify;
-      // 密码不从导入文件读取：仅目标完全一致时保留本机密码，目标变化时清除旧密码防止凭据外泄
-      if (!sameTarget && qb.password) {
-        qb.password = '';
-        passwordsCleared.qb = true;
-      }
-      qb.verifiedAt = 0;
-      qb.lastTest = null;
-      counts.qb = 1;
+    if (Array.isArray(src.bases)) {
+      next.bases = src.bases;
+      counts.bases = src.bases.length;
     }
-    if (src.proxy && typeof src.proxy === 'object') {
-      const prevProxy = this.data.proxy;
-      const candidate = normalizeProxy(Object.assign({}, src.proxy, { password: '' }), prevProxy);
-      const sameTarget = sameProxyTarget(candidate, prevProxy);
-      const keepPass = sameTarget ? prevProxy.password : '';
-      if (!sameTarget && prevProxy.password) passwordsCleared.proxy = true;
-      const incoming = Object.assign({}, src.proxy, { password: keepPass });
-      next.proxy = normalizeProxy(incoming, prevProxy);
-      counts.proxy = 1;
+    if (Array.isArray(src.paths)) {
+      next.paths = src.paths;
+      counts.paths = src.paths.length;
+    }
+    if (Array.isArray(src.subs)) {
+      next.subs = src.subs;
+      counts.subs = src.subs.length;
+    }
+    if (Array.isArray(src.extras)) {
+      next.extras = src.extras.map((x) => this.extras.portableExtra(x));
+      counts.extras = src.extras.length;
+    }
+    // 下载器和代理分别判断。旧版没有配置标记，按出厂值及测试记录识别。
+    const defaults = (0, store_1.defaultData)();
+    const untouched = (key) => Object.entries(defaults[key]).every(([k, v]) => Reflect.get(next[key], k) === v);
+    if (src.qb && typeof src.qb === 'object' && !next.qb.configured && untouched('qb')) {
+      const qb = { ...defaults.qb };
+      if (src.qb.baseUrl) {qb.baseUrl = normalizeBaseUrl(src.qb.baseUrl);}
+      if (src.qb.username !== undefined) {qb.username = String(src.qb.username || '').slice(0, 120);}
+      qb.skipTlsVerify = !!src.qb.skipTlsVerify;
+      if (qb.baseUrl !== next.qb.baseUrl || qb.username !== next.qb.username || qb.skipTlsVerify) {
+        next.qb = qb;
+        counts.qb = 1;
+      }
+    }
+    if (src.proxy && typeof src.proxy === 'object' && untouched('proxy')) {
+      const proxy = normalizeProxy({ ...src.proxy, password: '' }, defaults.proxy);
+      if (JSON.stringify(proxy) !== JSON.stringify(defaults.proxy)) {
+        next.proxy = proxy;
+        counts.proxy = 1;
+      }
     }
     if (src.hardlink && typeof src.hardlink === 'object') {
       next.hardlink = this.extras.importedHardlinkConfig(src.hardlink);
       counts.hardlink = 1;
     }
-
     this.store.save(this.store.normalize(next));
-    if (counts.proxy) setProxy(this.data.proxy);
+    if (counts.qb) {this.pendingQbTest = null;}
+    if (counts.proxy) {setProxy(this.data.proxy);}
     // 站点计数以归一化后的配置为准。
-    if (src.bases !== undefined) counts.bases = this.data.bases.length;
+    if (src.bases !== undefined) {counts.bases = this.data.bases.length;}
     this.cache.clear();
     this.coverCache.clear();
     this.imageCache.clear();
     this.homeMetaCache.clear();
     this.searchJobs.clear();
     this.searchFeedCache.clear();
-    // qB 连接信息可能整体换了一台机器，清掉旧客户端与状态缓存
-    this.resetQb();
-    const clearedList = [];
-    if (passwordsCleared.qb) clearedList.push('qBittorrent');
-    if (passwordsCleared.proxy) clearedList.push('网络代理');
-    const clearedTip = clearedList.length ? `（${clearedList.join('、')}连接目标已变更，已清除旧密码，请重新输入并测试）` : '';
-    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}${clearedTip}`);
+    if (counts.qb) {this.resetQb();}
+    this.log('info', `已导入配置：站点 ${counts.bases || 0}、路径 ${counts.paths || 0}、追番 ${counts.subs || 0}、补番 ${counts.extras || 0}`);
     return {
       ok: true,
       imported: counts,
@@ -2239,12 +2031,9 @@ class Engine {
         subs: this.data.subs.length,
         extras: this.data.extras.length,
       },
-      note: clearedList.length
-        ? `出于安全考虑，导入不会读取连接密码；${clearedList.join('、')}目标已变化，已清除旧密码，请前往「设置」重新填写。`
-        : '出于安全考虑，导入不会读取 qBittorrent 与代理的密码；目标未变化，已保留本机原有的密码。',
+      note: '',
     };
   }
-
   exportConfig() {
     return {
       app: 'anirss',
@@ -2264,5 +2053,4 @@ class Engine {
     };
   }
 }
-
 module.exports = { Engine, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget };

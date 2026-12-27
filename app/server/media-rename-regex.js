@@ -1,13 +1,12 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
 const path = require('node:path');
-const { Worker, parentPort, workerData } = require('node:worker_threads');
-const { badRequest, httpError } = require('./util');
-
+const node_worker_threads_1 = require('node:worker_threads');
+const util = require('./util');
+const { badRequest, httpError } = util;
 const MAX_ACTIVE = 2;
 const TIMEOUT_MS = 1500;
 let active = 0;
-
 function replaceNames({ names, find, replacement, part, matchAll, caseSensitive }) {
   const re = new RegExp(find, `u${matchAll ? 'g' : ''}${caseSensitive ? '' : 'i'}`);
   return names.map((name) => {
@@ -27,33 +26,30 @@ function replaceNames({ names, find, replacement, part, matchAll, caseSensitive 
     return Buffer.byteLength(result) <= 255 ? result : null;
   });
 }
-
-if (parentPort && require.main === module) {
+if (node_worker_threads_1.parentPort && require.main === module) {
   try {
-    parentPort.postMessage({ names: replaceNames(workerData) });
+    node_worker_threads_1.parentPort.postMessage({ names: replaceNames(node_worker_threads_1.workerData) });
   } catch (error) {
-    parentPort.postMessage({ error: error.message });
+    node_worker_threads_1.parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }
 }
-
 function renameWithRegex(names, options) {
   const { find, replacement, part = 'name', matchAll, caseSensitive } = options;
-  if (!['name', 'extension', 'full'].includes(part)) throw badRequest('请选择正则的应用范围');
-  if (active >= MAX_ACTIVE) throw httpError(429, '正在处理其他正则预览，请稍后重试', 'MEDIA_REGEX_BUSY');
-  const worker = new Worker(__filename, {
+  if (!['name', 'extension', 'full'].includes(part)) {throw badRequest('请选择正则的应用范围');}
+  if (active >= MAX_ACTIVE) {throw httpError(429, '正在处理其他正则预览，请稍后重试', 'MEDIA_REGEX_BUSY');}
+  const worker = new node_worker_threads_1.Worker(__filename, {
     workerData: { names, find, replacement, part, matchAll: matchAll === true, caseSensitive: caseSensitive === true },
     resourceLimits: { maxOldGenerationSizeMb: 32 },
   });
   active++;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      worker.terminate().catch(() => {});
+      worker.terminate().catch(() => { });
       reject(badRequest('正则匹配超时，请简化表达式后重新预览', 'MEDIA_REGEX_TIMEOUT'));
     }, TIMEOUT_MS);
     worker.once('message', (message) => {
       clearTimeout(timer);
-      if (message.error) reject(badRequest(`正则表达式无效：${message.error}`, 'MEDIA_REGEX_INVALID'));
-      else resolve(message.names);
+      if ('error' in message) {reject(badRequest(`正则表达式无效：${message.error}`, 'MEDIA_REGEX_INVALID'));} else {resolve(message.names);}
     });
     worker.once('error', () => {
       clearTimeout(timer);
@@ -66,5 +62,4 @@ function renameWithRegex(names, options) {
     });
   });
 }
-
 module.exports = { renameWithRegex };

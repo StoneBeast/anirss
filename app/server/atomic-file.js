@@ -1,22 +1,23 @@
+// Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.AtomicFile = void 0;
 const crypto = require('crypto');
 const fs = require('fs');
-
 class AtomicFile {
+  file;
+  onError;
+  revision = 0;
+  timer = null;
+  scheduled = null;
+  background = null;
   constructor(file, onError) {
     this.file = file;
     this.onError = onError;
-    this.revision = 0;
-    this.timer = null;
-    this.scheduled = null;
-    this.background = null;
   }
-
   temporaryPath() {
     return `${this.file}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
   }
-
   write(contents) {
     const temporary = this.temporaryPath();
     const fd = fs.openSync(temporary, 'wx', 0o600);
@@ -29,29 +30,30 @@ class AtomicFile {
       }
       fs.renameSync(temporary, this.file);
     } catch (err) {
-      try { fs.unlinkSync(temporary); } catch { /* ignore */ }
+      try {
+        fs.unlinkSync(temporary);
+      } catch { /* ignore */ }
       throw err;
     }
     this.revision++;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) {clearTimeout(this.timer);}
     this.timer = null;
     this.scheduled = null;
   }
-
   schedule(snapshot) {
     this.scheduled = snapshot;
-    if (this.timer || this.background) return;
+    if (this.timer || this.background) {return;}
     this.timer = setTimeout(() => this.writeScheduled(), 200);
     this.timer.unref();
   }
-
   async writeScheduled() {
     this.timer = null;
     const snapshot = this.scheduled;
+    if (!snapshot) {return;}
     this.scheduled = null;
     const revision = this.revision;
     this.background = { snapshot, revision };
-    let temporary;
+    let temporary = null;
     try {
       const { contents, commit } = snapshot();
       const target = this.temporaryPath();
@@ -63,7 +65,6 @@ class AtomicFile {
       } finally {
         await file.close();
       }
-
       // 检查和替换在同一轮执行，较早的后台写入不能覆盖已确认的同步写入。
       if (revision === this.revision) {
         fs.renameSync(temporary, this.file);
@@ -74,13 +75,14 @@ class AtomicFile {
       this.onError(err);
     } finally {
       if (temporary) {
-        try { await fs.promises.unlink(temporary); } catch { /* ignore */ }
+        try {
+          await fs.promises.unlink(temporary);
+        } catch { /* ignore */ }
       }
       this.background = null;
-      if (this.scheduled) this.schedule(this.scheduled);
+      if (this.scheduled) {this.schedule(this.scheduled);}
     }
   }
-
   flush() {
     const current = this.background?.revision === this.revision ? this.background.snapshot : null;
     const snapshot = this.scheduled || current;
@@ -91,5 +93,4 @@ class AtomicFile {
     }
   }
 }
-
-module.exports = { AtomicFile };
+exports.AtomicFile = AtomicFile;

@@ -901,6 +901,9 @@ async function securityLifecycleChecks() {
     await waitUp();
     const deadRes = await fetch(`${SEC_APP}/api/state`, { headers: { Cookie: savedCookie, 'X-CSRF-Token': savedCsrf } });
     assert.strictEqual(deadRes.status, 401, '退出后重启，旧会话仍须被拒绝');
+    const deadLogs = await fetch(`${SEC_APP}/api/logs`, { headers: { Cookie: savedCookie } });
+    assert.strictEqual(deadLogs.status, 401);
+    assert.strictEqual((await deadLogs.json()).code, 'AUTH_REQUIRED');
 
     // 7) 改密后重启，旧会话被拒绝
     const c2 = new AuthClient(SEC_APP);
@@ -1124,6 +1127,19 @@ async function main() {
     const anonState = await fetch(`${APP}/api/state`);
     assert.strictEqual(anonState.status, 401);
     assert.strictEqual((await anonState.json()).code, 'AUTH_SETUP_REQUIRED');
+    const healthResponse = await fetch(`${APP}/api/health?probe=1`);
+    assert.strictEqual(healthResponse.status, 200);
+    assert.match(healthResponse.headers.get('content-type'), /^application\/json/);
+    const healthProbe = await healthResponse.json();
+    assert.strictEqual(healthProbe.ok, true);
+    assert.strictEqual(healthProbe.app, 'anirss');
+    assert.strictEqual(healthProbe.version, require('../package.json').version);
+    assert.strictEqual(healthProbe.port, Number(new URL(APP).port));
+    assert.strictEqual(typeof healthProbe.socket, 'boolean');
+    assert.ok(Number.isInteger(healthProbe.uptime) && healthProbe.uptime >= 0);
+    const setupLogs = await fetch(`${APP}/api/logs`);
+    assert.strictEqual(setupLogs.status, 401);
+    assert.strictEqual((await setupLogs.json()).code, 'AUTH_SETUP_REQUIRED');
 
     const racers = [0, 1, 2, 3].map(() => new AuthClient(APP));
     await Promise.all(racers.map((c) => c.status()));
@@ -1146,6 +1162,15 @@ async function main() {
 
     const recoveryRequest = { method: 'POST', body: {} };
     const setupClient = racers[winnerIdx];
+    const anonymousLogs = await fetch(`${APP}/api/logs`);
+    assert.strictEqual(anonymousLogs.status, 401);
+    assert.strictEqual((await anonymousLogs.json()).code, 'AUTH_REQUIRED');
+    for (const path of ['/api/health', '/api/logs']) {
+      assert.strictEqual((await setupClient.json(path, { method: 'HEAD' })).status, 404);
+      const trailing = await setupClient.json(`${path}/`);
+      assert.strictEqual(trailing.status, 404);
+      assert.strictEqual(trailing.body.code, 'API_NOT_FOUND');
+    }
     const otherClient = new AuthClient(APP);
     await otherClient.ensureAuthenticated({ password: `smoke-pass-${winnerIdx}-ok` });
     const missingCurrentPassword = await setupClient.json('/api/auth/password', { method: 'PUT', body: { newPassword: 'change-pass-1234' } });
@@ -1186,6 +1211,14 @@ async function main() {
     state = await api('/api/state');
     assert.strictEqual(state.qb.hasPassword, true);
     assert.strictEqual(state.qb.baseUrl, QB);
+    assert.ok(state.qb.verifiedAt > 0, '保存刚测试成功的配置应保留验证');
+    assert.strictEqual(state.qb.verifiedAt, state.qb.lastTest.at);
+    await api('/api/qb/test', { method: 'POST', body: { skipTlsVerify: true } });
+    await api('/api/qb/config', { method: 'PUT', body: { skipTlsVerify: true, password: 'different' } });
+    assert.strictEqual((await api('/api/state')).qb.verifiedAt, 0, '测试后换密码不能沿用验证');
+    await api('/api/qb/config', { method: 'PUT', body: { skipTlsVerify: false, password: 'secret' } });
+    await api('/api/qb/test', { method: 'POST', body: {} });
+    assert.ok((await api('/api/state')).qb.verifiedAt > 0, '先保存再测试应通过验证');
     const qbDisk = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
     assert.strictEqual(qbDisk.qb.password.$anirssSecret, 1, 'qB 密码落盘应为加密信封而非明文');
     console.log('✓ qBittorrent 配置保存 / 密码不明文回传 / 静态加密落盘');
@@ -1599,6 +1632,14 @@ async function main() {
     console.log('✓ 补番：磁力链接提交 / 状态刷新');
 
     // 补番：种子文件（base64 上传）
+    await expectError(
+      () => api('/api/extras/upload', {
+        method: 'POST',
+        body: { fileBase64: Buffer.from('not-a-torrent').toString('base64'), fileName: 'broken.torrent' },
+      }),
+      400,
+      '种子文件解析失败',
+    );
     const fileBuf = torrentFor(99);
     const fileRes = await api('/api/extras/upload', {
       method: 'POST',
@@ -1745,6 +1786,33 @@ async function main() {
     const stateAfterRm = await api('/api/extras/status', { method: 'POST', body: {} });
     const recAfterRm = stateAfterRm.extras.find((x) => x.hash === hlHash);
     assert.strictEqual(recAfterRm.subs.length, 2, JSON.stringify(recAfterRm.subs));
+    const uploadLabel = (label, name) => api(`/api/extras/${hlRec.id}/subs/upload`, {
+      method: 'POST', body: { label, files: [{ name, data: Buffer.from(label || 'auto').toString('base64') }] },
+    });
+    await expectError(() => uploadLabel('../bad', '02.ass'), 400, '字幕标识');
+    await uploadLabel('', '[星空组] 02.CHS.srt');
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.srt')));
+    for (const label of ['甲组.修订版', '乙组']) {
+      await uploadLabel(label, '02.CHT.ass');
+      assert.strictEqual(fs.readFileSync(path.join(renamedRoot, `Hardlink Test - 14.${label}.ass`), 'utf8'), label);
+    }
+    await api(`/api/extras/${hlRec.id}/subs/fetch`, {
+      method: 'POST', body: { label: '下载组.V2', url: `http://127.0.0.1:${RSS_PORT}/subs/dl/02.ass` },
+    });
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.下载组.V2.ass')));
+    const collisionZip = buildZip([{ name: '@乙组/02.CHT.ass', data: 'overwrite', utf8Name: true }]);
+    const collision = await api(`/api/extras/${hlRec.id}/subs/upload`, {
+      method: 'POST', body: { label: '', files: [{ name: 'collision.zip', data: collisionZip.toString('base64') }] },
+    });
+    assert.strictEqual(collision.added.length, 0);
+    assert.strictEqual(fs.readFileSync(path.join(renamedRoot, 'Hardlink Test - 14.乙组.ass'), 'utf8'), '乙组');
+    await uploadLabel('简繁组', '02.ass');
+    assert.ok(fs.existsSync(path.join(renamedRoot, 'Hardlink Test - 14.简繁组.ass')));
+    const labeled = (await api('/api/state')).extras.find((x) => x.id === hlRec.id).subs;
+    assert.ok(labeled.some((s) => s.label === '甲组.修订版'));
+    await uploadLabel('', 'Show - 99.chs_jpn.ass');
+    const unmatched = (await api('/api/state')).extras.find((x) => x.id === hlRec.id);
+    assert.match(unmatched.hardlink.error, /字幕未匹配到视频/);
     const rmAll = await api(`/api/extras/${hlRec.id}/subs?all=1`, { method: 'DELETE' });
     assert.strictEqual(rmAll.ok, true, JSON.stringify(rmAll));
     const stateAfterAll = await api('/api/extras/status', { method: 'POST', body: {} });
@@ -1894,6 +1962,10 @@ async function main() {
     const seasonEntries = [2, 3].map((season) => ({
       magnet: `magnet:?xt=urn:btih:${String(season).repeat(38)}a9&dn=Release+S${season}`, season,
     }));
+    const { entries: taskFolders } = await api('/api/extras/preview-paths', {
+      method: 'POST', body: { downloadLibraryId: downloadPreset.id, useTaskNameFolder: true, downloadFolder: '  ', entries: seasonEntries },
+    });
+    assert.deepStrictEqual(taskFolders.map((item) => item.savePath), ['Release S2', 'Release S3'].map((name) => path.join(downloadRoot, name)));
     const { entries: extraPaths } = await api('/api/extras/preview-paths', {
       method: 'POST', body: { ...pathSettings, downloadLibraryId: downloadPreset.id, savePath: '', entries: seasonEntries },
     });
@@ -1976,13 +2048,15 @@ async function main() {
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');
     assert.strictEqual(health.app, 'anirss');
-    // 导入前先让 qB 处于「已验证」、代理带密码，验证导入会重置验证状态但保留密码
+    // 导入前先让 qB 处于「已验证」、代理带密码，验证导入会保留验证状态和密码
     await api('/api/qb/test', { method: 'POST', body: {} });
     await api('/api/proxy', {
       method: 'PUT',
       body: { enabled: false, type: 'http', host: '', port: 0, noProxy: '', password: 'proxy-secret' },
     });
     const beforeImport = await api('/api/state');
+    const logPage = await api('/api/logs');
+    assert.ok(Array.isArray(logPage.logs) && logPage.logs.length > 0 && logPage.logs.length <= 200);
     assert.ok(beforeImport.qb.verifiedAt > 0, '导入前应处于已验证状态');
     assert.strictEqual(beforeImport.proxy.hasPassword, true, '导入前代理应已保存密码');
     const pwBefore = beforeImport.qb.hasPassword;
@@ -2017,14 +2091,14 @@ async function main() {
     assert.strictEqual(afterImport.subs.length, 1, '导入是覆盖式的');
     assert.strictEqual(afterImport.subs[0].name, '导入追番');
     assert.strictEqual(afterImport.qb.hasPassword, pwBefore, '导入不应清掉本机 qB 密码');
-    assert.strictEqual(afterImport.qb.verifiedAt, 0, '导入后应清掉旧验证时间');
-    assert.strictEqual(afterImport.qb.lastTest, null, '导入后应清掉旧测试结果');
+    assert.deepStrictEqual(afterImport.qb, beforeImport.qb);
+    assert.deepStrictEqual(afterImport.proxy, beforeImport.proxy);
     assert.strictEqual(afterImport.proxy.hasPassword, true, '导入不应清掉本机代理密码');
     // 文件里塞的密码不能被采用：仍用本机保存的密码登录 mock qB（它只认 secret）
     const retest = await api('/api/qb/test', { method: 'POST', body: {} });
     assert.strictEqual(retest.ok, true, '导入文件里的密码不应生效');
     await expectError(() => api('/api/import', { method: 'POST', body: { hello: 1 } }), 400, '没有可导入的配置项');
-    console.log('✓ 配置导入（覆盖式 / 保留密码 / 重置 qB 验证 / 拒绝空文件）');
+    console.log('✓ 配置导入（覆盖式 / 保留密码 / 保留 qB 验证 / 拒绝空文件）');
 
     await productionChecks();
     await securityLifecycleChecks();

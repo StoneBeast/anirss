@@ -41,6 +41,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: 安装单元测试依赖
+        run: npm ci
+
       - name: 单元测试
         run: node dev/unit.js
 
@@ -53,9 +56,20 @@ jobs:
       - name: 部署矩阵（打包产物真跑）
         run: node dev/deploy-test.js
 
+  ui:
+    name: 发布前完整浏览器回归
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node dev/run-ui.js
+
   fpk:
     name: 构建并发布 FPK
-    needs: test
+    needs: [test, ui]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,8 +99,20 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - name: 构建 FPK（版本必须与 manifest 一致）
-        run: python dev/build-fpk.py --expect-version "${VERSION}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix web
+      - name: 获取升级基线 1.16.2
+        uses: actions/checkout@v4
+        with:
+          ref: dde2db7521355d1195a8a48bd4e35ca180b54553
+          path: dist/baseline
+          persist-credentials: false
+      - name: 构建正式版并验证升级、回滚和网关
+        working-directory: web
+        run: npm run build:stable -- --version "${VERSION}" --previous-server ../dist/baseline/app/server/index.js
 
       - name: 生成校验和
         run: cd dist && sha256sum *.fpk > SHA256SUMS && cat SHA256SUMS
@@ -173,6 +199,13 @@ jobs:
             echo "TAGS_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: anirss-fpk-${{ env.VERSION }}
+          path: dist
+      - name: 使用已验收安装包中的服务和前端
+        run: bash dev/image-from-fpk.sh
+
       - name: 准备 QEMU（构建 arm64）
         uses: docker/setup-qemu-action@v3
         with:
@@ -198,8 +231,8 @@ jobs:
       - name: 构建并推送（amd64 + arm64）
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: ./Dockerfile
+          context: ./image
+          file: ./image/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
