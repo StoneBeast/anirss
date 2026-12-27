@@ -1,3 +1,4 @@
+import { qbStatus } from './qb';
 import type { FastifyInstance } from 'fastify';
 import type { ParsedUrlQuery } from 'node:querystring';
 import { gzipSync } from 'node:zlib';
@@ -12,7 +13,7 @@ export interface DownloadQueries {
 }
 
 export function registerDownloads(routes: FastifyInstance, context: DownloadQueries) {
-  routes.get<{ Querystring: ParsedUrlQuery }>('/api/qb/status', async ({ query }) => {
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/qb/status', { schema: { response: { 200: qbStatus } } }, async ({ query }) => {
     return context.qbStatus(query.force === '1' || query.force === 'true');
   });
 

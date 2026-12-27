@@ -211,6 +211,12 @@ async function verify() {
   let failure;
   const limits = [];
   const forces = [];
+  let connected = false;
+  const live = {
+    ok: true, at: 1, version: '5', webapi: '2', dlSpeed: 0, upSpeed: 1, dlTotal: 5, upTotal: 3,
+    connectionStatus: 'connected', activeCount: 1, fetchedAt: 2,
+    active: [{ hash: 'h', name: 'Demo', size: 5, progress: 0.5, dlspeed: 0, upspeed: 1, state: 'uploading', eta: 0, savePath: '' }],
+  };
   const searches = [];
   const searchFailures = [];
   const partial = { query: '测试', baseId: 'a', phase: 'core', partial: true, totalEpisodes: 0, results: [] };
@@ -249,6 +255,7 @@ async function verify() {
     },
     async qbStatus(force) {
       forces.push(force);
+      if (connected) return live;
       if (failure) throw failure;
       return { ok: false, at: 1, error: '未配置' };
     },
@@ -346,6 +353,8 @@ async function verify() {
       assert.deepStrictEqual(await response.json(), { ok: false, at: 1, error: '未配置' });
     }
     assert.deepStrictEqual(forces, [false, true, true, false, false, false]);
+    connected = true;
+    assert.deepEqual(await (await fetch(`${base}/api/qb/status`)).json(), live);
     for (const query of ['', '0', '-7', '1001', '7', '2&limit=3', 'invalid']) {
       const encoding = query === '7' ? 'gzip' : 'identity';
       const response = await fetch(`${base}/api/downloads?limit=${query}`, {
@@ -1084,6 +1093,18 @@ async function verifyCli(auth, checkRevoked) {
   }
 }
 
+const proxyConfig = {
+  enabled: false, type: 'http', host: '', port: 8080, username: '', hasPassword: false, noProxy: '',
+  skipTlsVerify: false, scopes: ['rss'], configured: false, label: '',
+};
+const qbConfig = {
+  baseUrl: '', username: '', hasPassword: false, skipTlsVerify: false, verifiedAt: 0, lastTest: null,
+};
+const qbTest = { ok: true, version: '5', webapi: '2', defaultSavePath: '/demo', baseUrl: 'http://localhost' };
+const proxyFailure = {
+  ok: false, status: 0, error: 'timeout', proxy: proxyConfig, at: 1, bytes: 0, durationMs: 3, url: 'http://proxy-test.invalid/',
+};
+
 async function verifyProxyTest(base, headers, csrfToken, calls) {
   const valid = { ...headers, Origin: base, 'X-CSRF-Token': csrfToken };
   const post = (credentials, body) => fetch(`${base}/api/proxy/test`, { method: 'POST', headers: credentials, body });
@@ -1101,7 +1122,7 @@ async function verifyProxyTest(base, headers, csrfToken, calls) {
   const input = { url: 'http://proxy-test.invalid/', proxy: { enabled: true, useSavedPassword: false } };
   const res = await post(valid, JSON.stringify(input));
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(await res.json(), { ok: false, status: 0, error: 'timeout' });
+  assert.deepStrictEqual(await res.json(), proxyFailure);
   assert.deepStrictEqual(calls, [input]);
 }
 
@@ -1129,7 +1150,7 @@ async function verifyConfig(base, headers, csrfToken, saves, path, key) {
   const input = { username: 'demo', password: '', clearPassword: true, skipTlsVerify: false };
   const res = await submit(input);
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(await res.json(), { ok: true, [key]: { hasPassword: false, passwordCleared: false } });
+  assert.deepStrictEqual(await res.json(), { ok: true, [key]: { ...(key === 'qb' ? qbConfig : proxyConfig), passwordCleared: false } });
   assert.deepStrictEqual(saves, [input]);
 }
 
@@ -1148,7 +1169,9 @@ async function verifyQbJson(base, headers, csrfToken, inputs, qbFailures) {
   assert.deepStrictEqual(inputs, []);
   const limit = 2 * 1024 * 1024;
   for (const body of [undefined, '  ', '{}'.padEnd(limit)]) {
-    assert.strictEqual((await post(body)).status, 200);
+    const tested = await post(body);
+    assert.strictEqual(tested.status, 200);
+    assert.deepEqual(await tested.json(), qbTest);
   }
   const input = { username: '测试', useSavedPassword: false, password: null };
   assert.strictEqual((await post(JSON.stringify(input), { ...valid, 'Content-Type': 'application/octet-stream' })).status, 200);
@@ -1292,15 +1315,15 @@ async function verifySessions() {
     previewExtraPaths(body) { extraInputs.push(body); return { entries: [{ name: 'Demo', error: '路径无效' }, { name: 'A', savePath: '/tmp', destResolved: '' }] }; },
     async testProxy(input) {
       proxyTests.push(input);
-      return { ok: false, status: 0, error: 'timeout' };
+      return { ...proxyFailure, proxy: { ...proxyConfig, password: 'fixture' } };
     },
     saveProxy(input) {
       proxySaves.push(input);
-      return { hasPassword: false, passwordCleared: false };
+      return { ...proxyConfig, password: 'fixture', passwordCleared: false };
     },
     saveQb(input) {
       saves.push(input);
-      return { hasPassword: false, passwordCleared: false };
+      return { ...qbConfig, password: 'fixture', passwordCleared: false };
     },
     logQbFailure: (message) => qbFailures.push(message),
     async testQb(input) {
@@ -1308,7 +1331,7 @@ async function verifySessions() {
         throw Object.assign(new Error(`模拟错误 ${input.code}`), input, { cause: 'internal detail' });
       }
       inputs.push(input);
-      return { ok: true };
+      return qbTest;
     },
     app: APP_NAME, version: APP_VERSION, socket: false, port: null,
     auth,
