@@ -39,4 +39,13 @@ mise exec -- npm run build:next -- --version 2.0.11 --upgrade-from ../dist/anirs
 
 ## 验证
 
-执行 `npm test` 会依次运行 `vue-tsc` 类型检查、Vite 构建与 Playwright 浏览器测试。运行前需确保本机已安装 Chrome；测试过程使用临时数据目录、随机管理员密码，并占用独立端口 `18778` 与 `4173`。
+执行 `npm test` 会依次运行 `vue-tsc` 类型检查、Vite 构建与 Playwright 浏览器测试。运行前需确保本机已安装 Chrome；测试过程使用临时数据目录、随机管理员密码，后端使用本机临时端口，Vite 预览也会自动选择可用端口。升级测试复用同一个临时地址，确保重启后仍可验证会话。
+
+| 入口 | 适用场景 |
+| --- | --- |
+| `npm run typecheck` | 快速检查类型，不启动浏览器 |
+| `npm test` | 使用源码后端检查页面交互 |
+| `npm run build:next -- --version <新版本> --upgrade-from <旧包路径>` | 验证升级、重启，并对解包后的 Next 服务运行相同的页面测试 |
+| `node test-mikan-browser.mjs <用户@主机> <包路径> --login-only` | 仅在获授权的飞牛上验证隔离登录。省略最后一个参数会访问公网蜜柑站点 |
+
+`test-fastify.mjs` 由解包测试自动加载，用于核对实际命中的路由。`test-server.mjs` 供页面和升级测试共用，两个辅助模块均无需独立运行。
