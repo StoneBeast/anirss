@@ -435,7 +435,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     findPath(id) { return { id, name: 'Test', root: '/demo', layout: '', isDefault: false }; },
     updatePath(item) { ids.push(item.id); return item; },
     deletePath(item) { deleted.push(item.id); },
-    findBase(id) { ids.push(id); return { id }; },
+    findBase(id) { ids.push(id); return { id, name: 'Test', url: 'https://example.test', note: '' }; },
     deleteBase(base) { deleted.push(base.id); },
     updateBase(base) { return { ok: true, base, affected: 0 }; },
     resolveContext(req, source) {
@@ -1138,9 +1138,11 @@ async function verifySessions() {
   const createdBases = [];
   let allowCustomBases = false;
   const qbFailures = [];
-  const { findBase, findPath, updatePath } = require('./server/api-operations').createApiOperations(store, { data: store.data }, false);
+  const engine = { data: store.data, cache: new Map(), log() {} };
+  const { findBase, findPath, updatePath, updateBase } = require('./server/api-operations').createApiOperations(store, engine, false);
   const context = {
     findBase,
+    updateBase,
     findPath,
     updatePath,
     readJson: require('./server/json-body').readJson,
@@ -1411,6 +1413,24 @@ async function verifySessions() {
     assert.strictEqual(created.status, 201);
     assert.deepStrictEqual(await created.json(), { ok: true, base: { ...site, id: 'b_test', createdAt: 1 } });
     assert.deepStrictEqual(createdBases, [site]);
+    const custom = { ...site, id: 'custom', note: '保留备注', extension: { flag: false } };
+    store.data.bases.push({ ...custom });
+    store.data.subs.push({ id: 'linked', baseId: custom.id, path: '/rss', enabled: false });
+    const editSite = (body) => fetch(`${base}/api/bases/custom`, {
+      method: 'PUT', headers: writeHeaders, body: JSON.stringify(body),
+    });
+    const invalidSite = await editSite({ url: 'file:///invalid' });
+    assert.equal(invalidSite.status, 400);
+    assert.equal((await invalidSite.json()).code, 'BAD_URL');
+    const changed = { ...custom, url: 'https://changed.example.test' };
+    for (const affected of [1, 0]) {
+      const result = await editSite({ url: changed.url });
+      assert.equal(result.status, 200);
+      assert.deepEqual(await result.json(), { ok: true, base: changed, affected });
+    }
+    const listed = await fetch(`${base}/api/bases`, { headers });
+    assert.deepEqual((await listed.json()).bases.find((item) => item.id === custom.id), changed);
+    assert.equal(store.data.subs.find((item) => item.id === 'linked').url, `${changed.url}/rss`);
     await verifyProxyTest(base, headers, record.csrfToken, proxyTests);
     await verifyQbJson(base, headers, record.csrfToken, inputs, qbFailures);
     await verifyUpdates(base, headers, record.csrfToken, () => releaseCalls, failures);

@@ -1,13 +1,21 @@
 import { okResponse } from './responses';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
+import { Type, type Static } from 'typebox';
 
 type JsonObject = Record<string, unknown>;
 
-interface Base { id: string; name: string; url: string; note: string; createdAt: number }
+// 自定义站点在加载时保留扩展字段，不强制转换旧记录的创建时间。
+const site = Type.Object({
+  id: Type.String(), name: Type.String(), url: Type.String(), note: Type.String(),
+  createdAt: Type.Optional(Type.Unknown()),
+}, { additionalProperties: true });
+type Base = Static<typeof site>;
+const created = Type.Object({ ok: Type.Literal(true), base: site });
+const updated = Type.Object({ ...created.properties, affected: Type.Integer({ minimum: 0 }) });
 
 export interface BaseQueries {
-  readBases(): readonly unknown[];
+  readBases(): readonly Base[];
   requireCustomBases(): void;
   readJson(stream: Readable): Promise<JsonObject>;
   createBase(input: JsonObject): Base;
@@ -17,7 +25,9 @@ export interface BaseQueries {
 }
 
 export function registerBases(routes: FastifyInstance, context: BaseQueries) {
-  routes.get('/api/bases', async () => ({ bases: context.readBases() }));
+  routes.get('/api/bases', {
+    schema: { response: { 200: Type.Object({ bases: Type.Array(site) }) } },
+  }, async () => ({ bases: context.readBases() }));
   routes.register(async (deletes) => {
     // 删除不读取正文，避免无效 JSON 改变旧接口的结果。
     deletes.removeAllContentTypeParsers();
@@ -34,6 +44,7 @@ export function registerBases(routes: FastifyInstance, context: BaseQueries) {
     // 与原入口一致，在读取正文前查找站点，并在本次请求中保留该对象。
     const targets = new WeakMap<FastifyRequest, Base>();
     writes.put<{ Params: { id: string }; Body: JsonObject }>('/api/bases/:id', {
+      schema: { response: { 200: updated } },
       onRequest: async (request) => {
         context.requireCustomBases();
         targets.set(request, context.findBase(request.params.id));
@@ -41,6 +52,7 @@ export function registerBases(routes: FastifyInstance, context: BaseQueries) {
     }, async (request) => context.updateBase(targets.get(request)!, request.body ?? {}));
     // 在鉴权之后、解析正文之前拒绝内置站点写入。
     writes.post<{ Body: JsonObject }>('/api/bases', {
+      schema: { response: { 201: created } },
       onRequest: async () => context.requireCustomBases(),
     }, async (request, reply) => {
       const base = context.createBase(request.body ?? {});
