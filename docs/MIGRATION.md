@@ -85,24 +85,24 @@
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| EX-001 | 有断言 | extraFormHTML、submitExtras | Extras、ExtraForm | 提交单条和批量磁力链接，逐项显示结果 |
-| EX-002 | 有断言 | extras/upload | ExtraForm | 上传种子，拒绝无效文件，失败后可重试 |
-| EX-003 | 有断言 | extras/preview-paths | ExtraForm | 切换预设，核对批量任务的下载位置与入库目标 |
+| EX-001 | 已验收 | extraFormHTML、submitExtras | Extras、ExtraForm | 提交单条和批量磁力链接，逐项显示结果 |
+| EX-002 | 已验收 | extras/upload | ExtraForm | 上传种子，拒绝无效文件，失败后可重试 |
+| EX-003 | 已验收 | extras/preview-paths | ExtraForm | 切换预设，核对批量任务的下载位置与入库目标 |
 | EX-004 | 有断言 | openExtraRecords、extras/status | Extras | 区分进行中和历史任务，刷新进度、速度、预计时间与失败状态 |
 | EX-005 | 有断言 | extra-copy、deleteExtra | Extras | 复制来源，分别验证仅删记录和同时删除下载器任务的确认范围 |
 | EX-006 | 有断言 | hardlink、hardlink/probe | HardlinkSettingsModal | 保存全局入库设置，探测目标，跨文件系统时显示失败原因 |
-| EX-007 | 有断言 | editExtraHardlink、linkExtraNow | ExtraHardlinkModal、Extras | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
+| EX-007 | 已验收 | editExtraHardlink、linkExtraNow | ExtraHardlinkModal、Extras | 修改单任务入库规则并手动执行，重复执行不覆盖已有文件 |
 | EX-008 | 有断言 | extraSubsUpload、extraSubsFetch | ExtraSubsModal | 分别上传和通过链接获取字幕、字体及压缩包，核对中文文件名 |
-| EX-009 | 有断言 | renderExtraSubsModal | ExtraSubsModal | 查看字幕库，单项删除及清空只影响选中任务 |
+| EX-009 | 已验收 | renderExtraSubsModal | ExtraSubsModal | 查看字幕库，单项删除及清空只影响选中任务 |
 
 ## 本地媒体库整理
 
 | 编号 | 状态 | 旧版入口或接口 | Next | 验收要点 |
 | --- | --- | --- | --- | --- |
-| MEDIA-001 | 有断言 | media-directory-picker.mjs | MediaDirectoryPicker | 浏览授权目录和返回上级，越界路径被拒绝 |
-| MEDIA-002 | 有断言 | media-library/resolve | MediaLibrary | 解析本地来源，核对剧名、季号和目标布局 |
+| MEDIA-001 | 已验收 | media-directory-picker.mjs | MediaDirectoryPicker | 浏览授权目录和返回上级，越界路径被拒绝 |
+| MEDIA-002 | 已验收 | media-library/resolve | MediaLibrary | 解析本地来源，核对剧名、季号和目标布局 |
 | MEDIA-003 | 有断言 | media-library.mjs | MediaLibrary | 预览文件树与冲突，确认后执行入库，取消不写文件 |
-| MEDIA-004 | 有断言 | media-library/subtitles | MediaToolsPanel | 预览字幕配对，核对多版本、未匹配项和实际导入结果 |
+| MEDIA-004 | 已验收 | media-library/subtitles | MediaToolsPanel | 预览字幕配对，核对多版本、未匹配项和实际导入结果 |
 | MEDIA-005 | 有断言 | media-library/rename | MediaToolsPanel | 分别预览集号和正则重命名，测试捕获组、重名冲突及取消 |
 
 ## 维护与诊断
@@ -114,6 +114,62 @@
 | OPS-003 | 有断言 | checkForUpdates、showUpdateReminder | Connection、AppHeader | 核对手动检查、定期提醒、版本链接和检查失败反馈 |
 
 ## 验收记录
+
+- Next 2.0.95 · 598c26b、fb5736d、842b63d：离线契约覆盖全部 66 路径/76 操作（41 个 JSON 正文、18 个忽略正文、17 个读取），含五档原始字节上限、查询、Cookie/CSRF 及公开错误。元数据仅用于离线导出和类型生成，所有 Fastify 路由仍只注册响应 Schema。与 c807b6e 对比 78 个此前声明响应的正文模型逐项一致，运行时源码无改动。通过 generate:api、build:openapi、check:api、web typecheck、lint、test:bundle、2.0.94 解包升级/重启及完整 Chrome 回归。未做 fnOS 实机安装。GPT-6.2 Astra High 独立审查后 cbe89b0 修正搜索无结果 404 SEARCH_EMPTY、备份导入忽略 renamePattern 并回用默认、RSS 预览仅布尔 false 关闭忽略大小写；新增断言，重新生成声明并通过 check:api、web typecheck 和 lint。 独立 GPT-6.2 Astra High 定向复核通过，阶段2结项。
+- Next 2.0.94 · 59a31aa 接入搜索、媒体库、补番路径预览和下载器实时状态；c807b6e 将快照中的已建模字段、认证视图、连接配置、补番、下载、硬链接和日志响应接入生成声明。历史记录扩展字段及 qB 旧快照仍保留兼容显示类型；原始非标准日志不被改写，仅显示层筛出可渲染项，新增 Chrome 断言。通过 web 类型检查、check:api、lint，2.0.93 解包升级、重启及完整 Chrome 回归；最后纯类型调整已验证构建资源 SHA-256 不变。未做 fnOS 实机安装，GPT-6.2 Astra High 独立阶段审查通过（无阻断问题，独立 web 类型检查和差异检查通过）。
+- Next 2.0.93 · 56a20d7 离线导出 66 条路径、76 个方法的成功响应清单；8b8ae07 生成前端声明及漂移检查；13a8d3b 将会话、登录安全、追番、媒体库、连接测试、字幕、导入和更新等接入生成类型，保留页面错误、加载及草稿状态；eb69a3a 将漂移检查接入 Next CI。通过 check:api、test:bundle、lint、CI 分流 5 项及 2.0.92 解包升级、重启和 Chrome 回归。GPT-6.2 Astra High 独立审查未发现阻断问题，核对生成声明与清单摘要一致及已接入调用的类型；未做 fnOS 实机安装，远端 Actions 未运行。
+- Next 2.0.92 · 新增 36 个成功响应模型，累计 76/76。媒体库 8 项、补番与硬链接 11 项、连接设置与下载 9 项、搜索更新和日志 3 项、备份 2 项、状态与图片 3 项。3f083a4 逐条核对运行时注册，2538ccb 兼容历史 qB 快照数组。通过 test:bundle、lint 和 2.0.91 解包升级、重启及 Chrome 回归，未做实机安装。
+- Next 2.0.91 · 账号 9 项（c3e47a5）、RSS 与条目 5 项（7e7d362）、检查和补下 2 项（555e336）、追番读写与预览 7 项（4d63f36），新增 23 个成功响应模型，累计 40/76。通过 2.0.90 解包升级、重启和 Chrome 回归，未做实机安装。
+- Next 2.0.90 · 媒体库预设（c4c11a8）和站点（d68f2a5）新增 7 个成功响应模型，累计 17/76。通过 2.0.89 解包升级、重启和 Chrome 回归，未做实机安装。
+- Next 2.0.89 · 全部检查和清空下载记录（799dc6b）、删除补番与字幕（815ac3a）补齐成功响应模型，累计 10/76。通过 2.0.88 解包升级、重启和 Chrome 回归，未做实机安装。
+- Next 2.0.88 · 删除接口（56979ff）、账号恢复和退出（1c6c9e8）补齐成功响应模型。通过 2.0.87 解包升级、重启和 Chrome 回归，未做实机安装。
+- Next 2.0.87 · 共享产物按校验清单组装。通过 2.0.86 升级与浏览器回归，FPK 解包和 Docker 构建目录中的 46 个后端文件路径及内容一致。本机无 Docker CLI，未运行镜像。
+
+- EX-007 · 2.0.86 打包回归两次在首次手动入库时收到「1 个已存在」。模拟任务在首次手动 POST 发出时才变更为完成，避免保存后自动入库与手动请求竞态。保留首次新建、实际文件名、重复执行及接口次数断言。修复后 web 下 npm test 和 2.0.85 至 2.0.86 解包升级回归均通过。
+
+- Next 2.0.85 · `ea51730` 修复退出时中断改密请求。2.0.84 在 fnOS 复现 ECONNRESET，升级包通过浏览器回归。实机验证 CLI 改密、SIGTERM 后延迟 600 毫秒发完正文返回 200、正常退出及套接字清理。SIGINT 遇到阻塞请求约 5 秒后退出码 1。临时目录已清理。
+
+- Next 2.0.84 · `642330b` 按应用身份初始化唯一分发器，`b5c951d` 排除 native-api.js，解包时确认包内不含该文件。通过 2.0.83 升级和浏览器回归。fnOS 临时目录连续两次启动、验证网关和套接字权限、退出并清理。
+
+- Next 2.0.83 · 未匹配 API 在读取正文前完成鉴权。覆盖过期会话、错误方法、跨来源、CSRF、内置站点限制和资源查找。2.0.82 升级及浏览器回归通过，fnOS 测试目录已清理。
+
+- Next 2.0.82 · Fastify 按注册表分发固定路径及单个 ID 路径。通过 2.0.81 升级回归及 fnOS 隔离解包测试，临时目录已清理。
+
+- Next 2.0.81 · 认证与会话 11 个接口已接入 Fastify。通过 2.0.80 解包升级及浏览器认证回归，网关登录与退出验证 Cookie 路径。
+
+- Next 2.0.80 · 共享入口及原生 API 完成 TS 迁移，Fastify 接管数量保持 65。解包升级与浏览器测试通过，fnOS 临时实例确认未导入模拟旧配置、缺包拒绝启动及退出清理套接字。
+
+- Next 2.0.79 · 网关分发迁移后通过解包升级和浏览器测试。飞牛隔离 Unix Socket 分别验证保留和剥离前缀的入口、健康检查、鉴权和无效编码。
+
+- Next 2.0.78 · 共享响应迁移后验证首页安全头、静态脚本 HEAD、gzip 和 ETag 协商，解包升级和浏览器回归通过。
+
+- Next 2.0.77 · 离线改密已提取至 TypeScript，保留 --reset-auth 入口。密码文件权限和重载登录通过 fnOS 隔离解包验证。
+
+- Next 2.0.76 · 管理员改密 · 容器命令使用独立套接字，解包升级保留会话。独立包验证 stdin 密码不回显、改密后旧会话失效及新密码登录。fnOS 临时目录直接执行命令链接并重新读取配置登录，未安装应用。离线重置仍由 index.js 处理。
+
+- Next 2.0.75 · EX-008 · `11ee05c` 迁移 7z 解码线程，解包浏览器复跑通过正常上传和损坏包提示。fnOS 隔离解包验证并发拒绝、失败后重试及解压内容。正式版字幕弹窗 ZIP 上传、计数和清空通过。
+
+- Next 2.0.74 · SUB-011、SEARCH-002、CFG-001～002 · 引擎迁移后通过解包升级和浏览器回归。144 组搜索归并及 RSS 统计与旧引擎一致。调度专项验证到期顺序、检查期间重复触发、失败后继续处理及回读，fnOS 隔离解包使用模拟下载器确认重载后未重复提交。未复测真实站点。
+
+- Next 2.0.73 · EX-001～009 · `d3b3f99` 补充批量上传部分失败后的持久化和任务目录边界验证。`6d9e97e` 补番模块迁移后解包升级和浏览器测试通过。`8dcf0e3` 临时目录验证更新同名字幕只替换字幕库文件，不改写此前入库的硬链接。
+
+- Next 2.0.72 · AUTH-001～006 · `520a9fd` 迁移共享认证模块，正式版认证 UI、Next 解包浏览器及 2.0.71 升级测试通过。认证接口归属不变。`9d46d9a` 补充创建、退出和全部吊销时的会话持久化失败回归。
+
+- Next 2.0.71 · MEDIA-004、005 · `cbb1633` 迁移媒体工具，fnOS 验证跨分区导入及正则替换时视频与字幕同步改名。`47b1084` 补充同长度字幕内容变化拒绝旧预览、同集多版本冲突保留字幕原名、删除失败撤销新增链接的单元测试。
+
+- Next 2.0.70 · MEDIA-001、003 · `b56c5de` 迁移媒体库模块，fnOS 验证授权目录外的符号链接无法浏览，目标目录被符号链接占用后旧预览失效。`2ece7f7` 在临时目录验证授权浏览、失效预览拒绝写入、冲突跳过和幂等硬链接。
+
+- Next 2.0.69 · EX-006、007 · `82389e9` 在 fnOS 隔离目录验证跨分区字幕复制、视频失败、同名目标保留与同分区重复执行。未验证安装用户 ACL。`e31c216` 单元测试模拟跨分区错误，验证并发创建的目标不被覆盖、未授权复制的视频不回退复制。
+
+- Next 2.0.68 · `466ba9c`、`187c866` 迁移共享配置存储。`74d4d38` 修复旧版自定义视频扩展名被默认值覆盖，覆盖新字段缺失、null、显式值及空字符串。2.0.67 升级至 2.0.68 后，通过会话、登录、媒体库、订阅、已读记录与凭据保留检查。接口归属不变。
+
+- Next 2.0.67 · OPS-001 · `dcb0fea`、`36a9724`。配置导出和导入已接入 Fastify。`npm run test:bundle` 和 web 下 `npm test` 通过。[升级测试](../web/test-upgrade.mjs) 使用 2.0.66 和 2.0.67 解包服务验证备份脱敏、忽略外来密码及重启后本机密码原值保留。
+
+- **MEDIA-001～005** · `1cbffc4`、`1d8347c`、`8cd3e1c` 在 web 执行 `npm test` 与 `npm run build:next -- --version 2.0.66 --upgrade-from ../dist/anirss-next-2.0.65.fpk` 通过。解包 Chrome 确认 8 条路由均由 Fastify 处理。入库、字幕导入、重命名使用不匹配的令牌均返回 409，未执行写入，正常确认后执行成功。fnOS 使用临时授权根另验越界拒绝及源文件变化后重新预览。
+
+- **EX-006～009** · `3134d89`、`23dac94` 在 web 执行 `npm test`、`npm run build:next -- --version 2.0.64 --upgrade-from ../dist/anirss-next-2.0.63.fpk` 和 `npm run build:next -- --version 2.0.65 --upgrade-from ../dist/anirss-next-2.0.64.fpk` 通过。验证配置重载、手动入库及重复执行、中文字幕与 7z 上传、模拟链接抓取和清空隔离。未覆盖跨文件系统失败及安装用户的 ACL。
+
+- **EX-001～005** · `5af31fc`、`dc2901d`、`1701d7d` 在 web 执行 `npm test` 和 `npm run build:next -- --version 2.0.63 --upgrade-from ../dist/anirss-next-2.0.62.fpk` 通过。覆盖批量磁力重试、无效和超限种子、路径预览、状态刷新及两种删除确认。fnOS 隔离解包使用模拟下载器验证重复提交和删除范围，未连接真实下载器。本轮未核验系统剪贴板内容和所有下载失败状态。
 
 > 以下记录按当时版本倒序保留，当前待办以 [迁移清单](NEXT-TODO.md) 为准。新增记录格式：`编号 · 验证环境 · 命令或手工步骤 · 实际结果 · 提交或 PR`；真实站点、飞牛真机与升级回滚另在迁移清单中追踪。
 
@@ -172,3 +228,18 @@
 - **UI-004、UI-005** · 对照原版与 Next 漫画浅色空数据总览（1280×720、390×844），核对标题、引导、四项统计与导航；其余主题未逐图比对。提交 `0e7eec4`、`4ed23d8`。
 - **SUB-001、SUB-002** · `npm test` 及 `npm run build:next -- --version 2.0.4` 通过：Chrome 模拟 RSS 验证状态筛选、启停、封面与列表记忆、元数据刷新、无效封面回退与键盘预览。提交 `2baef6f`、`5eeb434`、`54fd1bd`。
 - **SUB-003、SUB-006、SEARCH-001** · 同上测试验证示例、地址切换保留草稿、搜索预填与编辑回读；漫画深色下对照桌面与窄屏截图，保留 Next 名称搜索框。未逐图核对其他主题或真实站点封面。提交 `e8af72c`、`6e582b6`、`7754333`。
+
+### Next 维护记录
+
+- 字幕管理与新增补番弹窗仅响应自身的取消事件。Chrome 回归模拟文件输入框冒泡的 cancel 事件，确认弹窗保持打开并继续上传。`web` 下 `npm test` 通过，未打包。
+
+- 补番源码更新（未打包）：新增补番的表单正文独立滚动，底部操作保持可见。Next 在预览和提交时启用 `useTaskNameFolder`，子目录留空按各任务名称生成，显式名称优先，已有名称模板不重复追加，未指定根目录保留 qB 默认行为。旧客户端未传开关时保持原行为。根目录 lint、check:api、npm test 和 web npm test 通过。
+
+- Next 2.0.99 统一补番种子、字幕批量上传及媒体工具文件选择框的垂直居中。Chrome 两套主题按钮上下各 5px，源码和解包回归、2.0.98 升级重启通过。
+
+- 清理未使用的会话类型和字幕上传引用。弹窗统一使用 `useModalDialog()` 绑定模板中的 `ref="dialog"`，仅需主动访问元素时接收返回值。`web` 下的 `npm test` 已通过类型检查、构建和 Chrome 回归。
+- 接口、实机和性能历史见[后端迁移记录](BACKEND-MIGRATION.md)。安装、升级、卸载及远端 CI 状态见[迁移清单](NEXT-TODO.md)。
+
+Next 2.0.97 · `31bd14f`、`9a8a617` 响应预编译，保留 76 个接口的原响应契约。`web npm run build:next -- --version 2.0.97 --upgrade-from ../dist/anirss-next-2.0.96.fpk` 升级、重启和 Chrome 验收通过。1238898 字节，SHA-256 `5E2D72D8DEEF58C01DC63EF9AFC4974563457DAB8E9F63857BC0C03C0FC2F323`。
+
+2.0.97 · `6ebf46b` 实机隔离浏览器通过 `--login-only` 登录，确认独立数据目录和空任务，退出清理成功，未重复访问公网蜜柑。`dev/test-shutdown.js` 和 `dev/test-fnos-isolated.js` 通过。飞牛 30 秒空闲 RSS 中位数比旧版高 14.87 MiB，达到拟议内存观察线，P95 仍有波动，详见[性能记录](BACKEND-MIGRATION.md)。
