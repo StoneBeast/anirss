@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createServer } = require('node:net');
+const { createServer: createHttpServer } = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -22,6 +23,7 @@ const commonHeaders = ['content-type', 'cache-control', 'x-content-type-options'
 const fixtureEpoch = 1700000000000;
 
 const seed = () => ({
+  qb: { baseUrl: '', username: '', password: '' },
   subs: [{ id: 's_fixture', name: 'Fixture', url: 'http://127.0.0.1:1/feed', enabled: false, intervalMin: 10, seen: {}, createdAt: fixtureEpoch, updatedAt: fixtureEpoch }],
   downloads: Array.from({ length: 1010 }, (_, i) => ({ id: `d_${i}`, subId: 's_fixture', title: `Fixture - ${i + 1}`, status: 'ok', createdAt: fixtureEpoch + i, dedupe: true })),
   logs: [{ id: 'l_fixture', level: 'info', msg: 'fixture', at: fixtureEpoch }],
@@ -39,8 +41,8 @@ async function allocatePort() {
 async function service(label, name, callback, options = {}) {
   const data = path.join(root, name, label);
   await fs.mkdir(data, { recursive: true });
-  if (!options.restart) await fs.writeFile(path.join(data, 'config.json'), JSON.stringify(options.config ?? seed()));
-  const port = await allocatePort();
+  if (!options.restart) await fs.writeFile(path.join(data, 'config.json'), JSON.stringify(seed()));
+  const port = options.port ?? await allocatePort();
   const origin = `http://${host}:${port}`;
   const entry = path.join(root, label, 'server', 'index.js');
   const childEnv = { ...env, ANIRSS_DATA: data, ANIRSS_HOST: host, ANIRSS_PORT: String(port), ...options.env };
@@ -48,21 +50,45 @@ async function service(label, name, callback, options = {}) {
   const child = spawn(process.execPath, [...(options.preload ? ['--require', options.preload] : []), entry], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = once(child, 'close');
   let output = '';
+  let pending = '';
+  let announced = false;
   const collect = (chunk) => { output = (output + chunk).slice(-10000); };
-  child.stdout.on('data', collect);
+  child.stdout.on('data', (chunk) => {
+    collect(chunk);
+    pending += chunk.toString();
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop();
+    if (lines.some((line) => line === `[anirss] listening on ${origin}`)) announced = true;
+  });
   child.stderr.on('data', collect);
   try {
-    let health;
-    for (let tries = 0; tries < 400; tries++) {
-      if (child.exitCode !== null) throw new Error(`${label} premature exit: ${output}`);
-      try {
-        health = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(500) });
-        if (health.ok) { await health.arrayBuffer(); break; }
-        await health.arrayBuffer();
-      } catch { /* listener is starting */ }
+    let payload;
+    for (let tries = 0; tries < (options.startAttempts ?? 400); tries++) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`${label} premature exit: ${output}`);
+      // Closing an ephemeral reservation before spawn leaves a bind race. Never send even a
+      // health request until this child has announced a successful listen on the exact origin.
+      if (announced) {
+        let health;
+        try {
+          health = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(500) });
+        } catch { /* listener may not be ready to respond yet */ }
+        if (health) {
+          if (health.ok) {
+            payload = await health.json();
+            assert.equal(child.exitCode, null, 'spawned service exited during health check');
+            assert.equal(child.signalCode, null, 'spawned service was signalled during health check');
+            assert.equal(payload.ok, true);
+            assert.equal(payload.app, label === 'next' ? 'anirss-next' : 'anirss');
+            assert.equal(payload.port, port);
+            assert.equal(payload.socket, false);
+            break;
+          }
+          await health.arrayBuffer();
+        }
+      }
       await delay(10);
     }
-    assert(health?.ok, `${label} startup timeout: ${output}`);
+    assert(payload, `${label} startup timeout or missing listen announcement: ${output}`);
     const startupMs = performance.now() - started;
     return await callback({ child, origin, data, startupMs, client: new AuthClient(origin) });
   } finally {
@@ -270,7 +296,7 @@ async function trace(label) {
     const saved = await client.raw('/api/state', { headers: { 'If-None-Match': etag, 'X-AniRSS-Poll': '1' } });
     assert.equal(saved.status, 200);
     await saved.arrayBuffer();
-  }, { config: { ...seed(), qb: { baseUrl: '', username: '', password: '' } } });
+  });
   await service(label, 'contract', async (svc) => {
     client.baseUrl = svc.origin;
     const current = await client.json('/api/subs');
@@ -303,6 +329,30 @@ async function trace(label) {
     result.login = { body: authBody(login.body), cookies: semanticCookies(login.headers) };
   }, { restart: true });
   return result;
+}
+
+// A fake occupant must never receive even a health probe when the actual child fails to bind.
+async function portIsolation() {
+  let contacts = 0;
+  let reportedApp = 'anirss';
+  const occupied = createHttpServer((_req, res) => {
+    contacts++;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: true, app: reportedApp, port: occupied.address().port, socket: false }));
+  });
+  occupied.listen(0, host);
+  await once(occupied, 'listening');
+  try {
+    for (const label of ['legacy', 'next']) {
+      reportedApp = label === 'next' ? 'anirss-next' : 'anirss';
+      await assert.rejects(service(label, 'occupied-port', () => assert.fail('should never call test callback'),
+        { port: occupied.address().port, startAttempts: 150 }), /premature exit|missing listen announcement/);
+    }
+    assert.equal(contacts, 0);
+    console.log(JSON.stringify({ portIsolation: { occupied: true, foreignContacts: contacts } }));
+  } finally {
+    await new Promise((resolve, reject) => occupied.close((error) => error ? reject(error) : resolve()));
+  }
 }
 
 async function contract() {
@@ -567,7 +617,7 @@ async function steadyIdleBaseline() {
     for (const label of order) {
       const name = `steady-idle-${i}`;
       // Prepare administrator once, then measure a fresh process opening initialized data.
-      await service(label, name, ({ client }) => client.ensureAuthenticated(credentials), { config: { ...seed(), qb: { baseUrl: '', username: '', password: '' } } });
+      await service(label, name, ({ client }) => client.ensureAuthenticated(credentials));
       const sample = await service(label, name, async ({ child }) => {
         await delay(1000);
         const startupMiB = await rssMiB(child.pid);
@@ -644,6 +694,7 @@ async function main() {
   if (mode === 'contract' || mode === 'all') {
     const spec = __dirname === root ? require('./openapi.json') : await require('./openapi').openapi();
     allRoutes = Object.entries(spec.paths).flatMap(([endpoint, methods]) => Object.keys(methods).map((method) => [method.toUpperCase(), endpoint.replace('{id}', 'missing')]));
+    await portIsolation();
     await contract();
     const oldExpiry = await expiry('legacy');
     const nextExpiry = await expiry('next');
