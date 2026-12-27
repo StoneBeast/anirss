@@ -15,3 +15,9 @@ export const checkAllResponse = {
 export const clearDownloadsResponse = {
   response: { 200: Type.Object({ ok: Type.Literal(true), cleared: count }) },
 };
+export const deleteExtraResponse = {
+  response: { 200: Type.Object({ ok: Type.Literal(true), deletedTorrent: Type.Boolean() }) },
+};
+export const removeSubtitlesResponse = {
+  response: { 200: Type.Object({ ok: Type.Literal(true), removed: count }) },
+};

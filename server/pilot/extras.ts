@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import type { ParsedUrlQuery } from 'node:querystring';
+import { deleteExtraResponse, removeSubtitlesResponse } from './responses';
 
 type Body = Record<string, unknown>;
 type ExtraParams = { id: string };
@@ -74,11 +75,13 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
     withoutBody.post<{ Params: ExtraParams }>('/api/extras/:id/hardlink', async ({ params }) =>
       context.linkExtra(params.id));
     withoutBody.delete<{ Params: ExtraParams; Querystring: ParsedUrlQuery }>('/api/extras/:id/subs',
+      { schema: removeSubtitlesResponse },
       async ({ params, query }) => context.removeSubtitles(params.id, {
         name: query.name || '',
         all: query.all === '1' || query.all === 'true',
       }));
     withoutBody.delete<{ Params: ExtraParams; Querystring: ParsedUrlQuery }>('/api/extras/:id',
+      { schema: deleteExtraResponse },
       async ({ params, query }) => context.deleteExtra(params.id, {
         deleteTorrent: query.deleteTorrent === '1' || query.deleteTorrent === 'true',
         deleteFiles: query.deleteFiles === '1' || query.deleteFiles === 'true',

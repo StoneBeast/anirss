@@ -414,14 +414,19 @@ async function verifyListeners(context, headers, csrfToken, password) {
     updateSub(id, body) { return { id, ...body }; },
     deleteSub(id) { deleted.push(id); },
     async deleteExtra(id, options) {
+      if (id === 'missing') throw Object.assign(new Error('补番记录不存在'), { status: 404, code: 'EXTRA_NOT_FOUND' });
       extraDeletes.push({ id, ...options });
-      return { ok: true, deletedTorrent: options.deleteTorrent };
+      return { ok: true, deletedTorrent: options.deleteTorrent && id !== 'no-hash' };
     },
     updateExtraHardlink(id, body) { linkActions.push({ id, body }); return { id }; },
     readSubtitleJson(stream) { return this.readJson(stream, 64 * 1024 * 1024); },
     async uploadSubtitles(id, body) { subtitleActions.push(['upload', id, body]); return subtitleResult; },
     async fetchSubtitles(id, body) { subtitleActions.push(['fetch', id, body]); return subtitleResult; },
-    removeSubtitles(id, options) { subtitleActions.push(['delete', id, options]); return { ok: true, removed: 1 }; },
+    removeSubtitles(id, options) {
+      if (id === 'missing') throw Object.assign(new Error('补番记录不存在'), { status: 404, code: 'EXTRA_NOT_FOUND' });
+      subtitleActions.push(['delete', id, options]);
+      return { ok: true, removed: id === 'empty' ? 0 : 1 };
+    },
     async linkExtra(id) {
       linkActions.push({ id });
       if (id === 'busy') throw Object.assign(new Error('正在入库'), { status: 409, code: 'HARDLINK_BUSY' });
@@ -580,6 +585,20 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.strictEqual(await request(host, '/api/extras/a%2Fb', 'DELETE', write), 404);
     assert.strictEqual(await request(host, '/api/extras/a', 'PUT', write), 404);
     assert.deepStrictEqual(extraDeletes, []);
+    const deleteResource = (path) => fetch(`${write.Origin}/gateway/api/extras/${path}`, {
+      method: 'DELETE', headers: write,
+    });
+    for (const path of ['missing', 'missing/subs?all=1']) {
+      const failure = await deleteResource(path);
+      assert.equal(failure.status, 404);
+      assert.deepEqual(await failure.json(), { error: '补番记录不存在', code: 'EXTRA_NOT_FOUND' });
+    }
+    const empty = await deleteResource('empty/subs?all=1');
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), { ok: true, removed: 0 });
+    const noHash = await deleteResource('no-hash?deleteTorrent=1');
+    assert.equal(noHash.status, 200);
+    assert.deepEqual(await noHash.json(), { ok: true, deletedTorrent: false });
     for (const [query, deleteTorrent, deleteFiles] of [
       ['', false, false], ['deleteTorrent=true&deleteFiles=1', true, true],
       ['deleteFiles=true', false, true],
