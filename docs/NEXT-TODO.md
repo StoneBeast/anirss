@@ -2,11 +2,22 @@
 
 Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独立提交，先完成验证再推送；安装测试始终使用独立数据目录，避免同一任务被多个实例重复执行。
 
-## 正式版 2.0.0 发布准备
+## 第一阶段 · 正式版 2.0.0
 
 - 用户已完成 Next 实际使用验证。正式包沿用 anirss 身份、会话和数据目录，保留 Next 独立测试入口。
 - 以 1.16.2（dde2db7）创建隔离数据，验证旧会话、账号登录、目录预设、停用追番及已见记录，重启后复核。回滚使用原数据和原会话快照，不证明旧版能够读取升级后的数据。
-- 本地正式包完成结构自检、直连和网关 Chrome 回归，校验镜像上下文来自相同安装包。远端 Actions、Linux 生命周期、双架构镜像和正式版实机升级仍待验证。
+- [x] 从 1.16.2 的 `dde2db7` 创建并推送 [maintenance/1.x](https://github.com/StoneBeast/anirss/tree/maintenance/1.x)，保留旧版维护入口。
+- [x] 飞牛正式版从 1.16.2 覆盖升级至 2.0.0。运行账号为 `anirss`，18181 和 Unix Socket 的健康检查通过，网关首页正常。安装目录中 50 个前后端文件与候选包一致。账号已初始化，配置中可见追番、补番、预设和下载记录。未与升级前数据逐条比对。
+- [x] [功能 PR #40](https://github.com/StoneBeast/anirss/pull/40) 与 [发布 PR #41](https://github.com/StoneBeast/anirss/pull/41) 均通过 9 项检查，依次合入 `main`。发布提交为 `82b16ff`。
+- [x] 推送标签 `v2.0.0` 并将正式版同步至 `next`，同步提交 `af40cf9` 与发布提交的文件树一致。
+- [ ] 核验[发布工作流](https://github.com/StoneBeast/anirss/actions/runs/52149745036)的正式 FPK、SHA256SUMS 和双架构镜像。
+
+## 第二阶段 · 发布后整理
+
+- [ ] 统一源码启动、FPK 和 Docker 的前后端入口，保留 Next 独立安装身份。以三种启动方式加载同一新版界面和 API 为验收条件。
+- [ ] 提取仍在使用的样式和资源，补齐新版回归覆盖后移除旧页面和原生 API 分发器。验证正式版、Next 均可独立构建并通过完整回归。
+- [ ] 合并重复的测试和 CI 步骤，保留网关、会话隔离、升级和恢复备份测试。核对必需检查名称与上传产物。
+- [ ] 归档迁移记录、修正失效链接，核对临时分支是否存在未合入改动后再清理。
 
 ## 任务完成标准
 
@@ -78,7 +89,7 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 ## P2 · CI 与发布
 
 - 用户已完成 Next 实际使用验证。权限排查结束，硬链接保留原有授权，不再调整。Next 2.0.100 → 2.0.101 本地隔离升级与解包浏览器测试通过。
-- 正式版在独立工作区准备，功能分支 `codex/stable-v2`，版本分支 `release/2.0.0`。沿用 anirss 身份、登录 Cookie 和数据目录。1.16.2 隔离升级、重启、恢复旧数据和旧会话、正式包浏览器回归通过。未在 NAS 安装正式包，未正式发布。
+- 正式版在独立工作区准备，功能分支 `codex/stable-v2`，版本分支 `release/2.0.0`。沿用 anirss 身份、登录 Cookie 和数据目录。1.16.2 隔离升级、重启、恢复旧数据和旧会话、正式包浏览器回归通过。正式版实机结果见第一阶段。
 
 - [x] Next 前端改动独立执行类型检查、构建、FPK 自检与 Chrome 解包测试，并上传 FPK 与 `SHA256SUMS`。
 - [x] 纯文档改动仅检查分流规则；普通 CSS 与指定后端模块运行快速交互测试；鉴权、旧版公共入口、未分类变更及 `main` 非文档推送运行完整检查。
@@ -87,12 +98,12 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] 正式版 CI 分流本地补丁已基于 `origin/main`（`dde2db7`）重建在独立分支 `codex/main-ci-scope`，提交 `e6facad`，原记录 `eafdf24` 本机和远端均无法找到。保留正式版检查名称、原任务及发布流程，快速模式只选正式版现有脚本；6项单测及6项真实Git分流验证通过。按阶段5独立初审补正为 `d17c18d`，范围失败/异常输出显式失败、保留矩阵上下文，8项单测与6项CLI场景通过。GitHub 规则要求 PR、解决讨论、线性历史与 squash 合并，未指定必需检查名称。
 - [x] Next 同步修正范围失败放行/矩阵上下文 `8827c81`；9项单测、160组本地逻辑组合检查、YAML原配置对比通过。
 - [x] 阶段5正式版 `d17c18d` 与Next `8827c81` 联合定向独立 `gpt-6.2-astra` High 审查通过，无本地阻断问题。
-- [ ] 用户授权推送/创建PR后合入正式版分流并核验远端 Actions（含必需检查上下文），当前只在本地独立分支提交。
+- [x] 正式版检查分流随 #40 合入。[功能检查](https://github.com/StoneBeast/anirss/actions/runs/52148116953)和[发布检查](https://github.com/StoneBeast/anirss/actions/runs/52148960612)均包含 Node 20/24、部署矩阵、浏览器、FPK 和镜像任务。旧分流分支无需重复合并。
 - [x] 增加 Next 测试包版本递增检查与 [隔离解包升级测试](../web/README.md#跨版本升级测试)。
 - [x] `25c69f3` 用 1.16.2 服务生成临时数据，在副本上运行 Next、重启，再让 1.16.2 打开原目录。账号、下载预设、停用的追番与已见记录保留，重复检查未下载。另通过 2.0.21 到 2.0.22 的 Next 解包升级测试。
 - [x] `78228ee` 从已构建的 `web/dist` 组装独立 Docker 构建目录，直接启动其中的服务两次，确认 `anirss-next`、18183 端口和首页内容。
 - [x] Windows 本机无 Docker；飞牛独立 Docker 实跑 2.0.96 的 Alpine 构建、容器启动/重启、产物 manifest/哈希核验，通过并清理。2.0.97 本地另验 `--docker-context`，46 个服务端与 4 个前端文件均与 FPK 逐字节相同，本轮未重建 Docker 镜像。
-- [ ] Next 远端 Actions 实跑、核验实际检查上下文及上传 `anirss-next-image` / `anirss-next-fpk`（含 SHA256SUMS）；本地通过后仍需核验远端结果。
+- [x] `c98fb96` 补齐 7z 单元测试依赖。[Next CI](https://github.com/StoneBeast/anirss/actions/runs/52148096258) 9 项通过，已核对 `anirss-next-image` 和 `anirss-next-fpk` 上传记录。
 
 ## P3 · 后端 TypeScript 迁移
 
@@ -314,13 +325,13 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - 在 `web` 执行 `npm run build:next -- --version 2.0.29 --upgrade-from ../dist/anirss-next-2.0.28.fpk`，升级、重启与 Chrome 回归通过。两个包各载入 1010 条模拟下载记录，对照匿名与登录、identity 与 gzip、无条件与 ETag 命中或失配共 12 组请求。状态码、关键响应头与响应体一致，已归一化时间、临时目录和监听端口，并分别核对各实例的 ETag。
 - `66e47ba` 在解包服务核对四条路由的认证拒绝、成功响应和 Fastify 匹配事件。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.28 --upgrade-from ../dist/anirss-next-2.0.27.fpk` 通过升级、重启和 Chrome 测试。另在两个包的独立临时目录各载入相同的 1010 条模拟下载记录，比较 60 组匿名及登录请求的状态码、关键响应头和 JSON，动态时间戳只核对类型，结果一致。
 - `a78066a` 在解包测试中通过 Fastify 事件确认直连健康检查 200、网关日志未初始化 401、创建账号后日志 200。Windows / Node 24.24.0 在 `web` 执行 `npm run build:next -- --version 2.0.27 --upgrade-from ../dist/anirss-next-2.0.26.fpk` 通过升级及 Chrome 回归。FPK 从 439898 增至 852241 字节，保留 2.0.26 供回滚。
-- 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。后续分别在 Ubuntu 临时容器（Next 2.0.45）和 fnOS 隔离解包服务（Next 2.0.53）验证了 Unix Socket。原 Dockerfile 构建、飞牛真机安装和长时间运行指标仍待验证。
+- 在 Docker 构建目录副本运行 Node，验证缺包时监听前失败、Windows 命名管道保留及剥离前缀、302 和无效编码 400。后续分别在 Ubuntu 临时容器（Next 2.0.45）和 fnOS 隔离解包服务（Next 2.0.53）验证了 Unix Socket。后续镜像构建与飞牛安装已验证，长时间性能指标不列入发布验收。
 
 - 已确认 2.0 目标为 Node 24、Fastify 5、TypeBox、esbuild 自包含打包，过渡期保留生成 JS。当前仅在 [试点目录](../server/pilot/api.ts) 使用独立的 Node20 模块解析配置，运行目标为 Node 24。正式版保留 Node 18 兼容性，Next 组装包和对应 CI 使用 Node 24。
 - [x] BE-001～007 · 从 `e0d9b4b` 开始。`3174fe3` 在[真实入口烟测](../dev/smoke.js)覆盖匿名健康检查、初始化前后及注销重启后的日志门禁、登录后的 HEAD 与尾斜杠。旧新实际发行包的 TCP 191/Unix 130、受控过期 10、旧→新/原目录回滚与性能实测均完成。2.0.97 飞牛 30 秒稳态 RSS +14.87 MiB，达到原拟议 +20 MiB 观察线。预热后 200 的 P95 下降 16.52%，304 的 P95 从 0.86 增至 0.98 ms（+13.95%），仍超 +10% 观察线，按用户决定暂停性能门槛，保留测量数据。详见后端迁移基线。
   - 2.0.97 · `31bd14f` 预编译并压缩打包空白，`9a8a617` 验证重复生成。飞牛 2.0.96 同日 90.11 MiB → 2.0.97 77.65 MiB，分别与各批旧版对照。FPK 相比 2.0.96 增加 6268 字节。
   - 阶段3性能可逆探索：原型的真实 Fastify 78/61 schema 预编译、完整包回归与确定性两次重建通过；飞牛3次30秒空闲中位旧61.18→候选81.80 MiB（+20.62，原Next91.00），压缩全FPK估算+96,413字节/+7.82%，仍未严格达+20，未入库或发布。保留原门限与实测，工程化取舍待决定，所有实验临时目录已清理。详见后端迁移基线。
-- [ ] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。Next 最新组装包已通过飞牛独立解包、真实Alpine镜像构建/重启及测试产物验收；正式 fnOS 同 ID 升级与重启已验证，用户已执行卸载与重装，桌面读取和应用账号临时文件读写通过，卸载隔离完整性和远端 CI 待验。
+- [x] BE-010～019 · `07c2a5c` 锁定构建依赖，`29e1625` 新增 `npm run test:bundle`。在仓库外临时目录启动独立 CommonJS 包，通过 TCP 验证身份、公共响应头、模拟认证与 230 条日志截取前 200 条。Next 最新组装包已通过飞牛独立解包、真实Alpine镜像构建/重启及测试产物验收；正式 fnOS 同 ID 升级与重启已验证，用户已执行卸载与重装，桌面读取和应用账号临时文件读写通过，远端 CI 已通过。剩余卸载隔离验证见 P0。
 - `4c60ae1` 在独立包中加载真实 Store 与 AuthManager，通过调整测试会话时间戳验证空闲及绝对过期，确认轮询不续期。`29ae029` 让 TCP 和 Windows 命名管道共用分发器，验证并发匿名与登录访问、网关前缀、编码斜杠及来源隔离。该测试由宿主模拟路径预处理，尚未验证 POSIX Unix Socket。
 - `5f8b43c`、`f047a64` 使用临时控制管道和独立 CLI 重置测试账号，验证重新登录前旧会话失效及新密码可登录。`5a8bdea` 验证独立正则 Worker 的替换、超时、并发限制及退出后名额复用。打包测试额外连续通过 3 次。CLI 和 Worker 仍单独配送。
 - Windows / Node 24.24.0 通过根目录 `npm run typecheck:server`、`npm run lint`、`npm test`、`npm run test:bundle`、`npm run test:deploy`（现有部署矩阵 4/4）、`npm run test:ui`（6/6）和 `web` 下的 `npm test`。Windows 跳过 POSIX 生命周期，未启动真实 Docker 容器或在飞牛真机安装。
@@ -365,6 +376,6 @@ b96f8de · 真实飞牛搜索 2.0.95 发现蜜柑4059组202仅有直属文字 HT
 
 阶段4独立 `gpt-6.2-astra` High 审查（`c812d48..b1ac9c7`）通过，无阻断问题：独立 Node 解析断言确认组202直属名称“生肉/不明字幕”、组99无名称保留 ID 兜底、组100仍优先原发布者链接名称；4个新增测试脚本 `node --check`、提交差异检查及2.0.96 FPK长度/SHA-256均通过。核对真实POSIX隔离、凭据/目录、真实站点和SSH浏览器中转以及实际镜像/重启/产物清理证据，未发现阻断性的运行时或数据隔离风险。真实站点脚本退出0只说明观察流程完成，不能代替 `complete:true` 和页面断言；本次久留美15/15、Odd Taxi两作品完整匹配及真实Chrome自动补全断言通过。阶段4隔离验收结项；正式fnOS生命周期、远端CI和性能门限仍未验收。
 
-阶段5正式版CI分流本地准备：历史 `eafdf24` 在本机与GitHub均未找到，基于 `origin/main`（`dde2db7`）重建独立本地分支 `codex/main-ci-scope`，提交 `e6facadcb3989340997352f145ce3f6a9454b52e`。仅变更 `.github/workflows/ci.yml`、`dev/ci_scope.py`、`dev/test_ci_scope.py`，保留正式版检查名称、原任务与发布流程、快速模式仅使用正式版已有脚本；6项分流单测及6项实际 Git 差异分流核验通过。阶段5独立初审发现范围选择失败会造成旧必需检查跳过及Node矩阵上下文丢失，正式版在同一分支补正 `d17c18d190d84a21e4160a729eace000b1cb4abb`：8项单测、6项CLI场景通过，保留六个原检查名称与矩阵，临时worktree清理。Next同类问题在后续 `8827c81` 同步修复。两分支本阶段联合定向独立 `gpt-6.2-astra` High 审查通过，无本地阻断问题；尚待用户授权推送/创建PR及正式远端Actions验收。未合并到 `main`，未推送或发布。
+阶段5正式版CI分流本地准备：历史 `eafdf24` 在本机与GitHub均未找到，基于 `origin/main`（`dde2db7`）重建独立本地分支 `codex/main-ci-scope`，提交 `e6facadcb3989340997352f145ce3f6a9454b52e`。仅变更 `.github/workflows/ci.yml`、`dev/ci_scope.py`、`dev/test_ci_scope.py`，保留正式版检查名称、原任务与发布流程、快速模式仅使用正式版已有脚本；6项分流单测及6项实际 Git 差异分流核验通过。阶段5独立初审发现范围选择失败会造成旧必需检查跳过及Node矩阵上下文丢失，正式版在同一分支补正 `d17c18d190d84a21e4160a729eace000b1cb4abb`：8项单测、6项CLI场景通过，保留六个原检查名称与矩阵，临时worktree清理。Next同类问题在后续 `8827c81` 同步修复。两分支本阶段联合定向独立 `gpt-6.2-astra` High 审查通过，无本地阻断问题；后续远端验收见 P2。
 
-阶段5 Next CI 范围安全修正 `8827c815d8c5c191b2ba020ae7b4cce370049f64`：7个依赖 scope 的作业均 `if: always()` 保留原检查及 Node20/24 矩阵上下文；范围未成功或相应输出缺失/非布尔值时第一步失败，所有8个分流输出均显式 true/false，未选作业只执行无操作提示，选中且前序步骤成功才 checkout/install/build/test。UI失败诊断保留 always，但要求范围成功、ui/quick输出有效且选中；原Next镜像/FPK、旧版FPK和UI产物名称、路径、保留期均不变。仅接受 GitHub 完整 SHA-1 基准，缺失/异常/无法diff均保守全量，增加 Git `--` 分隔。`python -X utf8 dev/test_ci_scope.py` 9项通过（隔离真Git 8种CLI场景、结构保护及异常基准回退）；本机PyYAML解析核对7个作业38个原步骤除 if 完全一致、原matrix和产物字段保持，160组范围结果/输出值真值模拟验证通过。`git diff --check` 通过，`release.yml` 不变。本次与正式版 `d17c18d` 联合定向独立 `gpt-6.2-astra` High 审查已经通过，无本地阻断问题。仅本地提交，未执行远端Actions、未验收GitHub实际必需检查上下文和Next远端产物上传，正式版PR尚未创建，仍待用户授权远端验收。
+阶段5 Next CI 范围安全修正 `8827c815d8c5c191b2ba020ae7b4cce370049f64`：7个依赖 scope 的作业均 `if: always()` 保留原检查及 Node20/24 矩阵上下文；范围未成功或相应输出缺失/非布尔值时第一步失败，所有8个分流输出均显式 true/false，未选作业只执行无操作提示，选中且前序步骤成功才 checkout/install/build/test。UI失败诊断保留 always，但要求范围成功、ui/quick输出有效且选中；原Next镜像/FPK、旧版FPK和UI产物名称、路径、保留期均不变。仅接受 GitHub 完整 SHA-1 基准，缺失/异常/无法diff均保守全量，增加 Git `--` 分隔。`python -X utf8 dev/test_ci_scope.py` 9项通过（隔离真Git 8种CLI场景、结构保护及异常基准回退）；本机PyYAML解析核对7个作业38个原步骤除 if 完全一致、原matrix和产物字段保持，160组范围结果/输出值真值模拟验证通过。`git diff --check` 通过，`release.yml` 不变。本次与正式版 `d17c18d` 联合定向独立 `gpt-6.2-astra` High 审查已经通过，无本地阻断问题。后续 PR 和远端产物核验见 P2。
