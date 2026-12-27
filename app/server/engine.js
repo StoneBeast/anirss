@@ -4,7 +4,7 @@ const store_1 = require('./store');
 const connectionTargets = require('./connection-targets');
 const { qbFingerprint, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = connectionTargets;
 const utilModule = require('./util');
-const { APP_NAME, APP_VERSION, uid, nowMs, httpError, badRequest, normalizeBaseUrl, validateFeedUrl, composeUrl, compileFilters, matchTitle, isMagnet, filenameFromUrl, looksLikeHtml, isHttpUrl, truncate, clampNumber, parseBool, todayStart, guessEpisode, ByteLruCache } = utilModule;
+const { BUNDLED_API, APP_VERSION, uid, nowMs, httpError, badRequest, normalizeBaseUrl, validateFeedUrl, composeUrl, compileFilters, matchTitle, isMagnet, filenameFromUrl, looksLikeHtml, isHttpUrl, truncate, clampNumber, parseBool, todayStart, guessEpisode, ByteLruCache } = utilModule;
 const rss_1 = require('./rss');
 const http_1 = require('./http');
 const outboundModule = require('./outbound');
@@ -301,7 +301,7 @@ class Engine {
     } catch (error) {
       const e = error;
       // 上游错误可能带有响应正文，Next 的公开元数据和日志只保留固定提示。
-      const failure = (APP_NAME === 'anirss-next' || process.env.ANIRSS_NEXT_DEV === '1') && (!e.status || e.status >= 500)
+      const failure = (BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1') && (!e.status || e.status >= 500)
         ? httpError(e.status || 500, '刷新番组信息失败，请稍后重试', e.status ? e.code : 'INTERNAL')
         : e;
       sub.meta.error = failure.message;

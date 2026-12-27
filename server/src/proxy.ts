@@ -6,7 +6,7 @@ import util = require('./util');
 
 const { httpError } = util;
 
-const next = String(util.APP_NAME) === 'anirss-next' || process.env.ANIRSS_NEXT_DEV === '1';
+const next = util.BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1';
 const scopes = ['rss', 'search', 'metadata', 'images', 'torrents', 'subtitles', 'updates'] as const;
 type Scope = typeof scopes[number];
 

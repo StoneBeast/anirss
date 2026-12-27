@@ -75,7 +75,7 @@ async function start() {
   await auth.initFromEnv();
   // 仅 Next 组装包配送 Fastify。缺包或初始化失败时在监听前退出。
   let handlers;
-  if (APP_NAME === 'anirss-next') {
+  if (utilModule.BUNDLED_API) {
     const context = {
       app: APP_NAME,
       version: APP_VERSION,

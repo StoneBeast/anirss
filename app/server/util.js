@@ -2,6 +2,8 @@
 'use strict';
 const crypto = require('crypto');
 const APP_NAME = 'anirss';
+// Enabled only in the staged runtime containing api.bundle.js.
+const BUNDLED_API = false;
 const APP_VERSION = '1.16.2';
 // 站点已内置（蜜柑计划 / 蜜柑计划(境外)），不再支持自定义。smoke / demo 等
 // 本地测试需要一个指向本机假 RSS 的站点，显式设置 ANIRSS_DEV_ALLOW_CUSTOM_BASES=1
@@ -332,6 +334,7 @@ class ByteLruCache {
 }
 module.exports = {
   APP_NAME,
+  BUNDLED_API,
   APP_VERSION,
   UA,
   ALLOW_CUSTOM_BASES,

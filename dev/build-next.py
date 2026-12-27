@@ -54,7 +54,7 @@ def verify_server(source, unpacked):
             raise ValueError(f"Wrong server file in FPK: {name}")
 
 
-def stage(root, package_version):
+def stage_runtime(root):
     for name in ("LICENSE", "ICON.PNG", "ICON_256.PNG", "manifest"):
         shutil.copyfile(ROOT / name, root / name)
     for name in ("config", "cmd", "wizard", "app/ui"):
@@ -70,6 +70,11 @@ def stage(root, package_version):
         shutil.copyfile(file, runtime / file.name)
     with (root / "app/server/THIRD-PARTY.txt").open("ab") as notices:
         notices.write((ROOT / "dev/libarchive-notices.txt").read_bytes())
+    patch(root / "app/server/util.js", "const BUNDLED_API = false;", "const BUNDLED_API = true;")
+
+
+def stage(root, package_version):
+    stage_runtime(root)
     for key, value in {
         "appname": APP, "display_name": TITLE, "version": package_version,
         "desktop_applaunchname": APP + ".main", "service_port": PORT,
