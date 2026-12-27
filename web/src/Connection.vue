@@ -6,7 +6,7 @@ import PathForm from './PathForm.vue'
 import ProxySettings from './ProxySettings.vue'
 import SecuritySettings from './SecuritySettings.vue'
 import DataLogsCard from './DataLogsCard.vue'
-import { useSession, type QbInput, type Snapshot } from './session'
+import { useSession, type QbInput, type QbTestView, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()
 const session = useSession()
@@ -38,7 +38,7 @@ const status = computed(() => {
   if (!showStatus.value || !live) return ''
   return live.ok ? '已连接 ' + live.version : '无法连接 · ' + live.error
 })
-const lastTest = ref<{ ok: boolean; version?: string; webapi?: string; defaultSavePath?: string; error?: string; at?: number } | null>(
+const lastTest = ref<QbTestView | null>(
   props.data.qb.lastTest ?? null
 )
 watch(message, value => {

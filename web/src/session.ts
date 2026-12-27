@@ -5,27 +5,26 @@ import { ref, watch } from 'vue'
 
 // 只取成功 JSON 正文，保留页面独有的匿名、加载和错误状态。
 type Success<T extends { responses: object }> = T['responses'][keyof T['responses'] & (200 | 201 | 202)]
-type Json<T extends { responses: object }> = Success<T> extends { content: { 'application/json': infer Body } } ? Body : never
+type Json<T extends { responses: object }> = T extends T
+  ? Success<T> extends { content: { 'application/json': infer Body } } ? Body : never
+  : never
 // 对互斥响应分支，允许页面直接读取不存在的属性（其类型为 undefined）。
 type UnionKeys<T> = T extends T ? keyof T : never
 type WithAbsentKeys<T, Keys extends PropertyKey = UnionKeys<T>> = T extends T
   ? T & Partial<Record<Exclude<Keys, keyof T>, never>>
   : never
+type StateResponse = Json<paths['/api/state']['get']>
+type PublicSub = StateResponse['subs'][number]
+type PublicExtra = StateResponse['extras'][number]
+type ExtrasStatus = Json<paths['/api/extras/status']['post']>
+type ExtrasStatusResponse = Omit<ExtrasStatus, 'extras'> & { extras: ExtraItem[] }
+type PublicDownload = StateResponse['downloads'][number]
 type AuthStatus = Json<paths['/api/auth/status']['get']>
 export type AuthSecurity = Json<paths['/api/auth/security']['get']>['security']
-export interface Auth {
-  initialized: boolean
-  authenticated: boolean
-  username?: string
-  sessionType?: string
-  csrfToken?: string
-  corrupt?: boolean
-  error?: string
-  bypassEligible?: boolean
-  bypassPaused?: boolean
-  currentClientIp?: string
-  security?: AuthSecurity
-}
+// 认证视图还允许登录失效等由客户端构造的中间状态。
+type AuthFields = WithAbsentKeys<AuthStatus>
+export type Auth = Pick<AuthFields, 'initialized' | 'authenticated'> &
+  Partial<Omit<AuthFields, 'initialized' | 'authenticated'>>
 export interface RecoveryModalState {
   prompted?: boolean
   skipPassword?: boolean
@@ -41,7 +40,7 @@ export class ApiError extends Error {
     this.status = status
   }
 }
-export interface Site { id: string; name: string; url: string; note?: string }
+export type Site = Pick<StateResponse['bases'][number], 'id' | 'name' | 'url'> & Partial<Pick<StateResponse['bases'][number], 'note'>>
 export interface SubInput {
   baseId: string
   path: string
@@ -54,49 +53,30 @@ export interface SubInput {
   enabled: boolean
 }
 export type SubPreset = Pick<SubInput, 'name' | 'baseId' | 'path'>
-interface QbConfig {
-  baseUrl: string
-  username: string
-  skipTlsVerify: boolean
-  hasPassword: boolean
-  verifiedAt?: number
-  lastTest?: { ok: boolean; version?: string; webapi?: string; defaultSavePath?: string; error?: string; at?: number } | null
+// 历史 qB 快照可为对象、数组或 null。已知字段仍使用生成契约；页面沿用
+// 旧快照的可选显示字段，不把任意历史扩展字段声明成后端强制序列化字段。
+type QbTestSuccess = Json<paths['/api/qb/test']['post']>
+export type QbTestView = Partial<Pick<QbTestSuccess, 'version' | 'webapi' | 'defaultSavePath'>> & {
+  ok: boolean
+  error?: string
+  at?: number
 }
+type QbConfig = Omit<StateResponse['qb'], 'lastTest'> & { lastTest: QbTestView | null }
+type SavedQb = Json<paths['/api/qb/config']['put']>
+type SaveQbResponse = Omit<SavedQb, 'qb'> & { qb: Omit<SavedQb['qb'], 'lastTest'> & Pick<QbConfig, 'lastTest'> }
 export type QbInput = Omit<QbConfig, 'hasPassword' | 'verifiedAt' | 'lastTest'> & { password: string; clearPassword: boolean }
 export const proxyScopes = {
   rss: 'RSS 订阅', search: '番剧搜索', metadata: '番剧信息', images: '图片资源',
   torrents: '种子下载', subtitles: '字幕下载', updates: '软件更新'
 } as const
 export type ProxyScope = keyof typeof proxyScopes
-interface ProxyConfig {
-  scopes?: ProxyScope[]
-  enabled: boolean
-  type: 'http' | 'https' | 'socks5'
-  host: string
-  port: number
-  username: string
-  hasPassword: boolean
-  noProxy: string
-  skipTlsVerify: boolean
-  configured?: boolean
-  label?: string
-}
+type ProxyConfig = StateResponse['proxy']
 export type ProxyInput = Omit<ProxyConfig, 'hasPassword' | 'configured' | 'label'> & { password: string; clearPassword: boolean }
 export interface LogEntry { at: number; level: string; msg: string }
 type Release = Json<paths['/api/updates/check']['post']>
 export type UpdateResult = Partial<Release> & { error?: string }
-export interface HardlinkConfig {
-  mode: 'season' | 'mirror'
-  videoExts: string
-  subExts: string
-  excludeDirs: string
-  excludeTags: string
-  includeFonts: boolean
-  stripRoot: boolean
-  renamePattern: string
-  defaultDest: string
-}
-export interface ExtraSubFile { name: string; label?: string; size: number; at: number }
+export type HardlinkConfig = StateResponse['hardlink']
+export type ExtraSubFile = PublicExtra['subs'][number]
 export interface ExtraQbInfo {
   state?: string
   progress?: number
@@ -107,17 +87,13 @@ export interface ExtraQbInfo {
   savePath?: string
   name?: string
 }
-export interface ExtraHardlink {
-  dest: string
+// 旧补番扩展字段由 Store 原样返回，兼容视图只为这些未建模字段保留原有类型。
+type PublicExtraHardlink = NonNullable<PublicExtra['hardlink']>
+export type ExtraHardlink = Pick<PublicExtraHardlink,
+  'dest' | 'destResolved' | 'enabled' | 'done' | 'rename' | 'offset' | 'subOffset'> & {
   layout: string
-  destResolved: string
   lastDest: string
   season: number
-  enabled: boolean
-  rename: boolean
-  offset: number
-  subOffset: number | null
-  done: boolean
   at: number
   files: number
   videos: number
@@ -131,26 +107,15 @@ export interface ExtraHardlink {
   attempts: number
   retryAt: number
 }
-export interface ExtraItem {
-  id: string
-  name: string
-  source: 'magnet' | 'file'
+export type ExtraItem = Pick<PublicExtra, 'id' | 'name' | 'source' | 'ok'> &
+  Partial<Pick<PublicExtra, 'libraryId' | 'seriesName' | 'paused' | 'error' | 'subs' | 'episode' | 'episodeLabel' | 'episodeKind'>> & {
   magnet?: string
   hash?: string
   fileName?: string
   savePath?: string
-  libraryId?: string
-  seriesName?: string
   category?: string
   tags?: string
-  paused?: boolean
-  ok: boolean
-  error?: string
   createdAt: number
-  subs?: ExtraSubFile[]
-  episode?: number | null
-  episodeLabel?: string
-  episodeKind?: string
   qb?: ExtraQbInfo | null
   hardlink?: ExtraHardlink | null
 }
@@ -160,37 +125,32 @@ type ExtraPreviewResponse = Json<paths['/api/extras/preview-paths']['post']>
 export type ExtraPreviewEntry = WithAbsentKeys<ExtraPreviewResponse['entries'][number]>
 type ResolvedLibrary = Json<paths['/api/media-library/resolve']['post']>
 export type LibraryResolution = Omit<ResolvedLibrary, 'import'> & { import: WithAbsentKeys<ResolvedLibrary['import']> }
-export interface Snapshot {
-  app: { name: string; version: string; startedAt?: number; serverTime?: number; dataDir?: string; revision?: number }
+// 快照使用真实生成契约。对未明确建模的历史记录名、路径与时间等，
+// 保留现有兼容视图；它们不属于新增的严格响应字段。
+type SubView = Pick<PublicSub,
+  'id' | 'include' | 'exclude' | 'intervalMin' | 'maxPerCheck' | 'enabled' | 'checking' |
+  'queued' | 'needsSeed' | 'seenCount' | 'savePath' | 'seriesName' | 'librarySeason' | 'libraryId' | 'category' | 'tags'> &
+  Pick<SubInput, 'baseId' | 'path' | 'name' | 'url'> & {
+  nextCheckAt?: number
+  totalDownloads: number
+  lastCheck?: { ok: boolean; at: number; error?: string; newCount?: number; downloaded?: number } | null
+  meta?: Partial<Pick<PublicSub['meta'], 'title' | 'hasCover' | 'airWeekday' | 'fetchedAt' | 'homeUrl' | 'bgmUrl'>> & {
+    episodes?: PublicSub['meta']['episodes'] | number
+  }
+}
+type DownloadView = Pick<PublicDownload, 'id' | 'status'> & Partial<Pick<PublicDownload, 'episodeLabel' | 'dedupe'>> & {
+  title: string; createdAt: number; savePath?: string; subName?: string; mode?: string; error?: string
+}
+export type Snapshot = Pick<StateResponse, 'app' | 'stats'> & {
   proxy: ProxyConfig
   qb: QbConfig
   hardlink?: HardlinkConfig
   bases: Site[]
   paths: LibraryPath[]
-  stats: { subs: number; enabled: number; downloadsToday: number; downloadsTotal: number; due: number; failed: number; pending: number }
   extras: ExtraItem[]
-  subs: (SubInput & {
-    id: string
-    nextCheckAt?: number
-    totalDownloads: number
-    lastCheck?: { ok: boolean; at: number; error?: string; newCount?: number; downloaded?: number } | null
-    checking: boolean
-    queued: boolean
-    needsSeed: boolean
-    seenCount: number
-    savePath: string
-    seriesName: string
-    librarySeason: number
-    libraryId: string
-    category: string
-    tags: string
-    meta?: { title?: string; hasCover?: boolean; airWeekday?: string; episodes?: string | number; fetchedAt?: number; homeUrl?: string; bgmUrl?: string }
-  })[]
-  downloads: {
-    id: string; title: string; createdAt: number; status: string; episodeLabel?: string; savePath?: string
-    subName?: string; mode?: string; error?: string; dedupe?: boolean
-  }[]
-  logs: LogEntry[]
+  subs: SubView[]
+  downloads: DownloadView[]
+  logs: StateResponse['logs']
 }
 
 export const useSession = defineStore('session', () => {
@@ -467,7 +427,7 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const { sub } = await request<{ sub: Snapshot['subs'][number] }>('subs/' + encodeURIComponent(id) + '/meta', {})
+      const { sub } = await request<Omit<Json<paths['/api/subs/{id}/meta']['post']>, 'sub'> & { sub: SubView }>('subs/' + encodeURIComponent(id) + '/meta', {})
       const index = snapshot.subs.findIndex(item => item.id === id)
       if (index >= 0) snapshot.subs[index] = sub
     } catch (e) {
@@ -489,10 +449,10 @@ export const useSession = defineStore('session', () => {
       const unchanged = original && original.baseId === baseId &&
         (baseId ? original.path === path : original.url === url)
       const payload = unchanged ? settings : { ...settings, ...source }
-      const result = original
-        ? await request<{ warning?: string }>('subs/' + encodeURIComponent(original.id),
+      const result: WithAbsentKeys<Json<paths['/api/subs/{id}']['put']> | Json<paths['/api/subs']['post']>> = original
+        ? await request<Json<paths['/api/subs/{id}']['put']>>('subs/' + encodeURIComponent(original.id),
           payload, 'PUT')
-        : await request<{ warning?: string }>('subs', payload)
+        : await request<Json<paths['/api/subs']['post']>>('subs', payload)
       try {
         data.value = await request<Snapshot>('state')
         error.value = result.warning || ''
@@ -619,10 +579,10 @@ export const useSession = defineStore('session', () => {
     busy.value = true
     error.value = ''
     try {
-      const response = await request<{ ok: boolean; record: { error?: string } }>(
+      const response = await request<Json<paths['/api/downloads/{id}/retry' | '/api/downloads/{id}/allow-redownload']['post']>>(
         'downloads/' + encodeURIComponent(id) + '/' + action, {})
       data.value = await request<Snapshot>('state')
-      if (!response.ok) throw new Error(response.record.error || '重试失败')
+      if (!response.ok) throw new Error(typeof response.record.error === 'string' && response.record.error || '重试失败')
       return action === 'retry' ? '已重新提交到 qBittorrent' : '已允许重新下载该条目（下次检查会重新提交）'
     } catch (e) {
       error.value = e instanceof Error ? e.message : '操作失败'
@@ -652,7 +612,7 @@ export const useSession = defineStore('session', () => {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const { qb } = await request<{ qb: QbConfig & { passwordCleared: boolean } }>('qb/config', input, 'PUT')
+      const { qb } = await request<SaveQbResponse>('qb/config', input, 'PUT')
       clearQbLive()
       data.value.qb = qb
       return qb
@@ -712,12 +672,12 @@ export const useSession = defineStore('session', () => {
     return request<Omit<ExtraPreviewResponse, 'entries'> & { entries: ExtraPreviewEntry[] }>('extras/preview-paths', body, 'POST', signal)
   }
   function submitExtraItem(isFile: boolean, body: object) {
-    return request<{ ok: boolean; extra: ExtraItem }>(isFile ? 'extras/upload' : 'extras', body)
+    return request<Json<paths['/api/extras' | '/api/extras/upload']['post']>>(isFile ? 'extras/upload' : 'extras', body)
   }
   async function refreshExtrasStatus() {
     if (!data.value) return { ok: false, error: '未就绪' }
     const epoch = authEpoch.value
-    const result = await request<{ ok: boolean; error?: string; extras?: ExtraItem[] }>('extras/status', {})
+    const result = await request<ExtrasStatusResponse>('extras/status', {})
     if (epoch === authEpoch.value && data.value && Array.isArray(result.extras)) {
       data.value.extras = result.extras
     }
@@ -744,7 +704,7 @@ export const useSession = defineStore('session', () => {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const { hardlink } = await request<{ ok: boolean; hardlink: HardlinkConfig }>('hardlink', payload, 'PUT')
+      const { hardlink } = await request<Json<paths['/api/hardlink']['put']>>('hardlink', payload, 'PUT')
       data.value.hardlink = hardlink
       return hardlink
     } finally {
@@ -765,7 +725,7 @@ export const useSession = defineStore('session', () => {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const res = await request<{ ok: boolean; result: { ok?: boolean; linked?: number; existed?: number; conflicts?: number; note?: string; error?: string } }>(
+      const res = await request<Json<paths['/api/extras/{id}/hardlink']['post']>>(
         'extras/' + encodeURIComponent(id) + '/hardlink', {})
       data.value = await request<Snapshot>('state')
       return res.result
@@ -794,7 +754,7 @@ export const useSession = defineStore('session', () => {
     if (!data.value || busy.value) throw new Error('请稍后重试')
     busy.value = true
     try {
-      const { proxy } = await request<{ proxy: ProxyConfig & { passwordCleared: boolean } }>('proxy', input, 'PUT')
+      const { proxy } = await request<Json<paths['/api/proxy']['put']>>('proxy', input, 'PUT')
       data.value.proxy = proxy
       return proxy
     } finally {
@@ -807,7 +767,7 @@ export const useSession = defineStore('session', () => {
     }, 'POST', signal)
   }
   function fetchLogs() {
-    return request<{ logs: LogEntry[] }>('logs')
+    return request<Json<paths['/api/logs']['get']>>('logs')
   }
   async function importConfig(payload: unknown) {
     if (!data.value || busy.value) throw new Error('请稍后重试')
@@ -883,7 +843,8 @@ export type MediaToolReport =
   | WithoutToken<Json<paths['/api/media-library/subtitles/apply' | '/api/media-library/rename/apply']['post']>>
 export type MediaToolRow = MediaToolReport['rows'][number]
 export type PathInput = { name: string; root: string; layout: string }
-export type LibraryPath = Partial<PathInput> & { id: string; name: string; path?: string; isDefault?: boolean }
+type PublicPath = StateResponse['paths'][number]
+export type LibraryPath = Pick<PublicPath, 'id' | 'name'> & Partial<Pick<PublicPath, 'root' | 'layout' | 'path' | 'isDefault'>>
 export type SearchResponse = Json<paths['/api/search']['get']>
 export type SearchShow = SearchResponse['results'][number]
 export type SearchSubgroup = SearchShow['subgroups'][number]

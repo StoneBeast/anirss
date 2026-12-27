@@ -13,11 +13,18 @@ const pendingPayload = ref<unknown>()
 const importMessage = ref('')
 const importError = ref('')
 const importDialogError = ref('')
-const fetchedLogs = ref<LogEntry[]>()
+const fetchedLogs = ref<Snapshot['logs']>()
 const loadingLogs = ref(false)
 const logsError = ref('')
 
-const logs = computed(() => (fetchedLogs.value ?? props.data.logs ?? []).slice(0, 80))
+// 旧 Store 的日志可能含非标准条目。只在显示层筛出可渲染的记录，原始响应保持不变。
+function isLogEntry(value: unknown): value is LogEntry {
+  return typeof value === 'object' && value !== null &&
+    'at' in value && typeof value.at === 'number' &&
+    'level' in value && typeof value.level === 'string' &&
+    'msg' in value && typeof value.msg === 'string'
+}
+const logs = computed(() => (fetchedLogs.value ?? props.data.logs ?? []).slice(0, 80).filter(isLogEntry))
 
 const clockFmt = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 function fmtClock(ts: number) {

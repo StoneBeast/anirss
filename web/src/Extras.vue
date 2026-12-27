@@ -147,7 +147,7 @@ async function linkNow(x: ExtraItem) {
     if (res.linked) bits.push(`新建 ${res.linked} 个`)
     if (res.existed) bits.push(`${res.existed} 个已存在`)
     if (res.conflicts) bits.push(`${res.conflicts} 个被占用`)
-    const text = bits.length ? `硬链接完成：${bits.join('，')}` : (res.note || res.error || '硬链接完成')
+    const text = bits.length ? `硬链接完成：${bits.join('，')}` : ((typeof res.note === 'string' && res.note) || res.error || '硬链接完成')
     if (res.ok === false) statusError.value = text
     else statusMessage.value = text
   } catch (e) {

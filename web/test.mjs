@@ -2012,6 +2012,13 @@ try {
   expect(logText.includes(qbSecret)).toBeFalsy()
   expect(logText.includes(proxySecret)).toBeFalsy()
   expect(logText.includes(password)).toBeFalsy()
+  // 旧日志原样保留在 API 中，非标准条目不能让 Next 日志视图渲染失败。
+  await page.route(api + 'logs', route => route.fulfill({ json: {
+    logs: [null, 'legacy log', { at: Date.now(), level: 'info', msg: '有效历史日志' }]
+  } }), { times: 1 })
+  await button('刷新日志').click()
+  await expect(page.locator('.log-list')).toContainText('有效历史日志')
+  await expect(page.locator('.log-row')).toHaveCount(1)
   await page.getByRole('link', { name: '站点与媒体库', exact: true }).click()
   await expect(page.locator('.preset-list').first()).toContainText('导入测试库')
   await page.getByRole('navigation').getByRole('link', { name: '总览' }).click()
