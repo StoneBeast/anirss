@@ -58,16 +58,47 @@ const paths = Type.Object({
   ])),
 });
 
+export const hardlinkConfig = Type.Object({
+  mode: Type.String(), videoExts: Type.String(), subExts: Type.String(), excludeDirs: Type.String(),
+  excludeTags: Type.String(), includeFonts: Type.Boolean(), stripRoot: Type.Boolean(),
+  renamePattern: Type.String(), defaultDest: Type.String(),
+});
+const hardlinkSaved = Type.Object({ ok: Type.Literal(true), hardlink: hardlinkConfig });
+const probe = Type.Object({
+  ok: Type.Literal(true),
+  probe: Type.Object({
+    path: Type.String(), exists: Type.Boolean(), nearest: Type.String(), writable: Type.Boolean(), message: Type.String(),
+    mode: Type.Optional(Type.String()), owner: Type.Optional(Type.String()), ownAcl: Type.Optional(Type.Boolean()),
+    euid: Type.Optional(Type.Integer()), egid: Type.Optional(Type.Integer()),
+  }),
+});
+const linkSummary = Type.Object({
+  ok: Type.Boolean(), linked: Type.Integer(), copied: Type.Integer(), existed: Type.Integer(),
+  conflicts: Type.Integer(), subs: Type.Integer(), error: Type.String(),
+});
+const linkReport = Type.Object({
+  ok: Type.Boolean(), extra: publicExtra,
+  result: Type.Object({
+    ...linkSummary.properties, files: Type.Integer(), videos: Type.Integer(), missing: Type.Integer(),
+    failed: Type.Integer(), bytes: Type.Number(), samples: Type.Array(Type.String()),
+  }, { additionalProperties: true }),
+});
+const subtitlesSaved = Type.Object({
+  ok: Type.Literal(true), added: Type.Array(Type.Object({ name: Type.String(), size: Type.Number() })),
+  skipped: Type.Array(Type.Object({ name: Type.String(), reason: Type.String() })),
+  link: Type.Union([linkSummary, Type.Null()]),
+});
+
 export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
-  routes.get<{ Querystring: ParsedUrlQuery }>('/api/hardlink/probe', async ({ query }) =>
+  routes.get<{ Querystring: ParsedUrlQuery }>('/api/hardlink/probe', { schema: { response: { 200: probe } } }, async ({ query }) =>
     ({ ok: true, probe: context.probeHardlinkPath(query.path) }));
   routes.get('/api/extras', { schema: { response: { 200: extraList } } }, async () => ({ extras: context.readExtras() }));
   routes.register(async (json) => {
     json.removeAllContentTypeParsers();
     json.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readJson(payload));
-    json.put<{ Body: Body }>('/api/hardlink', async ({ body }) =>
+    json.put<{ Body: Body }>('/api/hardlink', { schema: { response: { 200: hardlinkSaved } } }, async ({ body }) =>
       ({ ok: true, hardlink: context.saveHardlink(body ?? {}) }));
-    json.post<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/subs/fetch', async ({ params, body }) =>
+    json.post<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/subs/fetch', { schema: { response: { 200: subtitlesSaved } } }, async ({ params, body }) =>
       context.fetchSubtitles(params.id, body ?? {}));
     json.put<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/hardlink', { schema: { response: { 200: savedExtra } } }, async ({ params, body }) =>
       ({ ok: true, extra: context.updateExtraHardlink(params.id, body ?? {}) }));
@@ -89,7 +120,7 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
   routes.register(async (subtitles) => {
     subtitles.removeAllContentTypeParsers();
     subtitles.addContentTypeParser('*', async (_request: FastifyRequest, payload: Readable) => context.readSubtitleJson(payload));
-    subtitles.post<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/subs/upload', async ({ params, body }) =>
+    subtitles.post<{ Params: ExtraParams; Body: Body }>('/api/extras/:id/subs/upload', { schema: { response: { 200: subtitlesSaved } } }, async ({ params, body }) =>
       context.uploadSubtitles(params.id, body ?? {}));
   });
   routes.register(async (withoutBody) => {
@@ -97,7 +128,7 @@ export function registerExtras(routes: FastifyInstance, context: ExtraQueries) {
     withoutBody.removeAllContentTypeParsers();
     withoutBody.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
     withoutBody.post('/api/extras/status', { schema: { response: { 200: refresh } } }, async () => context.refreshExtras());
-    withoutBody.post<{ Params: ExtraParams }>('/api/extras/:id/hardlink', async ({ params }) =>
+    withoutBody.post<{ Params: ExtraParams }>('/api/extras/:id/hardlink', { schema: { response: { 200: linkReport } } }, async ({ params }) =>
       context.linkExtra(params.id));
     withoutBody.delete<{ Params: ExtraParams; Querystring: ParsedUrlQuery }>('/api/extras/:id/subs',
       { schema: removeSubtitlesResponse },

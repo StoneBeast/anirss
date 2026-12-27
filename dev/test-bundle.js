@@ -390,7 +390,9 @@ async function verifyListeners(context, headers, csrfToken, password) {
   const extraDeletes = [];
   const linkActions = [];
   const subtitleActions = [];
-  const subtitleResult = { ok: true, added: [{ name: '01.ass' }], skipped: [], link: null };
+  const summary = { ok: false, linked: 0, copied: 1, existed: 0, conflicts: 1, subs: 1, error: 'conflict' };
+  const linkReport = { ...summary, files: 2, videos: 1, missing: 0, failed: 0, bytes: 5, samples: ['a'], subOffset: null };
+  const subtitleResult = { ok: true, added: [{ name: '01.ass', size: 5 }], skipped: [{ name: 'a', reason: 'duplicate' }], link: null };
   const pictures = [];
   const imageData = { buffer: Buffer.from([0, 255, 128, 10]), contentType: 'image/webp' };
   const retried = [];
@@ -497,7 +499,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     updateExtraHardlink(id, body) { linkActions.push({ id, body }); return sampleExtra(id); },
     readSubtitleJson(stream) { return this.readJson(stream, 64 * 1024 * 1024); },
     async uploadSubtitles(id, body) { subtitleActions.push(['upload', id, body]); return subtitleResult; },
-    async fetchSubtitles(id, body) { subtitleActions.push(['fetch', id, body]); return subtitleResult; },
+    async fetchSubtitles(id, body) { subtitleActions.push(['fetch', id, body]); return { ...subtitleResult, link: summary }; },
     removeSubtitles(id, options) {
       if (id === 'missing') throw Object.assign(new Error('补番记录不存在'), { status: 404, code: 'EXTRA_NOT_FOUND' });
       subtitleActions.push(['delete', id, options]);
@@ -506,7 +508,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     async linkExtra(id) {
       linkActions.push({ id });
       if (id === 'busy') throw Object.assign(new Error('正在入库'), { status: 409, code: 'HARDLINK_BUSY' });
-      return { ok: false, result: { conflicts: 1 }, extra: { id } };
+      return { ok: false, result: linkReport, extra: sampleExtra(id) };
     },
     findPath(id) { return { id, name: 'Test', root: '/demo', layout: '', isDefault: false }; },
     updatePath(item) { ids.push(item.id); return item; },
@@ -639,7 +641,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     assert.deepStrictEqual(await edited.json(), { ok: true, extra: sampleExtra(linkId) });
     const linkConflict = await link(encodeURIComponent(linkId), 'POST', '{');
     assert.strictEqual(linkConflict.status, 200);
-    assert.deepStrictEqual(await linkConflict.json(), { ok: false, result: { conflicts: 1 }, extra: { id: linkId } });
+    assert.deepStrictEqual(await linkConflict.json(), { ok: false, result: linkReport, extra: sampleExtra(linkId) });
     assert.deepStrictEqual(linkActions, [{ id: linkId, body: settings }, { id: linkId }]);
     const linkBusy = await link('busy', 'POST', '');
     assert.strictEqual(linkBusy.status, 409);
@@ -655,7 +657,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
       const before = subtitleActions.length;
       assert.strictEqual((await post('{')).status, 400);
       assert.strictEqual(subtitleActions.length, before);
-      assert.deepStrictEqual(await (await post(JSON.stringify(input))).json(), subtitleResult);
+      assert.deepStrictEqual(await (await post(JSON.stringify(input))).json(), action === 'fetch' ? { ...subtitleResult, link: summary } : subtitleResult);
       assert.deepStrictEqual(subtitleActions.at(-1), [action, linkId, input]);
     }
     for (const [query, name, all] of [
@@ -1277,7 +1279,7 @@ async function verifySessions() {
       return { root: '/demo', import: { error: '缺少季号' } };
     },
     readExtras() { extraReads++; return extras; },
-    probeHardlinkPath(target) { probes.push(target); return { path: target, writable: false }; },
+    probeHardlinkPath(target) { probes.push(target); return { path: target, writable: false, exists: false, nearest: '', message: 'missing' }; },
     saveHardlink(body) { hardlinkSaves.push(body); return body; },
     readTorrentJson(stream) { return this.readJson(stream, 12 * 1024 * 1024); },
     async addMagnet(body) { magnets.push(body); return extras[0]; },
@@ -1423,11 +1425,11 @@ async function verifySessions() {
     assert.strictEqual((await fetch(probeUrl)).status, 401);
     assert.deepStrictEqual(probes, []);
     assert.deepStrictEqual(await (await fetch(probeUrl, { headers })).json(), {
-      ok: true, probe: { path: '/a+b c#d', writable: false },
+      ok: true, probe: { path: '/a+b c#d', writable: false, exists: false, nearest: '', message: 'missing' },
     });
     assert.deepStrictEqual(probes, ['/a+b c#d']);
     const saveLink = await verifyWriteAccess(base, headers, record.csrfToken, hardlinkSaves, '/api/hardlink');
-    const linkInput = { mode: 'mirror', stripRoot: false };
+    const linkInput = { ...store.data.hardlink, mode: 'mirror', stripRoot: false };
     assert.deepStrictEqual(await (await saveLink(linkInput)).json(), { ok: true, hardlink: linkInput });
     assert.deepStrictEqual(hardlinkSaves, [linkInput]);
     assert.strictEqual((await fetch(extraUrl)).status, 401);
