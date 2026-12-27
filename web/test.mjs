@@ -1,3 +1,4 @@
+import { testServer, waitForServer } from './test-server.mjs'
 import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { spawn } from 'node:child_process'
@@ -160,10 +161,11 @@ const rss = createServer(async (_req, res) => {
 rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
 const packaged = process.env.NEXT_PACKAGED_SERVER
+const { port, origin, env } = await testServer()
 const backend = spawn(process.execPath, packaged
   ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
   : ['../app/server/index.js'], {
-  env: { ...process.env, ANIRSS_NEXT_DEV: packaged ? '' : '1', ANIRSS_HOST:'127.0.0.1', ANIRSS_PORT:'18778', ANIRSS_DATA:dir,
+  env: { ...env, ANIRSS_NEXT_DEV: packaged ? '' : '1', ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
   stdio: packaged ? ['ignore','pipe','inherit','ipc'] : ['ignore','pipe','inherit']
 })
@@ -171,21 +173,12 @@ const handled = []
 backend.on('message', message => handled.push(message))
 let server, browser, page
 try {
-  await new Promise((resolve,reject) => {
-    const timeout = setTimeout(() => reject(Error('Server timeout')), 10000)
-    backend.stdout.on('data', chunk => {
-      if (chunk.toString().includes('listening on http://127.0.0.1:18778')) {
-        clearTimeout(timeout)
-        resolve()
-      }
-    })
-    backend.once('exit', () => { clearTimeout(timeout); reject(Error('Server exited')) })
-  })
-  if (!packaged) server = await preview({preview:{proxy:{'/api/':{target:'http://127.0.0.1:18778'}}}})
+  await waitForServer(backend, origin)
+  if (!packaged) server = await preview({ preview: { port: 0, strictPort: false, proxy: { '/api/': { target: origin } } } })
   browser = await chromium.launch({channel:'chrome'})
   page = await browser.newPage({colorScheme:'light'})
   page.setDefaultTimeout(5000)
-  const root = 'http://127.0.0.1:18778/'
+  const root = origin + '/'
   const baseUrl = packaged ? root + 'app/anirss-next/' : server.resolvedUrls.local[0]
   async function checkFileAlignment(selector) {
     const field = page.locator(selector)
@@ -209,7 +202,7 @@ try {
   if (packaged) {
     const health = await page.request.get(root + 'api/health')
     expect(health.status()).toBe(200)
-    expect(await health.json()).toMatchObject({ ok:true, app:'anirss-next', version:'2.0.0', port:18778 })
+    expect(await health.json()).toMatchObject({ ok:true, app:'anirss-next', version:'2.0.0', port })
     const denied = await page.request.get(baseUrl + 'api/logs')
     expect(denied.status()).toBe(401)
     expect((await denied.json()).code).toBe('AUTH_SETUP_REQUIRED')

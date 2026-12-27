@@ -1,3 +1,4 @@
+import { testServer, waitForServer } from './test-server.mjs'
 // 仅运行可信的本地服务。跨版本演练用数据副本，回滚时重新打开原目录。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -20,29 +21,18 @@ const rss = createServer((_, res) => {
   res.setHeader('Content-Type', 'application/rss+xml')
   res.end('<rss version="2.0"><channel><title>Upgrade</title><item><guid>one</guid><title>Episode 01</title></item></channel></rss>')
 })
-const host = '127.0.0.1'
-const origin = 'http://' + host + ':18778'
+const { host, origin, env } = await testServer()
 const credentials = { username: 'upgrade-admin', password: randomUUID() + 'Aa1!' }
 const client = await request.newContext({ baseURL: origin + (rollback ? '/api/' : '/app/anirss-next/api/'), extraHTTPHeaders: { Origin: origin } })
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_)/i.test(key)))
-Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_HOST: host, ANIRSS_PORT: '18778', ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
+Object.assign(env, { ANIRSS_DATA: dir, ANIRSS_DEV_ALLOW_LOCAL_FETCH: '1' })
 
 async function run(server, check) {
   const child = spawn(process.execPath, [server], { env, stdio: ['ignore', 'pipe', 'inherit'] })
   const closed = once(child, 'close')
-  let timer
   try {
-    await new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('升级测试服务启动超时')), 10000)
-      child.once('error', reject)
-      child.once('exit', () => reject(new Error('升级测试服务提前退出')))
-      child.stdout.on('data', chunk => {
-        if (chunk.toString().includes('listening on ' + origin)) resolve()
-      })
-    })
+    await waitForServer(child, origin)
     await check()
   } finally {
-    clearTimeout(timer)
     child.kill()
     await closed
   }
