@@ -1,5 +1,5 @@
 // 由 npm run generate:api 生成，请勿手改。
-// OpenAPI SHA-256: 8c408160445c3f48c0543d9e6a54011453b7d01a1c7e20ce98ba3f186742b862
+// OpenAPI SHA-256: 4f1bf5b15b4a712e5c7431e60182dfdf368621adf094fc66169e7ac5bcd1b795
 export interface paths {
     "/api/auth/bypass": {
         parameters: {
@@ -186,6 +186,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -712,6 +721,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3220,7 +3238,47 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 12582912；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 仅布尔 true 开启 */
+                        expandDownloadName?: boolean;
+                        savePath?: string;
+                        downloadLibraryId?: string;
+                        libraryId?: string;
+                        seriesName?: string;
+                        downloadFolder?: string;
+                        /** @description 仅布尔 true 开启 */
+                        qbDefaultPath?: boolean;
+                        category?: string;
+                        tags?: string;
+                        /** @description 下载器任务暂停 */
+                        paused?: boolean | number | string | null;
+                        hardlinkDest?: string;
+                        /** @description 季号，截断至 0～999 */
+                        season?: number | string | null;
+                        /** @description 仅布尔 false 关闭 */
+                        hardlinkEnabled?: boolean;
+                        /** @description 重命名 */
+                        rename?: boolean | number | string | null;
+                        /** @description 集号偏移 */
+                        offset?: number | string | null;
+                        /** @description 兼容旧整体偏移字段 */
+                        videoOffset?: number | string | null;
+                        /** @description 字幕偏移，空字符串或 null 跟随整体偏移 */
+                        subOffset?: number | string | null;
+                        /** @description 种子文件名 */
+                        fileName?: string;
+                        /** @description Base64 或 data URL 形式的种子文件，解码后不超过 8 MiB */
+                        fileBase64: string;
+                        /** @description 可自动推导名称 */
+                        name?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -3269,6 +3327,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3287,6 +3354,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -3296,8 +3381,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3914,7 +4017,19 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description HTTP(S) 字幕文件或压缩包链接 */
+                        url: string;
+                        /** @description 字幕标识，最多 64 字符；空字符串清除标识 */
+                        label?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3945,6 +4060,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -3963,6 +4087,24 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务器内部错误 */
                 500: {
                     headers: {
@@ -3972,8 +4114,26 @@ export interface paths {
                         "application/json": components["schemas"]["ApiError"];
                     };
                 };
+                /** @description 上游服务或业务连接失败 */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 服务或认证数据不可用 */
                 503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 上游请求超时 */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4021,7 +4181,26 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 67108864；Content-Type 不决定解析规则。 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 一次 1–20 个文件或压缩包，逐项校验 */
+                        files: ({
+                            /** @description 文件名 */
+                            name: string;
+                            /** @description Base64 文件内容 */
+                            data: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 字幕标识，最多 64 字符；空字符串清除标识 */
+                        label?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -4052,6 +4231,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -4063,6 +4251,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4378,8 +4584,8 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: {
-                    path?: string | string[];
+                query: {
+                    path: string | string[];
                 };
                 header?: {
                     "X-AniRSS-Poll"?: string;
@@ -4675,7 +4881,321 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 12582912；Content-Type 不决定解析规则。 可直接导入或使用 data 包裹旧备份；至少包含一项可导入配置。已配置的本机连接及凭据保持不变；尚未配置时可导入非密码连接项，导入后清理缓存；忽略备份密码。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 旧版站点，归一化后可能使用内置站点 */
+                        bases?: ({
+                            /** @description 名称，最多 60 字符 */
+                            name?: string;
+                            /** @description 站点基础地址 */
+                            url?: string;
+                            /** @description 备注 */
+                            note?: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 兼容存储记录和旧路径格式 */
+                        paths?: ({
+                            /** @description 媒体库预设名称，最多 60 字符 */
+                            name?: string;
+                            /** @description 绝对根目录 */
+                            root?: string;
+                            /** @description 相对布局模板 */
+                            layout?: string;
+                            /** @description 兼容旧目录字段；省略 root 时使用 */
+                            path?: string;
+                            /** @description 旧路径模板 */
+                            template?: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 持久化追番记录；保留扩展字段 */
+                        subs?: ({
+                            /** @description 站点 ID；使用站点时填写 path */
+                            baseId?: string;
+                            /** @description 相对路径或完整 URL */
+                            path?: string;
+                            /** @description 完整 RSS URL */
+                            url?: string;
+                            /** @description 包含正则 */
+                            include?: string;
+                            /** @description 排除正则 */
+                            exclude?: string;
+                            /** @description 默认忽略大小写 */
+                            ignoreCase?: boolean | number | string | null;
+                            /** @description 追番名称；新增时可自动解析，最多 80 字符 */
+                            name?: string;
+                            /** @description 直接指定下载目录 */
+                            savePath?: string;
+                            /** @description 媒体库预设 ID */
+                            libraryId?: string;
+                            /** @description 季号 */
+                            librarySeason?: number | string | null;
+                            seriesName?: string;
+                            category?: string;
+                            tags?: string;
+                            /** @description 1～1440 分钟，新增时默认 10 */
+                            intervalMin?: number | string | null;
+                            /** @description 1～50，新增时默认 5 */
+                            maxPerCheck?: number | string | null;
+                            /** @description 新增时默认开启，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                            enabled?: boolean | number | string | null;
+                            id?: string;
+                            seen?: {
+                                [key: string]: unknown;
+                            };
+                            skippedItemKeys?: string[];
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 持久化补番记录；导入后按便携记录清理运行状态 */
+                        extras?: ({
+                            /** @description 仅布尔 true 开启 */
+                            expandDownloadName?: boolean;
+                            savePath?: string;
+                            downloadLibraryId?: string;
+                            libraryId?: string;
+                            seriesName?: string;
+                            downloadFolder?: string;
+                            /** @description 仅布尔 true 开启 */
+                            qbDefaultPath?: boolean;
+                            category?: string;
+                            tags?: string;
+                            /** @description 下载器任务暂停 */
+                            paused?: boolean | number | string | null;
+                            hardlinkDest?: string;
+                            /** @description 季号，截断至 0～999 */
+                            season?: number | string | null;
+                            /** @description 仅布尔 false 关闭 */
+                            hardlinkEnabled?: boolean;
+                            /** @description 重命名 */
+                            rename?: boolean | number | string | null;
+                            /** @description 集号偏移 */
+                            offset?: number | string | null;
+                            /** @description 兼容旧整体偏移字段 */
+                            videoOffset?: number | string | null;
+                            /** @description 字幕偏移，空字符串或 null 跟随整体偏移 */
+                            subOffset?: number | string | null;
+                            id?: string;
+                            name?: string;
+                            source?: string;
+                            magnet?: string;
+                            fileName?: string;
+                            hardlink?: {
+                                [key: string]: unknown;
+                            };
+                            hash?: string;
+                            createdAt?: number;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        qb?: {
+                            /** @description WebUI 基础地址 */
+                            baseUrl?: string;
+                            username?: string;
+                            /** @description 省略保留现有值 */
+                            skipTlsVerify?: boolean | number | string | null;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        proxy?: {
+                            /** @description 代理开关 */
+                            enabled?: boolean | number | string | null;
+                            /** @description http、https 或 socks5，兼容 socks5h */
+                            type?: string;
+                            host?: string;
+                            /** @description 代理端口 */
+                            port?: number | string | null;
+                            username?: string;
+                            /** @description 直连规则 */
+                            noProxy?: string;
+                            /** @description 证书校验选项 */
+                            skipTlsVerify?: boolean | number | string | null;
+                            /** @description Next 七类业务范围，省略沿用原值，空数组表示全部直连 */
+                            scopes?: string[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        hardlink?: {
+                            /** @description mirror 为镜像模式，否则 season */
+                            mode?: string;
+                            videoExts?: string;
+                            subExts?: string;
+                            excludeDirs?: string;
+                            excludeTags?: string;
+                            /** @description 是否包含字体 */
+                            includeFonts?: boolean | number | string | null;
+                            /** @description 是否剥离根目录 */
+                            stripRoot?: boolean | number | string | null;
+                            /** @description 必须包含 episode 或 episode2 模板变量 */
+                            renamePattern?: string;
+                            /** @description 默认绝对目录，空值解除 */
+                            defaultDest?: string;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        data?: {
+                            /** @description 旧版站点，归一化后可能使用内置站点 */
+                            bases?: ({
+                                /** @description 名称，最多 60 字符 */
+                                name?: string;
+                                /** @description 站点基础地址 */
+                                url?: string;
+                                /** @description 备注 */
+                                note?: string;
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            /** @description 兼容存储记录和旧路径格式 */
+                            paths?: ({
+                                /** @description 媒体库预设名称，最多 60 字符 */
+                                name?: string;
+                                /** @description 绝对根目录 */
+                                root?: string;
+                                /** @description 相对布局模板 */
+                                layout?: string;
+                                /** @description 兼容旧目录字段；省略 root 时使用 */
+                                path?: string;
+                                /** @description 旧路径模板 */
+                                template?: string;
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            /** @description 持久化追番记录；保留扩展字段 */
+                            subs?: ({
+                                /** @description 站点 ID；使用站点时填写 path */
+                                baseId?: string;
+                                /** @description 相对路径或完整 URL */
+                                path?: string;
+                                /** @description 完整 RSS URL */
+                                url?: string;
+                                /** @description 包含正则 */
+                                include?: string;
+                                /** @description 排除正则 */
+                                exclude?: string;
+                                /** @description 默认忽略大小写 */
+                                ignoreCase?: boolean | number | string | null;
+                                /** @description 追番名称；新增时可自动解析，最多 80 字符 */
+                                name?: string;
+                                /** @description 直接指定下载目录 */
+                                savePath?: string;
+                                /** @description 媒体库预设 ID */
+                                libraryId?: string;
+                                /** @description 季号 */
+                                librarySeason?: number | string | null;
+                                seriesName?: string;
+                                category?: string;
+                                tags?: string;
+                                /** @description 1～1440 分钟，新增时默认 10 */
+                                intervalMin?: number | string | null;
+                                /** @description 1～50，新增时默认 5 */
+                                maxPerCheck?: number | string | null;
+                                /** @description 新增时默认开启，兼容 true/false、1/0 及对应字符串，其余值按默认规则 */
+                                enabled?: boolean | number | string | null;
+                                id?: string;
+                                seen?: {
+                                    [key: string]: unknown;
+                                };
+                                skippedItemKeys?: string[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            /** @description 持久化补番记录；导入后按便携记录清理运行状态 */
+                            extras?: ({
+                                /** @description 仅布尔 true 开启 */
+                                expandDownloadName?: boolean;
+                                savePath?: string;
+                                downloadLibraryId?: string;
+                                libraryId?: string;
+                                seriesName?: string;
+                                downloadFolder?: string;
+                                /** @description 仅布尔 true 开启 */
+                                qbDefaultPath?: boolean;
+                                category?: string;
+                                tags?: string;
+                                /** @description 下载器任务暂停 */
+                                paused?: boolean | number | string | null;
+                                hardlinkDest?: string;
+                                /** @description 季号，截断至 0～999 */
+                                season?: number | string | null;
+                                /** @description 仅布尔 false 关闭 */
+                                hardlinkEnabled?: boolean;
+                                /** @description 重命名 */
+                                rename?: boolean | number | string | null;
+                                /** @description 集号偏移 */
+                                offset?: number | string | null;
+                                /** @description 兼容旧整体偏移字段 */
+                                videoOffset?: number | string | null;
+                                /** @description 字幕偏移，空字符串或 null 跟随整体偏移 */
+                                subOffset?: number | string | null;
+                                id?: string;
+                                name?: string;
+                                source?: string;
+                                magnet?: string;
+                                fileName?: string;
+                                hardlink?: {
+                                    [key: string]: unknown;
+                                };
+                                hash?: string;
+                                createdAt?: number;
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            qb?: {
+                                /** @description WebUI 基础地址 */
+                                baseUrl?: string;
+                                username?: string;
+                                /** @description 省略保留现有值 */
+                                skipTlsVerify?: boolean | number | string | null;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            proxy?: {
+                                /** @description 代理开关 */
+                                enabled?: boolean | number | string | null;
+                                /** @description http、https 或 socks5，兼容 socks5h */
+                                type?: string;
+                                host?: string;
+                                /** @description 代理端口 */
+                                port?: number | string | null;
+                                username?: string;
+                                /** @description 直连规则 */
+                                noProxy?: string;
+                                /** @description 证书校验选项 */
+                                skipTlsVerify?: boolean | number | string | null;
+                                /** @description Next 七类业务范围，省略沿用原值，空数组表示全部直连 */
+                                scopes?: string[];
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            hardlink?: {
+                                /** @description mirror 为镜像模式，否则 season */
+                                mode?: string;
+                                videoExts?: string;
+                                subExts?: string;
+                                excludeDirs?: string;
+                                excludeTags?: string;
+                                /** @description 是否包含字体 */
+                                includeFonts?: boolean | number | string | null;
+                                /** @description 是否剥离根目录 */
+                                stripRoot?: boolean | number | string | null;
+                                /** @description 必须包含 episode 或 episode2 模板变量 */
+                                renamePattern?: string;
+                                /** @description 默认绝对目录，空值解除 */
+                                defaultDest?: string;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -4703,6 +5223,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -4714,6 +5243,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4858,7 +5396,31 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 按对应预览执行；源和目标不能重叠，不覆盖现有文件 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name: string;
+                        /** @description 模板季号 */
+                        season: number | string | null;
+                        /** @description 独立源目录 */
+                        source: string;
+                        /** @description 媒体库根目录（也可选择 libraryId） */
+                        library?: string;
+                        /** @description 集数偏移，-999 到 999 的整数 */
+                        offset?: number | string | null;
+                        /** @description 仅布尔 true 开启重命名 */
+                        rename?: boolean;
+                        /** @description 执行时使用对应预览返回的令牌；计划或文件变化后须重新预览 */
+                        token: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -4886,6 +5448,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -4897,6 +5468,33 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4960,7 +5558,17 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 空字符串或省略列出可访问根目录 */
+                        path?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -4979,6 +5587,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -4990,6 +5607,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5053,7 +5688,29 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 仅预览计划，不修改媒体文件；使用 libraryId 或绝对 library 目录 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name: string;
+                        /** @description 模板季号 */
+                        season: number | string | null;
+                        /** @description 独立源目录 */
+                        source: string;
+                        /** @description 媒体库根目录（也可选择 libraryId） */
+                        library?: string;
+                        /** @description 集数偏移，-999 到 999 的整数 */
+                        offset?: number | string | null;
+                        /** @description 仅布尔 true 开启重命名 */
+                        rename?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5082,6 +5739,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5093,6 +5759,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5156,7 +5840,41 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 只执行经对应预览验证的计划，不覆盖已有文件 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name?: string;
+                        /** @description 模板使用的系列名称 */
+                        seriesName?: string;
+                        /** @description 模板季号 */
+                        season?: number | string | null;
+                        /** @description 操作目录；提供 libraryId 时从预设展开 */
+                        target?: string;
+                        /** @description episode、replace 或 regex */
+                        rule: string;
+                        /** @description 集数偏移，-999 到 999 的整数 */
+                        offset?: number | string | null;
+                        /** @description 查找文字或正则，非空且最多 240 字符 */
+                        find?: string;
+                        /** @description 替换内容，最多 240 字符，可为空 */
+                        replacement?: string;
+                        /** @description 正则处理 full、extension 或默认文件名主干 */
+                        part?: string;
+                        /** @description 正则全局匹配 */
+                        matchAll?: boolean;
+                        /** @description 区分大小写 */
+                        caseSensitive?: boolean;
+                        /** @description 执行时使用对应预览返回的令牌；计划或文件变化后须重新预览 */
+                        token: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5175,6 +5893,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5187,6 +5914,44 @@ export interface paths {
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 请求过于频繁，可能包含 Retry-After */
+                429: {
+                    headers: {
+                        /** @description 等待秒数 */
+                        "Retry-After"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -5249,7 +6014,39 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 指定 target 或展开 libraryId；episode 规则要求名称，replace/regex 规则要求查找与替换字段 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name?: string;
+                        /** @description 模板使用的系列名称 */
+                        seriesName?: string;
+                        /** @description 模板季号 */
+                        season?: number | string | null;
+                        /** @description 操作目录；提供 libraryId 时从预设展开 */
+                        target?: string;
+                        /** @description episode、replace 或 regex */
+                        rule: string;
+                        /** @description 集数偏移，-999 到 999 的整数 */
+                        offset?: number | string | null;
+                        /** @description 查找文字或正则，非空且最多 240 字符 */
+                        find?: string;
+                        /** @description 替换内容，最多 240 字符，可为空 */
+                        replacement?: string;
+                        /** @description 正则处理 full、extension 或默认文件名主干 */
+                        part?: string;
+                        /** @description 正则全局匹配 */
+                        matchAll?: boolean;
+                        /** @description 区分大小写 */
+                        caseSensitive?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5269,6 +6066,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5281,6 +6087,35 @@ export interface paths {
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 请求过于频繁，可能包含 Retry-After */
+                429: {
+                    headers: {
+                        /** @description 等待秒数 */
+                        "Retry-After"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -5343,7 +6178,23 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 2097152；Content-Type 不决定解析规则。 模板展开失败可能在 200 的 import.error 中返回 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId: string;
+                        /** @description 番剧名称 */
+                        name?: string;
+                        /** @description 模板使用的系列名称 */
+                        seriesName?: string;
+                        /** @description 模板季号 */
+                        season?: number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5362,6 +6213,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5373,6 +6233,15 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5436,7 +6305,40 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 12582912；Content-Type 不决定解析规则。 按预览执行，不覆盖已有文件 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name?: string;
+                        /** @description 模板使用的系列名称 */
+                        seriesName?: string;
+                        /** @description 模板季号 */
+                        season?: number | string | null;
+                        /** @description 操作目录；提供 libraryId 时从预设展开 */
+                        target?: string;
+                        /** @description 字幕来源目录；省略时使用上传文件 */
+                        source?: string;
+                        /** @description 1–100 个上传文件，解码后合计不超过 8 MiB，解压字幕另有 64 MiB 和数量上限 */
+                        files?: ({
+                            /** @description 文件名 */
+                            name: string;
+                            /** @description Base64 文件内容 */
+                            data: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 字幕集数偏移，-999 到 999 的整数 */
+                        subtitleOffset?: number | string | null;
+                        /** @description 执行时使用对应预览返回的令牌；计划或文件变化后须重新预览 */
+                        token: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5455,6 +6357,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5466,6 +6377,33 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 业务状态冲突 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5529,7 +6467,38 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 推荐 JSON 对象；空体与空白按 {} 处理，兼容额外字段；业务校验及转换保持原行为。 原始字节上限 12582912；Content-Type 不决定解析规则。 指定 target 或展开 libraryId，选择字幕来源目录或上传文件 */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description 选中的媒体库预设 */
+                        libraryId?: string;
+                        /** @description 番剧名称 */
+                        name?: string;
+                        /** @description 模板使用的系列名称 */
+                        seriesName?: string;
+                        /** @description 模板季号 */
+                        season?: number | string | null;
+                        /** @description 操作目录；提供 libraryId 时从预设展开 */
+                        target?: string;
+                        /** @description 字幕来源目录；省略时使用上传文件 */
+                        source?: string;
+                        /** @description 1–100 个上传文件，解码后合计不超过 8 MiB，解压字幕另有 64 MiB 和数量上限 */
+                        files?: ({
+                            /** @description 文件名 */
+                            name: string;
+                            /** @description Base64 文件内容 */
+                            data: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** @description 字幕集数偏移，-999 到 999 的整数 */
+                        subtitleOffset?: number | string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5549,6 +6518,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description 请求或业务参数无效 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
                     headers: {
@@ -5560,6 +6538,24 @@ export interface paths {
                 };
                 /** @description 来源、CSRF 或业务权限校验失败 */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 资源不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 原始正文超过字节限制，连接可能被主动关闭 */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };

@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { STATUS_CODES } = require('node:http');
 const { bundleServer } = require('./bundle-server');
-const { describeContract, securitySchemes, errorSchema } = require('./openapi-contracts');
+const { contracts, describeContract, securitySchemes, errorSchema } = require('./openapi-contracts');
 
 // 只在离线构建进程中观察 Fastify 注册，不监听端口，不加载应用数据。
 async function collectRoutes() {
@@ -53,6 +53,7 @@ function describeResponse(code, schema) {
 async function openapi() {
   const routes = await collectRoutes();
   assert.equal(routes.length, 76, '请核对 Next 接口数量和响应清单');
+  assert.equal(Object.keys(contracts).length, routes.length, '离线请求契约数与实际注册不一致');
   const paths = {};
   for (const { method, url, response } of routes) {
     const parameters = [];
@@ -73,7 +74,7 @@ async function openapi() {
     openapi: '3.1.0',
     info: {
       title: 'AniRSS Next API', version: '2.0.0',
-      description: '离线描述 Next 路由、响应、鉴权、通用错误及部分已建模输入；不启用 Fastify 请求 Schema 校验。',
+      description: '离线描述全部 Next 路由的输入、响应、鉴权、字节上限和通用错误；常用输入类型不限制旧业务的兼容转换，不启用 Fastify 请求 Schema 校验。',
     },
     components: { securitySchemes, schemas: { ApiError: errorSchema } },
     paths: Object.fromEntries(Object.keys(paths).sort().map((key) => [key, paths[key]])),

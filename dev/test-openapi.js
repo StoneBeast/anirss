@@ -6,6 +6,7 @@ const { openapi } = require('./openapi');
 async function verify() {
   const { paths, components } = await openapi();
   const counts = {};
+  const bodyModes = {};
   for (const [url, operations] of Object.entries(paths)) {
     assert.ok(url.startsWith('/api/') && !url.includes(':'), url);
     for (const [verb, operation] of Object.entries(operations)) {
@@ -17,7 +18,22 @@ async function verify() {
       const params = operation.parameters ?? [];
       assert.equal(new Set(params.map((p) => `${p.in} ${p.name}`)).size, params.length);
       assert.ok(Array.isArray(operation.security));
+      const pathKey = `${verb.toUpperCase()} ${url}`;
+      const publicWrites = ['POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/recover', 'POST /api/auth/bypass'];
+      if (pathKey === 'GET /api/health') assert.deepEqual(operation.security, []);
+      else if (pathKey === 'GET /api/auth/status') assert.deepEqual(operation.security, [{}, { sessionCookie: [] }]);
+      else if (publicWrites.includes(pathKey)) assert.deepEqual(operation.security, [{ preCsrfCookie: [], csrfHeader: [] }]);
+      else {
+        assert.deepEqual(operation.security, [verb === 'get' ? { sessionCookie: [] } : { sessionCookie: [], csrfHeader: [] }]);
+        assert.ok(operation.responses[401] && operation.responses[503]);
+        if (verb !== 'get') assert.ok(operation.responses[403]);
+      }
+
       assert.ok(operation.responses.default);
+      const mode = operation['x-body-mode'];
+      assert.ok(['json', 'ignored', 'none'].includes(mode), `${verb} ${url}`);
+      const countKey = mode === 'json' ? operation['x-max-body-bytes'] : mode;
+      bodyModes[countKey] = (bodyModes[countKey] || 0) + 1;
       if (operation['x-body-mode'] === 'json') {
         assert.ok(operation['x-max-body-bytes'] > 0);
         assert.equal(operation.requestBody.content['application/json'].schema.type, 'object');
@@ -31,12 +47,27 @@ async function verify() {
     }
   }
   assert.deepEqual(counts, { get: 17, post: 42, put: 11, delete: 6 });
+  assert.deepEqual(bodyModes, { 4096: 6, 16384: 1, 2097152: 29, 12582912: 4, 67108864: 1, none: 17, ignored: 18 });
+  for (const url of ['/api/extras/upload', '/api/import', '/api/media-library/subtitles/preview', '/api/media-library/subtitles/apply']) {
+    assert.equal(paths[url].post['x-max-body-bytes'], 12 * 1024 * 1024);
+  }
+  assert.equal(paths['/api/extras/{id}/subs/upload'].post['x-max-body-bytes'], 64 * 1024 * 1024);
+  for (const url of ['/api/media-library/apply', '/api/media-library/rename/apply', '/api/media-library/subtitles/apply']) {
+    const schema = paths[url].post.requestBody.content['application/json'].schema;
+    assert.ok(schema.required.includes('token'));
+    assert.ok(paths[url].post.responses[409]);
+  }
+  const imported = paths['/api/import'].post.requestBody.content['application/json'].schema;
+  assert.ok(imported.properties.data.properties.subs);
+  assert.equal(paths['/api/export'].get.responses[200].headers['Content-Disposition'].schema.type, 'string');
+  assert.ok(paths['/api/image'].get.responses[200].headers['Content-Security-Policy']);
+
   assert.deepEqual(Object.keys(paths['/api/state'].get.responses).filter((code) => /^(?:2\d\d|304)$/.test(code)), ['200', '304']);
   assert.equal(components.securitySchemes.sessionCookie.name, 'anirss_next_sid');
   assert.equal(components.securitySchemes.preCsrfCookie.name, 'anirss_next_csrf');
   assert.deepEqual(components.schemas.ApiError.required, ['error', 'code']);
   assert.deepEqual(paths['/api/health'].get.security, []);
-  assert.deepEqual(paths['/api/auth/status'].get.security, []);
+  assert.deepEqual(paths['/api/auth/status'].get.security, [{}, { sessionCookie: [] }]);
   assert.deepEqual(paths['/api/auth/login'].post.security, [{ preCsrfCookie: [], csrfHeader: [] }]);
   assert.deepEqual(paths['/api/qb/status'].get.security, [{ sessionCookie: [] }]);
   assert.deepEqual(paths['/api/auth/password'].put.security, [{ sessionCookie: [], csrfHeader: [] }]);
