@@ -67,7 +67,9 @@ async function verifyInjection() {
     assert.deepEqual(calls.splice(0), ['poll', 'logs']);
     for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
       const url = method === 'POST' ? '/api/paths' : '/api/paths/a';
-      const denied = await api.inject({ method, url, headers, payload: '{' });
+      const denied = await api.inject({
+        method, url, headers: { ...headers, 'content-type': 'application/json' }, payload: '{',
+      });
       assert.equal(denied.statusCode, 403);
       assert.equal(denied.json().code, 'CSRF');
       assert.deepEqual(calls.splice(0), ['auth', 'csrf']);
@@ -90,6 +92,10 @@ async function verifyInjection() {
     assert.equal(compressed.headers.etag, plain.headers.etag);
     assert.deepEqual(gunzipSync(compressed.rawPayload), plain.rawPayload);
     const conditional = { 'if-none-match': plain.headers.etag, 'accept-encoding': 'gzip' };
+    const anonymous = await api.inject({ url: '/api/state', headers: conditional });
+    assert.equal(anonymous.statusCode, 401);
+    assert.equal(anonymous.json().code, 'AUTH_REQUIRED');
+    assert.equal(anonymous.headers.etag, undefined);
     const cached = await state(conditional);
     assert.equal(cached.statusCode, 304);
     assert.equal(cached.headers.etag, plain.headers.etag);
