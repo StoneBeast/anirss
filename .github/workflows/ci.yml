@@ -40,15 +40,25 @@ jobs:
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: python3 dev/ci_scope.py
 
+  # Always create existing check contexts, including each Node matrix member.
+  # A failed scope must fail the checks, not silently skip required jobs.
   next:
     name: Next FPK 与 Chrome 网关测试
     needs: scope
-    if: needs.scope.outputs.next == 'true'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.next != 'true' && needs.scope.outputs.next != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
         with:
           node-version: '24'
           cache: npm
@@ -56,14 +66,21 @@ jobs:
             package-lock.json
             web/package-lock.json
       - uses: actions/setup-python@v5
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
         with:
           python-version: '3.12'
       - run: npm ci
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - run: npm run test:bundle
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - run: npm run check:api
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - run: npm ci --prefix web
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - run: npm --prefix web run build:next
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - name: 构建并验证独立 Next 镜像
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
         run: |
           set -euo pipefail
           python dev/build-next.py --docker-context dist/next-context
@@ -79,13 +96,16 @@ jobs:
           done
           docker save anirss-next:ci | gzip > dist/anirss-next-image.tar.gz
       - uses: actions/upload-artifact@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
         with:
           name: anirss-next-image
           path: dist/anirss-next-image.tar.gz
           if-no-files-found: error
           retention-days: 3
       - run: cd dist && sha256sum anirss-next-*.fpk > SHA256SUMS
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
       - uses: actions/upload-artifact@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
         with:
           name: anirss-next-fpk
           path: |
@@ -96,26 +116,36 @@ jobs:
 
   lint:
     needs: scope
-    if: needs.scope.outputs.lint == 'true'
+    if: always()
     name: 代码风格（Lint）
     runs-on: ubuntu-latest
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.lint != 'true' && needs.scope.outputs.lint != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.lint == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.lint == 'true'
 
       # ESLint 10 要求 Node ≥ 20.19，固定 24（与 fnOS 应用市场同款大版本）
       - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.lint == 'true'
         with:
           node-version: '24'
 
       - name: 安装依赖
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.lint == 'true'
         run: npm ci
 
       - name: ESLint + Stylelint
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.lint == 'true'
         run: npm run lint
 
   test:
     needs: scope
-    if: needs.scope.outputs.test == 'true'
+    if: always()
     name: 测试（Node ${{ matrix.node }}）
     runs-on: ubuntu-latest
     strategy:
@@ -124,57 +154,87 @@ jobs:
         # fnOS 应用市场装的是 nodejs_v24；20 是 package.json 里声明的下限
         node: ['20', '24']
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.test != 'true' && needs.scope.outputs.test != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
 
       - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         with:
           node-version: ${{ matrix.node }}
 
       - name: 单元测试
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/unit.js
 
       - name: 端到端烟测（假 qB / 假 RSS）
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/smoke.js
 
       - name: 性能自检
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/perf-check.js
 
   deploy:
     needs: scope
-    if: needs.scope.outputs.deploy == 'true'
+    if: always()
     name: 部署矩阵（release / docker / FPK / 旧数据迁移）
     runs-on: ubuntu-latest
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.deploy != 'true' && needs.scope.outputs.deploy != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
 
       - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
         with:
           node-version: '24'
 
       - uses: actions/setup-python@v5
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
         with:
           python-version: '3.12'
 
       # 会真的 build-fpk、解开 app.tgz、走 cmd/main start|stop，并按 Dockerfile 的
       # COPY 清单组装一份最小目录来启动；任何一个形态起不来或配置没落盘都会失败。
       - name: 部署契约
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
         run: node dev/deploy-test.js
 
   ui:
     needs: scope
-    if: needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true'
+    if: always()
     name: 浏览器交互（headless Chrome）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.ui == 'false' && needs.scope.outputs.quick == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
 
       - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
         with:
           node-version: '24'
 
       # run-ui.js 自己起演示数据、8777 实例和 headless Chrome，跑完回收
       - name: 交互用例
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
         env:
           QUICK: ${{ needs.scope.outputs.quick }}
         run: |
@@ -185,7 +245,7 @@ jobs:
           fi
 
       - name: 保存 UI 耗时与失败截图
-        if: always()
+        if: always() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && !((needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false'))
         uses: actions/upload-artifact@v4
         with:
           name: ui-results
@@ -194,23 +254,34 @@ jobs:
 
   package:
     needs: scope
-    if: needs.scope.outputs.package == 'true'
+    if: always()
     name: 构建 FPK
     runs-on: ubuntu-latest
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
 
       - uses: actions/setup-python@v5
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
         with:
           python-version: '3.12'
 
       - name: 构建并自检
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
         run: python dev/build-fpk.py
 
       - name: 生成校验和
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
         run: cd dist && sha256sum *.fpk > SHA256SUMS
 
       - name: 上传构建产物
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: anirss-fpk
@@ -223,16 +294,25 @@ jobs:
 
   docker:
     needs: scope
-    if: needs.scope.outputs.docker == 'true'
+    if: always()
     name: 镜像能构建也能跑
     runs-on: ubuntu-latest
     steps:
+      - name: 检查范围选择成功
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.docker != 'true' && needs.scope.outputs.docker != 'false'))
+        run: exit 1
+      - name: 无需执行本项检查
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'false'
+        run: echo 'No matching changes'
       - uses: actions/checkout@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
 
       - name: 准备 buildx
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: 构建镜像（不推送，加载到本地）
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -246,6 +326,7 @@ jobs:
 
       # 只 build 不 run 的话，「镜像能起、/data 能写、重启后配置还在」都测不到。
       - name: 真跑容器（健康检查 + 配置持久化）
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         run: |
           set -euo pipefail
           mkdir -p .ci-data && chmod 777 .ci-data
