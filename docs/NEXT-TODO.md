@@ -10,7 +10,8 @@ Next 在 `next` 分支开发，正式版继续使用 `main` 分支。每项独�
 - [x] 飞牛正式版从 1.16.2 覆盖升级至 2.0.0。运行账号为 `anirss`，18181 和 Unix Socket 的健康检查通过，网关首页正常。安装目录中 50 个前后端文件与候选包一致。账号已初始化，配置中可见追番、补番、预设和下载记录。未与升级前数据逐条比对。
 - [x] [功能 PR #40](https://github.com/StoneBeast/anirss/pull/40) 与 [发布 PR #41](https://github.com/StoneBeast/anirss/pull/41) 均通过 9 项检查，依次合入 `main`。发布提交为 `82b16ff`。
 - [x] 推送标签 `v2.0.0` 并将正式版同步至 `next`，同步提交 `af40cf9` 与发布提交的文件树一致。
-- [ ] 核验[发布工作流](https://github.com/StoneBeast/anirss/actions/runs/52149745036)的正式 FPK、SHA256SUMS 和双架构镜像。
+- [x] [main CI](https://github.com/StoneBeast/anirss/actions/runs/52149704948) 与 [next 同步检查](https://github.com/StoneBeast/anirss/actions/runs/52149750982) 均为 9/9 通过。[发布工作流](https://github.com/StoneBeast/anirss/actions/runs/52149745036) 4/4 通过，含 Linux 升级、回滚至 1.16.2 和网关验证。
+- [x] [v2.0.0 正式发布](https://github.com/StoneBeast/anirss/releases/tag/v2.0.0) 已上传 FPK 与 SHA256SUMS。发布包 SHA-256 为 `90a074c1446f23df90e95d9477024670921cedb3dc768e20a2d0690d5b64e7f6`。GHCR 与 Docker Hub 均已推送 amd64、arm64 镜像，标签为 `2.0.0` 和 `latest`。
 
 ## 第二阶段 · 发布后整理
 
