@@ -1,5 +1,6 @@
 // Optional live browser acceptance over a restricted SSH stdio relay to a privately unpacked Next FPK.
-// Run only with explicit authorization for the SSH target and the public site metadata requests.
+// Run only with authorization for the SSH target. Use --login-only to skip public site requests.
+// The default full search also requires authorization to retrieve public site metadata.
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,8 +14,9 @@ import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, expect } from '@playwright/test'
 
-const [target, input] = process.argv.slice(2)
-assert(/^[a-z0-9._-]+@[a-z0-9._-]+$/i.test(target || '') && input)
+const [target, input, mode] = process.argv.slice(2)
+assert(mode === undefined || mode === '--login-only')
+assert(/^[a-z0-9_][a-z0-9._-]*@[a-z0-9._-]+$/i.test(target || '') && input)
 const packagePath = resolve(input)
 const hash = createHash('sha256').update(await readFile(packagePath)).digest('hex')
 const sshOptions = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=yes']
@@ -25,12 +27,18 @@ assert(/^\/tmp\/anirss-browser\.[a-zA-Z0-9]{8}$/.test(root))
 const socket = root + '/data/app.sock'
 const username = 'test-browser-' + randomUUID().slice(0, 8)
 const password = randomUUID() + '-Aa1!'
-let child, closed, browser, proxy
+let child, closed, browser, proxy, relayError
 const pendingResponses = new Map()
 let nextRequestId = 0
 
 const hopHeaders = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
 const filterHeaders = headers => Object.fromEntries(Object.entries(headers).filter(([key]) => !hopHeaders.has(key.toLowerCase())))
+
+function failRelay(error) {
+  relayError ??= error
+  for (const wait of pendingResponses.values()) { clearTimeout(wait.timer); wait.no(relayError) }
+  pendingResponses.clear()
+}
 
 async function forward(req, res) {
   assert(['GET', 'HEAD', 'POST'].includes(req.method))
@@ -46,6 +54,7 @@ async function forward(req, res) {
   const id = ++nextRequestId
   const headers = filterHeaders(req.headers)
   if (body.length || headers['content-length'] !== undefined) headers['content-length'] = String(body.length)
+  if (relayError) throw relayError
   const result = await new Promise((yes, no) => {
     const timer = setTimeout(() => { pendingResponses.delete(id); no(Error('isolated relay timeout')) }, 125000)
     pendingResponses.set(id, { yes, no, timer })
@@ -60,68 +69,7 @@ async function forward(req, res) {
   res.end(bytes)
 }
 
-try {
-  await exec('scp', [...sshOptions, packagePath, `${target}:${root}/package.fpk`], { timeout: 30000 })
-  const relayPath = fileURLToPath(new URL('../dev/test-browser-socket-relay.js', import.meta.url))
-  await exec('scp', [...sshOptions, relayPath, `${target}:${root}/relay.js`], { timeout: 30000 })
-  const command = `set -eu; cd '${root}'; echo '${hash}  package.fpk' | sha256sum -c - >&2;
-mkdir -m700 app data; tar -xOzf package.fpk app.tgz | tar -xz -C app;
-printf '%s' '{"qb":{"baseUrl":"","username":"","password":""},"subs":[],"extras":[]}' > data/config.json;
-pid='';
-cleanup(){ trap - EXIT HUP INT TERM; if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi; cd /tmp; rm -rf -- '${root}'; }
-trap cleanup EXIT HUP INT TERM;
-env -i PATH=/usr/bin:/bin ANIRSS_DATA='${root}/data' ANIRSS_SOCKET='${socket}' ANIRSS_PORT=0 ANIRSS_HOST=127.0.0.1 ANIRSS_AUTH_USER='${username}' ANIRSS_AUTH_PASS='${password}' TRIM_APPNAME=anirss-next /var/apps/nodejs_v24/target/bin/node '${root}/app/server/index.js' > service.log 2>&1 &
-pid=$!; echo "$pid" > data/pid;
-for i in $(seq 1 200); do grep -Fxq '[anirss] listening on ${socket}' service.log && break; kill -0 "$pid"; sleep 0.1; done; grep -Fxq '[anirss] listening on ${socket}' service.log;
-/var/apps/nodejs_v24/target/bin/node '${root}/relay.js' '${socket}'`
-  child = spawn('ssh', [...sshOptions, target, command], { stdio: ['pipe', 'pipe', 'pipe'] })
-  closed = once(child, 'close')
-  let announced = false, diagnostics = ''
-  const reader = readline.createInterface({ input: child.stdout })
-  reader.on('line', line => {
-    const result = JSON.parse(line)
-    if (result.ready) { announced = true; return }
-    const wait = pendingResponses.get(result.id)
-    if (!wait) return
-    pendingResponses.delete(result.id)
-    clearTimeout(wait.timer)
-    if (result.error) wait.no(Error(result.error))
-    else wait.yes(result)
-  })
-  child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-2000) })
-  for (let i = 0; i < 200 && !announced; i++) {
-    assert(child.exitCode === null && child.signalCode === null, 'isolated SSH/service exited: ' + diagnostics)
-    await delay(100)
-  }
-  assert(announced && child.exitCode === null && child.signalCode === null)
-  proxy = createServer((req, res) => forward(req, res).catch(error => {
-    if (!res.headersSent) res.writeHead(502)
-    res.end(error.message)
-  }))
-  proxy.listen(0, '127.0.0.1')
-  await once(proxy, 'listening')
-  const origin = `http://127.0.0.1:${proxy.address().port}`
-  const url = origin + '/app/anirss-next/'
-  browser = await chromium.launch({ channel: 'chrome' })
-  const page = await browser.newPage({ colorScheme: 'light' })
-  page.setDefaultTimeout(10000)
-  // The random initialized username is a positive identity check: never submit credentials
-  // to any other instance, even if the loopback forward or remote startup races.
-  const health = await (await page.request.get(url + 'api/health')).json()
-  assert(health.ok && health.app === 'anirss-next' && health.socket && health.port === null)
-  const status = await (await page.request.get(url + 'api/auth/status')).json()
-  assert(status.initialized && !status.authenticated && status.username === username)
-  await page.goto(url)
-  await page.getByLabel('用户名').fill(username)
-  await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByRole('navigation')).toBeVisible()
-  const later = page.getByRole('button', { name: '稍后设置', exact: true })
-  if (await later.isVisible()) await later.click()
-  const state = await (await page.request.get(url + 'api/state')).json()
-  assert.equal(state.app.dataDir, root + '/data')
-  assert.deepEqual(state.subs, [])
-  assert.deepEqual(state.extras, [])
+async function search(page, url) {
   await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
   await page.getByRole('button', { name: '搜索番剧', exact: true }).first().click()
   await page.getByLabel('搜索站点').selectOption('b_mikan')
@@ -159,6 +107,90 @@ for i in $(seq 1 200); do grep -Fxq '[anirss] listening on ${socket}' service.lo
   const noTasks = await (await page.request.get(url + 'api/subs')).json()
   assert.deepEqual(noTasks.subs, [])
   console.log(JSON.stringify({ liveBrowser: 'passed', groups: show.subgroups.length, corePending: core.pending, autoFull: true, visibleComplete: true, tasks: 0 }))
+}
+
+try {
+  await exec('scp', [...sshOptions, packagePath, `${target}:${root}/package.fpk`], { timeout: 30000 })
+  const relayPath = fileURLToPath(new URL('../dev/test-browser-socket-relay.js', import.meta.url))
+  await exec('scp', [...sshOptions, relayPath, `${target}:${root}/relay.js`], { timeout: 30000 })
+  const command = `set -eu; cd '${root}'; echo '${hash}  package.fpk' | sha256sum -c - >&2;
+mkdir -m700 app data; tar -xOzf package.fpk app.tgz | tar -xz -C app;
+printf '%s' '{"qb":{"baseUrl":"","username":"","password":""},"subs":[],"extras":[]}' > data/config.json;
+pid='';
+cleanup(){ trap - EXIT HUP INT TERM; if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi; cd /tmp; rm -rf -- '${root}'; }
+trap cleanup EXIT HUP INT TERM;
+exec 3<&0
+env -i PATH=/usr/bin:/bin ANIRSS_DATA='${root}/data' ANIRSS_SOCKET='${socket}' ANIRSS_PORT=0 ANIRSS_HOST=127.0.0.1 ANIRSS_AUTH_USER='${username}' TRIM_APPNAME=anirss-next /bin/sh -c '
+  IFS= read -r ANIRSS_AUTH_PASS || exit 1
+  export ANIRSS_AUTH_PASS
+  exec /var/apps/nodejs_v24/target/bin/node "${root}/app/server/index.js" </dev/null
+' <&3 3<&- > service.log 2>&1 &
+pid=$!; exec 3<&-; echo "$pid" > data/pid;
+for i in $(seq 1 200); do grep -Fxq '[anirss] listening on ${socket}' service.log && break; kill -0 "$pid"; sleep 0.1; done; grep -Fxq '[anirss] listening on ${socket}' service.log;
+/var/apps/nodejs_v24/target/bin/node '${root}/relay.js' '${socket}'`
+  child = spawn('ssh', [...sshOptions, target, command], { stdio: ['pipe', 'pipe', 'pipe'] })
+  closed = new Promise(done => child.once('close', () => {
+    failRelay(Error('isolated SSH relay closed'))
+    done()
+  }))
+  child.on('error', failRelay)
+  child.stdin.on('error', failRelay)
+  // The bootstrap shell consumes exactly one line before handing stdin to the relay.
+  child.stdin.write(password + '\n')
+  let announced = false, diagnostics = ''
+  const reader = readline.createInterface({ input: child.stdout })
+  reader.on('line', line => {
+    let result
+    try { result = JSON.parse(line) } catch { return failRelay(Error('invalid isolated relay JSON')) }
+    if (!result || typeof result !== 'object') return failRelay(Error('invalid isolated relay response'))
+    if (result.ready === true && !announced) { announced = true; return }
+    if (!Number.isSafeInteger(result.id)) return failRelay(Error('invalid isolated relay id'))
+    const wait = pendingResponses.get(result.id)
+    if (!wait) return
+    pendingResponses.delete(result.id)
+    clearTimeout(wait.timer)
+    if (result.error) wait.no(Error(result.error))
+    else wait.yes(result)
+  })
+  child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-2000) })
+  for (let i = 0; i < 200 && !announced; i++) {
+    if (relayError) throw relayError
+    assert(child.exitCode === null && child.signalCode === null, 'isolated SSH/service exited: ' + diagnostics)
+    await delay(100)
+  }
+  if (relayError) throw relayError
+  assert(announced && child.exitCode === null && child.signalCode === null)
+  proxy = createServer((req, res) => forward(req, res).catch(error => {
+    if (!res.headersSent) res.writeHead(502)
+    res.end(error.message)
+  }))
+  proxy.listen(0, '127.0.0.1')
+  await once(proxy, 'listening')
+  const origin = `http://127.0.0.1:${proxy.address().port}`
+  const url = origin + '/app/anirss-next/'
+  browser = await chromium.launch({ channel: 'chrome' })
+  const page = await browser.newPage({ colorScheme: 'light' })
+  page.setDefaultTimeout(10000)
+  // The random initialized username is a positive identity check: never submit credentials
+  // to any other instance, even if the loopback forward or remote startup races.
+  const health = await (await page.request.get(url + 'api/health')).json()
+  assert(health.ok && health.app === 'anirss-next' && health.socket && health.port === null)
+  const status = await (await page.request.get(url + 'api/auth/status')).json()
+  assert(status.initialized && !status.authenticated && status.username === username)
+  await page.goto(url)
+  await page.getByLabel('用户名').fill(username)
+  await page.getByLabel('密码', { exact: true }).fill(password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+  const later = page.getByRole('button', { name: '稍后设置', exact: true })
+  if (await later.isVisible()) await later.click()
+  const state = await (await page.request.get(url + 'api/state')).json()
+  assert.equal(state.app.dataDir, root + '/data')
+  assert.deepEqual(state.subs, [])
+  assert.deepEqual(state.extras, [])
+  if (mode === '--login-only') console.log(JSON.stringify({ isolatedLogin: 'passed', tasks: 0 }))
+  else await search(page, url)
+  if (relayError) throw relayError
 } finally {
   try {
     if (browser) await browser.close()
@@ -168,8 +200,7 @@ for i in $(seq 1 200); do grep -Fxq '[anirss] listening on ${socket}' service.lo
         proxy.closeAllConnections()
         await new Promise(yes => proxy.close(yes))
       }
-      for (const wait of pendingResponses.values()) { clearTimeout(wait.timer); wait.no(Error('relay closed')) }
-      pendingResponses.clear()
+      failRelay(Error('relay closed'))
       if (child && child.exitCode === null && child.signalCode === null) {
         child.stdin.end()
         await Promise.race([closed, delay(3000)])
