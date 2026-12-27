@@ -74,7 +74,9 @@ const importFields = {
     hardlink: object(), hash: string(), createdAt: number() }), '持久化补番记录；导入后按便携记录清理运行状态'),
   qb: object({ baseUrl: qbFields.baseUrl, username: qbFields.username, skipTlsVerify: qbFields.skipTlsVerify }),
   proxy: object(Object.fromEntries(Object.entries(proxyFields).filter(([key]) => key !== 'password'))),
-  hardlink: object(hardlinkFields),
+  hardlink: object({ ...hardlinkFields, renamePattern: {
+    ...string('兼容接收旧备份中的此字段，但导入时忽略，归一化使用默认模板；修改请调用 PUT /api/hardlink。'), deprecated: true,
+  } }),
 };
 
 const contracts = {
@@ -125,7 +127,7 @@ const contracts = {
   'GET /api/search': { query: [query('q', queryText('关键词，去除首尾空格，最多 60 字符'), true),
     query('baseId', queryText('站点 ID，省略时选默认站点')), query('limit', { ...queryText('Number 转换，默认 12，范围 4～24'), default: '12' }),
     query('phase', { ...queryText('仅单值 core 使用首阶段，其余为 full'), default: 'full' })],
-  errors: [400, 502, 504] },
+  errors: [400, 404, 502, 504], errorDescriptions: { 404: '站点搜索完成但没有匹配的番剧（SEARCH_EMPTY）' } },
   'GET /api/hardlink/probe': { query: [query('path', queryText('绝对目录路径'), true)], errors: [400, 403] },
   'GET /api/cover/{id}': { errors: [400, 403, 404, 502, 504],
     responseHeaders: { 'Cache-Control': 'private, no-store', 'Content-Security-Policy': 'sandbox' } },
@@ -160,7 +162,7 @@ const contracts = {
   'POST /api/downloads/{id}/allow-redownload': { ...ignored, errors: [404] },
   'POST /api/downloads/{id}/retry': { ...ignored, errors: [404, 409] },
   'POST /api/resolve': { ...json(sourceFields, [], undefined, '完整 URL 或站点加路径'), errors: [502, 504] },
-  'POST /api/preview': { ...json({ ...sourceFields, ...filterFields }, [], undefined, '完整 RSS URL 或站点加路径'), errors: [502, 504] },
+  'POST /api/preview': { ...json({ ...sourceFields, ...filterFields, ignoreCase: truthy('仅布尔 false 关闭忽略大小写，其他值均开启') }, [], undefined, '完整 RSS URL 或站点加路径'), errors: [502, 504] },
   'POST /api/guess-episode': { ...json({ text: string('文本最多 400 字符，处理最多 50 个非空行') }, ['text']) },
   'POST /api/updates/check': { ...ignored, errors: [502] },
   'POST /api/qb/test': { ...json({ ...qbFields, useSavedPassword: boolean('只有布尔 false 禁止同目标继承') },
@@ -231,9 +233,9 @@ const statusDescriptions = {
   429: '请求过于频繁，可能包含 Retry-After', 500: '服务器内部错误', 502: '上游服务或业务连接失败',
   503: '服务或认证数据不可用', 504: '上游请求超时',
 };
-function errorResponse(code) {
+function errorResponse(code, description) {
   return {
-    description: statusDescriptions[code] || '其他兼容业务错误（保持 HTTP 状态与公开错误码）',
+    description: description || statusDescriptions[code] || '其他兼容业务错误（保持 HTTP 状态与公开错误码）',
     ...(code === 429 ? { headers: { 'Retry-After': { schema: { type: 'string' }, description: '等待秒数' } } } : {}),
     content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } },
   };
@@ -260,7 +262,7 @@ function describeContract(method, path, operation) {
   if (parameters.length) operation.parameters = parameters;
   const codes = new Set([500, ...(anonymous ? [] : pre ? [403] : [401, 503, ...(write ? [403] : [])]),
     ...(contract?.body ? [400, 413] : []), ...(contract?.errors || [])]);
-  for (const code of codes) operation.responses[code] ??= errorResponse(code);
+  for (const code of codes) operation.responses[code] ??= errorResponse(code, contract.errorDescriptions?.[code]);
   operation.responses.default = errorResponse();
   if (contract?.body) {
     operation.requestBody = {

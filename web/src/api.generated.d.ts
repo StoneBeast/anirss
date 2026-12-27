@@ -1,5 +1,5 @@
 // 由 npm run generate:api 生成，请勿手改。
-// OpenAPI SHA-256: 4f1bf5b15b4a712e5c7431e60182dfdf368621adf094fc66169e7ac5bcd1b795
+// OpenAPI SHA-256: 9c1cbd11d6097ad1f45e7b8229d0b1fe958ddfb71f97fe9dbc666e48b47a9009
 export interface paths {
     "/api/auth/bypass": {
         parameters: {
@@ -5029,7 +5029,10 @@ export interface paths {
                             includeFonts?: boolean | number | string | null;
                             /** @description 是否剥离根目录 */
                             stripRoot?: boolean | number | string | null;
-                            /** @description 必须包含 episode 或 episode2 模板变量 */
+                            /**
+                             * @deprecated
+                             * @description 兼容接收旧备份中的此字段，但导入时忽略，归一化使用默认模板；修改请调用 PUT /api/hardlink。
+                             */
                             renamePattern?: string;
                             /** @description 默认绝对目录，空值解除 */
                             defaultDest?: string;
@@ -5181,7 +5184,10 @@ export interface paths {
                                 includeFonts?: boolean | number | string | null;
                                 /** @description 是否剥离根目录 */
                                 stripRoot?: boolean | number | string | null;
-                                /** @description 必须包含 episode 或 episode2 模板变量 */
+                                /**
+                                 * @deprecated
+                                 * @description 兼容接收旧备份中的此字段，但导入时忽略，归一化使用默认模板；修改请调用 PUT /api/hardlink。
+                                 */
                                 renamePattern?: string;
                                 /** @description 默认绝对目录，空值解除 */
                                 defaultDest?: string;
@@ -7190,7 +7196,7 @@ export interface paths {
                         include?: string;
                         /** @description 排除正则 */
                         exclude?: string;
-                        /** @description 默认忽略大小写 */
+                        /** @description 仅布尔 false 关闭忽略大小写，其他值均开启 */
                         ignoreCase?: boolean | number | string | null;
                     } & {
                         [key: string]: unknown;
@@ -8285,6 +8291,15 @@ export interface paths {
                 };
                 /** @description 未初始化、未登录、会话失效或认证失败 */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description 站点搜索完成但没有匹配的番剧（SEARCH_EMPTY） */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };

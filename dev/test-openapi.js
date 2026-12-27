@@ -59,6 +59,14 @@ async function verify() {
   }
   const imported = paths['/api/import'].post.requestBody.content['application/json'].schema;
   assert.ok(imported.properties.data.properties.subs);
+  for (const fields of [imported.properties, imported.properties.data.properties]) {
+    assert.equal(fields.hardlink.properties.renamePattern.deprecated, true);
+    assert.match(fields.hardlink.properties.renamePattern.description, /忽略.*默认/);
+  }
+  assert.equal(paths['/api/hardlink'].put.requestBody.content['application/json'].schema.properties.renamePattern.deprecated, undefined);
+  assert.match(paths['/api/search'].get.responses[404].description, /SEARCH_EMPTY/);
+  assert.match(paths['/api/preview'].post.requestBody.content['application/json'].schema.properties.ignoreCase.description, /仅布尔 false/);
+
   assert.equal(paths['/api/export'].get.responses[200].headers['Content-Disposition'].schema.type, 'string');
   assert.ok(paths['/api/image'].get.responses[200].headers['Content-Security-Policy']);
 
