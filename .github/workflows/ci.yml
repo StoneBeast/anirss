@@ -213,8 +213,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      # 会真的 build-fpk、解开 app.tgz、走 cmd/main start|stop，并按 Dockerfile 的
-      # COPY 清单组装一份最小目录来启动；任何一个形态起不来或配置没落盘都会失败。
+      # 同一个正式运行目录从源码入口、真实 FPK 解包、cmd/main 生命周期和
+      # Docker 运行层布局启动，逐文件核对并验证持久化。
       - name: 部署契约
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
         run: node dev/deploy-test.js
@@ -355,6 +355,21 @@ jobs:
           tags: anirss:ci
           cache-from: type=gha,scope=ci
           cache-to: type=gha,mode=max,scope=ci
+
+      - name: 从源码构建镜像并核对已验收运行目录
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        run: |
+          set -euo pipefail
+          docker build -t anirss:source-ci .
+          cid=$(docker create -p 127.0.0.1::8777 anirss:source-ci)
+          trap 'docker rm -fv "$cid" >/dev/null' EXIT
+          mkdir .ci-source
+          docker cp "$cid:/app/app/." .ci-source/
+          diff -r image/app .ci-source
+          docker start "$cid"
+          origin="http://$(docker port "$cid" 8777/tcp)"
+          curl --retry 30 --retry-delay 1 --retry-all-errors --max-time 3 -fsS "$origin/api/health" | jq -e '.ok and .app == "anirss" and .port == 8777'
+          curl -fsS "$origin/" | cmp - image/app/www/index.html
 
       # 只 build 不 run 的话，「镜像能起、/data 能写、重启后配置还在」都测不到。
       - name: 真跑容器（健康检查 + 配置持久化）

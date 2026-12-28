@@ -15,7 +15,7 @@ def plan(paths, full=False):
     jobs = set()
     for path in paths:
         if path.startswith("web/") or path == "dev/build-next.py":
-            jobs.add("next")
+            jobs.update(("next", "package", "deploy", "docker"))
         elif path in ("Dockerfile", ".dockerignore", "docker-compose.yml"):
             jobs.update(("docker", "deploy", "next", "package"))
         elif path.startswith(("cmd/", "config/", "wizard/")) or path == "manifest":
@@ -26,7 +26,7 @@ def plan(paths, full=False):
         ):
             jobs.update(("lint", "test", "next", "quick"))
         elif path.startswith("app/www/") and path.endswith(".css"):
-            jobs.update(("lint", "quick"))
+            jobs.update(("lint", "quick", "next", "package", "deploy", "docker"))
         else:
             full = True
     if full:

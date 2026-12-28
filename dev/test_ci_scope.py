@@ -18,7 +18,8 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(plan(["docs/img.png", "README.md"]))
 
     def test_next(self):
-        self.assertEqual(plan(["web/src/App.vue", "docs/test.md"]), {"next"})
+        self.assertEqual(plan(["web/src/App.vue", "docs/test.md"]), {"next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["dev/build-next.py"]), {"next", "package", "deploy", "docker"})
 
     def test_backend(self):
         self.assertEqual(plan(["app/server/rss.js"]), {"lint", "test", "next", "quick"})
@@ -33,7 +34,7 @@ class ScopeTests(unittest.TestCase):
 
 
     def test_css(self):
-        self.assertEqual(plan(["app/www/style.css"]), {"lint", "quick"})
+        self.assertEqual(plan(["app/www/style.css"]), {"lint", "quick", "next", "package", "deploy", "docker"})
 
     def test_invalid_base_uses_full(self):
         with patch("ci_scope.subprocess.run") as git:
@@ -86,10 +87,10 @@ class ScopeTests(unittest.TestCase):
             check(base, set())
             check(base, set(), main=True)
             css = commit("app/www/style.css", "a {}")
-            check(docs, {"lint", "quick"})
+            check(docs, {"lint", "quick", "next", "package", "deploy", "docker"})
             check(docs, plan([], full=True), main=True)
             next_commit = commit("web/src/App.vue", "app")
-            check(css, {"next"})
+            check(css, {"next", "package", "deploy", "docker"})
             commit("unknown.txt", "unknown change")
             check(next_commit, plan([], full=True))
             check("f" * 40, plan([], full=True))  # nonexistent base
