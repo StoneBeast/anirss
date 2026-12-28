@@ -345,6 +345,17 @@ def main(argv: list[str]) -> int:
         )
 
     version = args.version or declared
+    if version.startswith("2.") or declared.startswith("2."):
+        # 2.x FPKs must package the same new runtime, not the legacy development
+        # tree. The public stable/Next builders assemble and verify it first.
+        server = root / "app/server"
+        www = root / "app/www"
+        identity = manifest_field(manifest, "appname")
+        title = "AniRSS Next" if identity == "anirss-next" else "AniRSS 追番台"
+        if (not (server / "api.bundle.js").is_file() or (server / "native-api.js").exists()
+                or (www / "app.js").exists() or not (www / "index.html").is_file()
+                or f"<title>{title}</title>" not in (www / "index.html").read_text(encoding="utf8")):
+            raise SystemExit("2.x FPK 需要已组装的 Vue + Fastify 运行目录，请使用 npm --prefix web run build:stable 或 build:next")
     out = args.out or (root / "dist" / f"anirss-{version}.fpk")
     if not out.is_absolute():
         out = root / out

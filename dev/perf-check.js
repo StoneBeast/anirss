@@ -16,7 +16,7 @@ const { AuthClient } = require('./auth-helper');
 const ROOT = path.join(__dirname, '..');
 const PORT = 18777;
 const APP = `http://127.0.0.1:${PORT}`;
-const DATA_DIR = path.join(ROOT, '..', 'work', 'anirss-perf-data');
+const DATA_DIR = process.env.ANIRSS_PERF_DATA || path.join(ROOT, '..', 'work', 'anirss-perf-data');
 
 function fail(msg) {
   console.error(`✗ ${msg}`);
@@ -37,7 +37,7 @@ async function main() {
     }],
   }));
 
-  const child = spawn(process.execPath, [path.join(ROOT, 'app', 'server', 'index.js')], {
+  const child = spawn(process.execPath, [path.join(ROOT, 'dev', 'start-legacy.js')], {
     env: {
       ...process.env,
       ANIRSS_DATA: DATA_DIR,

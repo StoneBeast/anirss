@@ -3,6 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+if (Number(process.versions.node.split('.')[0]) < 24) {
+  console.error('[anirss] 新版运行目录需要 Node.js 24 或更新版本。');
+  process.exit(1);
+}
 const ROOT = path.resolve(__dirname, '..');
 const runtime = path.join(ROOT, 'dist', 'source-runtime');
 const required = ['.anirss-source-runtime', 'app/server/index.js', 'app/server/api.bundle.js', 'app/www/index.html'];

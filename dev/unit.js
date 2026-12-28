@@ -887,7 +887,7 @@ test('硬链接：正片/字幕识别与规划', () => {
     const open = () => new Store(config, { secret: { env: {} } });
     const reset = (source) => {
       const result = spawnSync(process.execPath, [
-        require.resolve('../app/server/index.js'), '--reset-auth', '--username', 'offline-admin', '--password-file', source,
+        require.resolve('./start-legacy.js'), '--reset-auth', '--username', 'offline-admin', '--password-file', source,
       ], { env: { ANIRSS_DATA: dir }, windowsHide: true, encoding: 'utf8', timeout: 10000 });
       if (result.error) throw result.error;
       assert.ok(!result.stdout.includes(password) && !result.stderr.includes(password));

@@ -8,7 +8,7 @@
  * --remote-debugging-port=9222 的 Chrome。这个脚本把三步都包了：
  *
  *   1. node dev/demo.js              假 qB(18080) + 假 RSS(18081) + 演示配置
- *   2. node app/server/index.js      演示实例 8777
+ *   2. node dev/start-legacy.js       旧界面回归实例 8777
  *   3. Chrome headless               远程调试 9222，跑完自动关
  *   4. 依次执行 dev/ui-actions.js 等脚本，汇总结果
  *
@@ -361,7 +361,7 @@ async function main() {
     serverEnv.ANIRSS_AUTH_USER = 'admin';
     serverEnv.ANIRSS_AUTH_PASS = DEMO_PASS;
   }
-  const server = spawnLogged('server', NODE, ['app/server/index.js'], { env: serverEnv });
+  const server = spawnLogged('server', NODE, ['dev/start-legacy.js'], { env: serverEnv });
   try {
     await waitHttp(`${APP}/api/health`);
   } catch (err) {

@@ -246,7 +246,14 @@ async function start() {
   engine.log('info', `HTTP 服务已启动（${SOCKET ? `socket ${SOCKET}` : `port ${PORT}`}）`);
 }
 
-start().catch((e) => {
-  console.error(`[anirss] 启动失败：${e && e.message ? e.message : e}`);
-  process.exit(1);
-});
+// A direct node app/server/index.js (and node .) in a checkout must use
+// the same assembled runtime as npm start, never silently serve old pages.
+// Only the explicit legacy regression launcher still runs the source dispatcher.
+if (!utilModule.BUNDLED_API && process.env.ANIRSS_LEGACY_DEV !== '1') {
+  require(path.join(APP_DIR, '..', 'dev/start-source.js'));
+} else {
+  start().catch((e) => {
+    console.error(`[anirss] 启动失败：${e && e.message ? e.message : e}`);
+    process.exit(1);
+  });
+}

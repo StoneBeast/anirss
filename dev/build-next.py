@@ -114,6 +114,26 @@ def stage_source_runtime(target):
             print(f"Previous runtime preserved at {previous}", file=sys.stderr)
 
 
+def write_runtime_dockerfile(target):
+    # Reuse the runtime stage of the public source Dockerfile when packaging
+    # already-built FPK/Next payloads. Only the three COPY sources differ.
+    source = (ROOT / "Dockerfile").read_text(encoding="utf8")
+    _, sep, runtime = source.partition("# BEGIN ANIRSS RUNTIME\n")
+    if not sep or not runtime.startswith("FROM node:24-alpine\n"):
+        raise ValueError("Missing runtime stage in Dockerfile")
+    for name, dest in (("dist/source-runtime/app/server", "./app/server"),
+                       ("dist/source-runtime/app/www", "./app/www"), ("package.json", "./")):
+        original = f"COPY --from=build --chown=node:node /build/{name} {dest}"
+        packaged = f"COPY --chown=node:node {name.removeprefix('dist/source-runtime/')} {dest}"
+        if runtime.count(original) != 1:
+            raise ValueError(f"Unexpected Docker runtime COPY: {original}")
+        runtime = runtime.replace(original, packaged)
+    if "--from=build" in runtime:
+        raise ValueError("An unrecognized source build input appeared in the runtime stage")
+    with target.open("xb") as output:
+        output.write(runtime.encode())
+
+
 def stage(root, package_version):
     stage_runtime(root)
     if "<title>AniRSS Next</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
@@ -164,7 +184,13 @@ def main():
     parser.add_argument("--stable", action="store_true", help="Build official anirss using the release manifest")
     parser.add_argument("--previous-server", type=Path, help="Trusted 1.16.2 server entry for stable upgrade tests")
     parser.add_argument("--source-runtime", type=Path, help="Stage the stable runtime for a source checkout instead of an FPK")
+    parser.add_argument("--runtime-dockerfile", type=Path, help="Write the runtime-only Dockerfile for a prebuilt payload")
     args = parser.parse_args()
+    if args.runtime_dockerfile:
+        if args.version or args.stable or args.upgrade_from or args.docker_context or args.previous_server or args.source_runtime:
+            parser.error("--runtime-dockerfile is independent of FPK and runtime build options")
+        write_runtime_dockerfile(args.runtime_dockerfile)
+        return
     if args.source_runtime:
         if args.version or args.stable or args.upgrade_from or args.docker_context or args.previous_server:
             parser.error("--source-runtime is independent of FPK and Docker context options")
@@ -195,10 +221,9 @@ def main():
             target.mkdir(parents=True)
             for name in ("server", "www"):
                 shutil.copytree(root / "app" / name, target / "app" / name)
-            for name in ("Dockerfile", "package.json"):
-                shutil.copyfile(ROOT / name, target / name)
+            shutil.copyfile(ROOT / "package.json", target / "package.json")
+            write_runtime_dockerfile(target / "Dockerfile")
         patch(target / "Dockerfile", 'title="AniRSS"', 'title="AniRSS Next"')
-        patch(target / "Dockerfile", 'node:20-alpine', 'node:24-alpine')
         patch(target / "Dockerfile", '8777', PORT)
         print(target)
         return

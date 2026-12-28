@@ -164,11 +164,12 @@ const packaged = process.env.NEXT_PACKAGED_SERVER
 const stable = packaged && process.env.PACKAGE_ID === 'anirss'
 const identity = stable ? 'anirss' : 'anirss-next'
 const packageVersion = stable ? process.env.PACKAGE_VERSION : '2.0.0'
-if (stable) await writeFile(join(dir, 'config.json'), '{}', { flag:'wx' })
+// These browser fixtures must never inherit a real adjacent legacy install.
+await writeFile(join(dir, 'config.json'), '{}', { flag:'wx' })
 const { port, origin, env } = await testServer()
 const backend = spawn(process.execPath, packaged
   ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
-  : ['../app/server/index.js'], {
+  : ['../dev/start-legacy.js'], {
   env: { ...env, ANIRSS_NEXT_DEV: packaged ? '' : '1', ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
   stdio: packaged ? ['ignore','pipe','inherit','ipc'] : ['ignore','pipe','inherit']

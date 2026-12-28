@@ -118,6 +118,21 @@ class ServerBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
             stage(unknown)
 
+    def test_shared_docker_runtime(self):
+        write = runpy.run_path(str(ROOT / "dev/build-next.py"))["write_runtime_dockerfile"]
+        out = self.root / "Dockerfile.runtime"
+        write(out)
+        runtime = out.read_text(encoding="utf8")
+        self.assertTrue(runtime.startswith("FROM node:24-alpine\n"))
+        self.assertNotIn("--from=build", runtime)
+        self.assertNotIn("npm ci", runtime)
+        for copy in ("app/server ./app/server", "app/www ./app/www", "package.json ./"):
+            self.assertIn(f"COPY --chown=node:node {copy}\n", runtime)
+        self.assertIn('CMD ["node", "app/server/index.js"]', runtime)
+        self.assertIn("test ! -e app/server/native-api.js", runtime)
+        with self.assertRaises(FileExistsError):
+            write(out)
+
 
 if __name__ == "__main__":
     unittest.main()

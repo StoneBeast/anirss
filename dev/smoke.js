@@ -21,7 +21,7 @@ const { AuthClient } = require('./auth-helper');
 
 const NODE = process.execPath;
 const ROOT = path.resolve(__dirname, '..');
-const SERVER = path.join(ROOT, 'app', 'server', 'index.js');
+const SERVER = path.join(ROOT, 'dev', 'start-legacy.js');
 // 默认放在仓库外的 work/ 下；沙箱或 CI 里可以用 ANIRSS_SMOKE_DATA 指到可写目录
 const DATA_DIR = process.env.ANIRSS_SMOKE_DATA || path.join(ROOT, '..', 'work', 'anirss-smoke-data');
 // 生产模式（不带 ANIRSS_DEV_ALLOW_CUSTOM_BASES）单独起一个实例：验证内置站点替换与 403

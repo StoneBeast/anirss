@@ -7,7 +7,7 @@
  *
  * 覆盖的形态：
  *   release    源码构建后的正式版 Vue + Fastify 运行目录，走 start.sh / start.cmd
- *   docker     按 Dockerfile 的 COPY 清单组装（只有 app/ + package.json），
+ *   docker     按新 Dockerfile 运行层的 COPY 清单组装（只有 server/www + package.json），
  *              用镜像里的生产环境变量（HOST=0.0.0.0 / DATA=/data / NODE_ENV=production）
  *   fpk        真的跑 python dev/build-fpk.py 打成安装包，解包后：
  *                - fpk-payload    直接启动 app.tgz 里的服务端
@@ -304,41 +304,24 @@ async function runContract(spec) {
     assert.ok(home.headers.etag, '首页应带 ETag');
     const cached = await rawGet(`${handle.url}/`, { 'If-None-Match': home.headers.etag });
     assert.strictEqual(cached.status, 304, 'If-None-Match 应返回 304');
-    if (spec.wwwRoot) {
-      const index = fs.readFileSync(path.join(spec.wwwRoot, 'index.html'));
-      assert.deepStrictEqual(home.body, index);
-      assert.match(index.toString(), /<title>AniRSS 追番台<\/title>/);
-      assert.strictEqual(home.headers['cache-control'], 'no-store');
-      assert.ok(home.headers['content-security-policy']);
-      const js = index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1];
-      const css = index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1];
-      for (const [name, mime] of [[js, /javascript/], [css, /text\/css/]]) {
-        const asset = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
-        assert.strictEqual(asset.status, 200);
-        assert.match(asset.headers['content-type'] || '', mime);
-        assert.strictEqual(asset.headers['content-encoding'], 'gzip');
-        assert.deepStrictEqual(gunzipSync(asset.body), fs.readFileSync(path.join(spec.wwwRoot, name)));
-        assert.strictEqual((await rawGet(`${handle.url}/${name}`, { 'If-None-Match': asset.headers.etag })).status, 304);
-      }
-      assert.deepStrictEqual((await rawGet(`${handle.url}/app/anirss/`)).body, index);
-      assert.strictEqual((await rawGet(`${handle.url}/app.js`)).status, 404);
-      assert.strictEqual((await getJson(`${handle.url}/app/anirss/api/state`)).status, 401);
-    } else {
-      const asset = await rawGet(`${handle.url}/app.js`, { 'Accept-Encoding': 'gzip' });
+    const index = fs.readFileSync(path.join(spec.wwwRoot, 'index.html'));
+    assert.deepStrictEqual(home.body, index);
+    assert.match(index.toString(), /<title>AniRSS 追番台<\/title>/);
+    assert.strictEqual(home.headers['cache-control'], 'no-store');
+    assert.ok(home.headers['content-security-policy']);
+    const js = index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1];
+    const css = index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1];
+    for (const [name, mime] of [[js, /javascript/], [css, /text\/css/]]) {
+      const asset = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
       assert.strictEqual(asset.status, 200);
-      assert.strictEqual(asset.headers['content-encoding'], 'gzip', 'app.js 应 gzip 传输');
-      for (const name of ['ui.mjs', 'extras-view.mjs', 'auth-view.mjs']) {
-        const module = await rawGet(`${handle.url}/${name}`);
-        assert.strictEqual(module.status, 200, `${name} 应随包发布`);
-        assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
-      }
-      for (const name of ['style.css', 'style-classic.css', 'auth.css']) {
-        const css = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
-        assert.strictEqual(css.status, 200, `${name} 应随包发布`);
-        assert.match(css.headers['content-type'] || '', /text\/css/, `${name} 应以 CSS MIME 类型提供`);
-        assert.strictEqual(css.headers['content-encoding'], 'gzip', `${name} 应支持 gzip 传输`);
-      }
+      assert.match(asset.headers['content-type'] || '', mime);
+      assert.strictEqual(asset.headers['content-encoding'], 'gzip');
+      assert.deepStrictEqual(gunzipSync(asset.body), fs.readFileSync(path.join(spec.wwwRoot, name)));
+      assert.strictEqual((await rawGet(`${handle.url}/${name}`, { 'If-None-Match': asset.headers.etag })).status, 304);
     }
+    assert.deepStrictEqual((await rawGet(`${handle.url}/app/anirss/`)).body, index);
+    assert.strictEqual((await rawGet(`${handle.url}/app.js`)).status, 404);
+    assert.strictEqual((await getJson(`${handle.url}/app/anirss/api/state`)).status, 401);
     ok('静态资源 · ETag 304 · gzip');
 
     // 未认证时 /api/state 必须返回 401，完成后获得持久化会话
@@ -413,27 +396,32 @@ async function runContract(spec) {
 async function prepareRelease() {
   const dir = path.join(TMP, 'release');
   fs.mkdirSync(dir, { recursive: true });
-  for (const rel of ['dev/start-source.js', 'package.json', 'start.sh', 'start.cmd', 'LICENSE']) copyInto(dir, rel);
+  for (const rel of ['app/server', 'dev/start-source.js', 'package.json', 'start.sh', 'start.cmd', 'LICENSE']) copyInto(dir, rel);
   const launcher = path.join(dir, 'dev/start-source.js');
   const missing = spawnSync(NODE, [launcher], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 });
   assert.strictEqual(missing.status, 1, '未构建的源码入口必须拒绝启动');
   assert.match(missing.stderr, /npm run build:runtime/);
+  const missingDirect = spawnSync(NODE, ['.'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 });
+  assert.strictEqual(missingDirect.status, 1, '原 node . 入口不能回退旧版服务');
+  assert.match(missingDirect.stderr, /npm run build:runtime/);
   assert.ok(!fs.existsSync(path.join(dir, 'data')));
   const runtime = path.join(dir, 'dist/source-runtime');
   fs.cpSync(prepareStableRuntime(), runtime, { recursive: true });
   if (!IS_WIN) fs.chmodSync(path.join(dir, 'start.sh'), 0o755);
   const dataDir = path.join(TMP, 'data', 'release');
   const name = 'release';
+  let started = false;
   return {
     name,
     installRoot: dir,
     wwwRoot: path.join(runtime, 'app/www'),
     dataDir,
-    start: () => startWrapperInstance({
-      name,
-      cwd: dir,
-      env: { ANIRSS_HOST: '127.0.0.1', ANIRSS_DATA: dataDir },
-    }),
+    start: () => {
+      const spec = { name, cwd: dir, script: '.', env: { ANIRSS_HOST: '127.0.0.1', ANIRSS_DATA: dataDir } };
+      if (started) return startNodeInstance(spec);
+      started = true;
+      return startWrapperInstance(spec);
+    },
   };
 }
 
@@ -459,13 +447,21 @@ function prepareStableRuntime() {
 async function prepareDocker() {
   const dir = path.join(TMP, 'docker');
   fs.mkdirSync(dir, { recursive: true });
-  // 严格照 Dockerfile：只 COPY app/ 与 package.json
-  for (const rel of ['app', 'package.json']) copyInto(dir, rel);
+  // 严格照 Dockerfile 的运行层：不从原始 app/ 拷入兼容页面和 API。
+  const runtime = prepareStableRuntime();
+  for (const rel of ['app/server', 'app/www']) fs.cpSync(path.join(runtime, rel), path.join(dir, rel), { recursive: true });
+  copyInto(dir, 'package.json');
+  const dockerfile = spawnSync(pythonCommand(), ['-X', 'utf8', path.join(ROOT, 'dev/build-next.py'), '--runtime-dockerfile', path.join(dir, 'Dockerfile')], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(dockerfile.status, 0, dockerfile.stderr || dockerfile.stdout);
   const dataDir = path.join(TMP, 'data', 'docker');
   const name = 'docker';
   return {
     name,
     installRoot: dir,
+    wwwRoot: path.join(dir, 'app/www'),
     dataDir,
     start: () => startNodeInstance({
       name,
@@ -499,9 +495,10 @@ function extractTar(archive, dest) {
 /** 真的构建 FPK，解包成 fnOS 的 target/ 布局 */
 async function prepareFpk() {
   const py = pythonCommand();
+  const runtime = prepareStableRuntime();
   const fpk = path.join(TMP, 'dist', `anirss-${VERSION}.fpk`);
   fs.mkdirSync(path.dirname(fpk), { recursive: true });
-  const build = spawnSync(py, [path.join(ROOT, 'dev', 'build-fpk.py'), '-o', fpk], {
+  const build = spawnSync(py, [path.join(ROOT, 'dev', 'build-fpk.py'), '--root', runtime, '--expect-version', VERSION, '-o', fpk], {
     cwd: ROOT,
     encoding: 'utf8',
   });
@@ -515,9 +512,13 @@ async function prepareFpk() {
   }
   const appdest = path.join(TMP, 'apps', 'anirss', 'target');
   extractTar(path.join(outer, 'app.tgz'), appdest);
-  for (const rel of ['server/index.js', 'server/extras.js', 'www/index.html', 'www/app.js', 'www/ui.mjs', 'www/extras-view.mjs', 'config/privilege']) {
+  for (const rel of ['server/index.js', 'server/extras.js', 'server/api.bundle.js', 'www/index.html', 'config/privilege']) {
     assert.ok(fs.existsSync(path.join(appdest, rel)), `app.tgz 里缺少 ${rel}`);
   }
+  for (const rel of ['server', 'www']) {
+    assert.deepStrictEqual(hashTree(path.join(appdest, rel)), hashTree(path.join(runtime, 'app', rel)), `FPK ${rel} 应与源码运行目录逐文件一致`);
+  }
+  assert.ok(!fs.existsSync(path.join(appdest, 'server/native-api.js')));
   const dataDir = path.join(TMP, 'data', 'fpk');
   return { outer, appdest, dataDir };
 }
@@ -528,6 +529,7 @@ async function prepareFpkPayload(appdest, dataDir) {
   return {
     name,
     installRoot: appdest,
+    wwwRoot: path.join(appdest, 'www'),
     dataDir,
     start: () => startNodeInstance({
       name,
@@ -565,6 +567,7 @@ async function prepareFpkLifecycle(outer, appdest) {
   return {
     name,
     installRoot: appdest,
+    wwwRoot: path.join(appdest, 'www'),
     dataDir,
     start: async () => {
       lastPort = await freePort();
@@ -601,13 +604,14 @@ async function prepareFpkLifecycle(outer, appdest) {
 async function runMigration() {
   const dir = path.join(TMP, 'migration');
   fs.mkdirSync(dir, { recursive: true });
-  for (const rel of ['app', 'package.json']) copyInto(dir, rel);
+  for (const rel of ['dev/start-source.js', 'package.json']) copyInto(dir, rel);
+  fs.cpSync(prepareStableRuntime(), path.join(dir, 'dist/source-runtime'), { recursive: true });
   const legacy = path.join(TMP, 'legacy-qbrss');
   const dataDir = path.join(TMP, 'data', 'migration');
   fs.mkdirSync(legacy, { recursive: true });
   fs.writeFileSync(path.join(legacy, 'config.json'), JSON.stringify({
     version: 1,
-    qb: { baseUrl: 'http://127.0.0.1:18099', username: 'legacy-user', password: 'legacy-plain-password', skipTlsVerify: false },
+    qb: { baseUrl: '', username: 'legacy-user', password: 'legacy-plain-password', skipTlsVerify: false },
     subs: [],
     paths: [],
     bases: [],
@@ -618,7 +622,7 @@ async function runMigration() {
 
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const proc = spawnLogged('migration', NODE, ['app/server/index.js'], {
+  const proc = spawnLogged('migration', NODE, ['dev/start-source.js'], {
     cwd: dir,
     env: {
       ANIRSS_HOST: '127.0.0.1',
