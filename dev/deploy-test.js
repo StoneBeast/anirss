@@ -6,7 +6,7 @@
  * 再跑同一套部署契约。目的是替代「手工打包 → 装到 NAS → 点一遍页面」的重复劳动。
  *
  * 覆盖的形态：
- *   release    解压即用的裸 Node 目录，走 start.sh / start.cmd
+ *   release    源码构建后的正式版 Vue + Fastify 运行目录，走 start.sh / start.cmd
  *   docker     按 Dockerfile 的 COPY 清单组装（只有 app/ + package.json），
  *              用镜像里的生产环境变量（HOST=0.0.0.0 / DATA=/data / NODE_ENV=production）
  *   fpk        真的跑 python dev/build-fpk.py 打成安装包，解包后：
@@ -32,6 +32,7 @@ const path = require('path');
 const net = require('net');
 const http = require('http');
 const crypto = require('crypto');
+const { gunzipSync } = require('zlib');
 const assert = require('assert');
 const { spawn, spawnSync } = require('child_process');
 const { AuthClient } = require('./auth-helper');
@@ -208,16 +209,20 @@ async function stopDirect(handle, graceful) {
   return info;
 }
 
-async function waitReady(handle, url, timeoutMs = 25000) {
+async function waitReady(handle, url, listenUrl = url, timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (handle.exitInfo) {
       throw new Error(`进程提前退出（code=${handle.exitInfo.code}）\n${tailFile(handle.logPath)}`);
     }
-    try {
-      const res = await fetch(`${url}/api/health`);
-      if (res.ok) return await res.json();
-    } catch { /* 还没起来 */ }
+    // Port allocation and spawn are not atomic. Never contact a listener on a
+    // reused port until our own child confirms the exact listening address.
+    if (tailFile(handle.logPath).split(/\r?\n/).includes(`[anirss] listening on ${listenUrl}`)) {
+      try {
+        const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1000) });
+        if (res.ok) return await res.json();
+      } catch { /* 还没起来 */ }
+    }
     await sleep(150);
   }
   throw new Error(`等待 ${url} 超时\n${tailFile(handle.logPath)}`);
@@ -232,7 +237,7 @@ async function startNodeInstance(spec) {
     env: { ...spec.env, ANIRSS_PORT: String(port) },
   });
   try {
-    const health = await waitReady(proc, url);
+    const health = await waitReady(proc, url, `http://${spec.env.ANIRSS_HOST || '127.0.0.1'}:${port}`);
     return {
       url,
       port,
@@ -282,6 +287,9 @@ async function runContract(spec) {
   const checks = [];
   const ok = (label) => checks.push(label);
   const before = hashTree(spec.installRoot, IGNORED_INSTALL_FILES);
+  // Prevent testing an empty directory from importing a real legacy install.
+  fs.mkdirSync(spec.dataDir, { recursive: true });
+  fs.writeFileSync(path.join(spec.dataDir, 'config.json'), '{}', { flag: 'wx' });
 
   let handle = await spec.start();
   try {
@@ -296,19 +304,40 @@ async function runContract(spec) {
     assert.ok(home.headers.etag, '首页应带 ETag');
     const cached = await rawGet(`${handle.url}/`, { 'If-None-Match': home.headers.etag });
     assert.strictEqual(cached.status, 304, 'If-None-Match 应返回 304');
-    const asset = await rawGet(`${handle.url}/app.js`, { 'Accept-Encoding': 'gzip' });
-    assert.strictEqual(asset.status, 200);
-    assert.strictEqual(asset.headers['content-encoding'], 'gzip', 'app.js 应 gzip 传输');
-    for (const name of ['ui.mjs', 'extras-view.mjs', 'auth-view.mjs']) {
-      const module = await rawGet(`${handle.url}/${name}`);
-      assert.strictEqual(module.status, 200, `${name} 应随包发布`);
-      assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
-    }
-    for (const name of ['style.css', 'style-classic.css', 'auth.css']) {
-      const css = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
-      assert.strictEqual(css.status, 200, `${name} 应随包发布`);
-      assert.match(css.headers['content-type'] || '', /text\/css/, `${name} 应以 CSS MIME 类型提供`);
-      assert.strictEqual(css.headers['content-encoding'], 'gzip', `${name} 应支持 gzip 传输`);
+    if (spec.wwwRoot) {
+      const index = fs.readFileSync(path.join(spec.wwwRoot, 'index.html'));
+      assert.deepStrictEqual(home.body, index);
+      assert.match(index.toString(), /<title>AniRSS 追番台<\/title>/);
+      assert.strictEqual(home.headers['cache-control'], 'no-store');
+      assert.ok(home.headers['content-security-policy']);
+      const js = index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1];
+      const css = index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1];
+      for (const [name, mime] of [[js, /javascript/], [css, /text\/css/]]) {
+        const asset = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
+        assert.strictEqual(asset.status, 200);
+        assert.match(asset.headers['content-type'] || '', mime);
+        assert.strictEqual(asset.headers['content-encoding'], 'gzip');
+        assert.deepStrictEqual(gunzipSync(asset.body), fs.readFileSync(path.join(spec.wwwRoot, name)));
+        assert.strictEqual((await rawGet(`${handle.url}/${name}`, { 'If-None-Match': asset.headers.etag })).status, 304);
+      }
+      assert.deepStrictEqual((await rawGet(`${handle.url}/app/anirss/`)).body, index);
+      assert.strictEqual((await rawGet(`${handle.url}/app.js`)).status, 404);
+      assert.strictEqual((await getJson(`${handle.url}/app/anirss/api/state`)).status, 401);
+    } else {
+      const asset = await rawGet(`${handle.url}/app.js`, { 'Accept-Encoding': 'gzip' });
+      assert.strictEqual(asset.status, 200);
+      assert.strictEqual(asset.headers['content-encoding'], 'gzip', 'app.js 应 gzip 传输');
+      for (const name of ['ui.mjs', 'extras-view.mjs', 'auth-view.mjs']) {
+        const module = await rawGet(`${handle.url}/${name}`);
+        assert.strictEqual(module.status, 200, `${name} 应随包发布`);
+        assert.match(module.headers['content-type'] || '', /javascript/, `${name} 应以 JavaScript MIME 类型提供`);
+      }
+      for (const name of ['style.css', 'style-classic.css', 'auth.css']) {
+        const css = await rawGet(`${handle.url}/${name}`, { 'Accept-Encoding': 'gzip' });
+        assert.strictEqual(css.status, 200, `${name} 应随包发布`);
+        assert.match(css.headers['content-type'] || '', /text\/css/, `${name} 应以 CSS MIME 类型提供`);
+        assert.strictEqual(css.headers['content-encoding'], 'gzip', `${name} 应支持 gzip 传输`);
+      }
     }
     ok('静态资源 · ETag 304 · gzip');
 
@@ -326,7 +355,7 @@ async function runContract(spec) {
 
     const saved = await authClient.json('/api/qb/config', {
       method: 'PUT',
-      body: { baseUrl: 'http://127.0.0.1:18099', username: 'deploy-check', password: 'secret' },
+      body: { baseUrl: '', username: 'deploy-check', password: 'secret' },
     });
     assert.strictEqual(saved.status, 200);
     const wrote = (await authClient.json('/api/state')).body;
@@ -384,13 +413,21 @@ async function runContract(spec) {
 async function prepareRelease() {
   const dir = path.join(TMP, 'release');
   fs.mkdirSync(dir, { recursive: true });
-  for (const rel of ['app', 'package.json', 'start.sh', 'start.cmd', 'LICENSE']) copyInto(dir, rel);
+  for (const rel of ['dev/start-source.js', 'package.json', 'start.sh', 'start.cmd', 'LICENSE']) copyInto(dir, rel);
+  const launcher = path.join(dir, 'dev/start-source.js');
+  const missing = spawnSync(NODE, [launcher], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 });
+  assert.strictEqual(missing.status, 1, '未构建的源码入口必须拒绝启动');
+  assert.match(missing.stderr, /npm run build:runtime/);
+  assert.ok(!fs.existsSync(path.join(dir, 'data')));
+  const runtime = path.join(dir, 'dist/source-runtime');
+  fs.cpSync(prepareStableRuntime(), runtime, { recursive: true });
   if (!IS_WIN) fs.chmodSync(path.join(dir, 'start.sh'), 0o755);
   const dataDir = path.join(TMP, 'data', 'release');
   const name = 'release';
   return {
     name,
     installRoot: dir,
+    wwwRoot: path.join(runtime, 'app/www'),
     dataDir,
     start: () => startWrapperInstance({
       name,
@@ -398,6 +435,25 @@ async function prepareRelease() {
       env: { ANIRSS_HOST: '127.0.0.1', ANIRSS_DATA: dataDir },
     }),
   };
+}
+
+let stableRuntime;
+function prepareStableRuntime() {
+  if (stableRuntime) return stableRuntime;
+  const buildWeb = IS_WIN
+    ? spawnSync('cmd.exe', ['/d', '/c', 'npm --prefix web run build:stable:web'], { cwd: ROOT, encoding: 'utf8' })
+    : spawnSync('npm', ['--prefix', 'web', 'run', 'build:stable:web'], { cwd: ROOT, encoding: 'utf8' });
+  assert.strictEqual(buildWeb.status, 0, `构建正式版前端失败：${buildWeb.stderr || buildWeb.stdout}`);
+  const target = path.join(TMP, 'stable-runtime');
+  const stage = spawnSync(pythonCommand(), ['-X', 'utf8', path.join(ROOT, 'dev/build-next.py'), '--source-runtime', target], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(stage.status, 0, `组装正式运行目录失败：${stage.stderr || stage.stdout}`);
+  assert.ok(fs.existsSync(path.join(target, 'app/server/api.bundle.js')));
+  assert.ok(!fs.existsSync(path.join(target, 'app/server/native-api.js')));
+  stableRuntime = target;
+  return stableRuntime;
 }
 
 async function prepareDocker() {
@@ -502,6 +558,7 @@ async function prepareFpkLifecycle(outer, appdest) {
       TRIM_APPNAME: 'anirss',
       TRIM_SERVICE_PORT: String(lastPort),
       ANIRSS_DATA: dataDir,
+      ANIRSS_HOST: '127.0.0.1',
     },
     encoding: 'utf8',
   });

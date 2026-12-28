@@ -41,7 +41,7 @@ function migrateLegacyData(dir) {
   const candidates = [
     process.env.QBRSS_DATA || '',
     '/var/apps/qbrss/var',
-    path.join(APP_DIR, '..', '..', 'qbrss', 'data'),
+    process.env.ANIRSS_LEGACY_SIBLING_DATA || path.join(APP_DIR, '..', '..', 'qbrss', 'data'),
   ].filter(Boolean);
   for (const from of candidates) {
     try {
@@ -73,7 +73,7 @@ async function start() {
   }
   // 在启动 HTTP 监听前完成环境变量管理员初始化，确保首个请求即看到已初始化状态
   await auth.initFromEnv();
-  // 仅 Next 组装包配送 Fastify。缺包或初始化失败时在监听前退出。
+  // 正式与 Next 组装运行目录均配送 Fastify。缺包或初始化失败时在监听前退出。
   let handlers;
   if (utilModule.BUNDLED_API) {
     const context = {

@@ -203,6 +203,10 @@ jobs:
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
         with:
           node-version: '24'
+      - run: npm ci
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
+      - run: npm ci --prefix web
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
 
       - uses: actions/setup-python@v5
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'

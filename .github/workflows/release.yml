@@ -43,6 +43,7 @@ jobs:
 
       - name: 安装单元测试依赖
         run: npm ci
+      - run: npm ci --prefix web
 
       - name: 单元测试
         run: node dev/unit.js

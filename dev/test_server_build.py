@@ -86,6 +86,38 @@ class ServerBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "engine.js"):
             verify(self.out, unpacked)
 
+    def test_source_runtime_replacement(self):
+        stage = runpy.run_path(str(ROOT / "dev/build-next.py"))["stage_source_runtime"]
+        target = self.root / "runtime"
+
+        def write_candidate(root):
+            (root / "new.js").write_text("new", encoding="utf8")
+
+        with patch.dict(stage.__globals__, stage_stable=write_candidate):
+            stage(target)
+            self.assertEqual((target / "new.js").read_text(encoding="utf8"), "new")
+            (target / "old.js").write_text("old", encoding="utf8")
+            stage(target)
+            self.assertFalse((target / "old.js").exists())
+
+        def fail_candidate(root):
+            (root / "new.js").write_text("incomplete", encoding="utf8")
+            raise ValueError("invalid build")
+
+        with patch.dict(stage.__globals__, stage_stable=fail_candidate):
+            with self.assertRaisesRegex(ValueError, "invalid build"):
+                stage(target)
+        self.assertEqual((target / "new.js").read_text(encoding="utf8"), "new")
+
+        (target / "data").mkdir()
+        with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
+            stage(target)
+        self.assertTrue((target / "data").is_dir())
+        unknown = self.root / "unknown"
+        unknown.mkdir()
+        with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
+            stage(unknown)
+
 
 if __name__ == "__main__":
     unittest.main()

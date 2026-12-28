@@ -73,6 +73,47 @@ def stage_runtime(root):
     patch(root / "app/server/util.js", "const BUNDLED_API = false;", "const BUNDLED_API = true;")
 
 
+def stage_stable(root):
+    stage_runtime(root)
+    if "<title>AniRSS 追番台</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
+        raise ValueError("Build the stable web frontend first")
+
+
+def stage_source_runtime(target):
+    # Only replace a directory previously produced by this builder. Assemble the
+    # new runtime separately, so a failed build does not destroy the current one.
+    target = target.absolute()
+    marker = ".anirss-source-runtime"
+    signature = b"AniRSS source runtime\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink() or target.is_junction() or (target.exists() and (
+            not target.is_dir() or not (target / marker).is_file()
+            or (target / marker).read_bytes() != signature or (target / "data").exists())):
+        raise ValueError(f"Refusing to replace unrecognized runtime directory: {target}")
+    temp = Path(tempfile.mkdtemp(dir=target.parent, prefix="anirss-source-"))
+    candidate = temp / "candidate"
+    previous = temp / "previous"
+    installed = False
+    try:
+        candidate.mkdir()
+        stage_stable(candidate)
+        (candidate / marker).write_bytes(signature)
+        if target.exists():
+            target.rename(previous)
+        try:
+            candidate.rename(target)
+            installed = True
+        except OSError:
+            if previous.exists():
+                previous.rename(target)
+            raise
+    finally:
+        if installed or not previous.exists():
+            shutil.rmtree(temp)
+        else:
+            print(f"Previous runtime preserved at {previous}", file=sys.stderr)
+
+
 def stage(root, package_version):
     stage_runtime(root)
     if "<title>AniRSS Next</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
@@ -122,7 +163,14 @@ def main():
     parser.add_argument("--docker-context", type=Path, help="Create a new isolated Docker build directory instead of an FPK")
     parser.add_argument("--stable", action="store_true", help="Build official anirss using the release manifest")
     parser.add_argument("--previous-server", type=Path, help="Trusted 1.16.2 server entry for stable upgrade tests")
+    parser.add_argument("--source-runtime", type=Path, help="Stage the stable runtime for a source checkout instead of an FPK")
     args = parser.parse_args()
+    if args.source_runtime:
+        if args.version or args.stable or args.upgrade_from or args.docker_context or args.previous_server:
+            parser.error("--source-runtime is independent of FPK and Docker context options")
+        stage_source_runtime(args.source_runtime)
+        print(args.source_runtime)
+        return
     identity = "anirss" if args.stable else APP
     if args.version is None:
         args.version = json.loads((ROOT / "package.json").read_bytes())["version"] if args.stable else "2.0.1"
@@ -159,9 +207,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         root = Path(temp)
         if args.stable:
-            stage_runtime(root)
-            if "<title>AniRSS 追番台</title>" not in (root / "app/www/index.html").read_text(encoding="utf8"):
-                raise ValueError("Run npm run build:stable first")
+            stage_stable(root)
         else:
             stage(root, args.version)
         candidate = root / output.name

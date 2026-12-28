@@ -3,9 +3,10 @@
   "version": "2.0.0",
   "private": true,
   "description": "AniRSS · 追番台 — self-hosted RSS anime tracker that filters titles with regex and pushes them to qBittorrent",
-  "main": "app/server/index.js",
+  "main": "dev/start-source.js",
   "scripts": {
-    "start": "node app/server/index.js",
+    "start": "node dev/start-source.js",
+    "build:runtime": "npm --prefix web run build:stable:web && python -X utf8 dev/build-next.py --source-runtime dist/source-runtime",
     "test": "node dev/unit.js && node dev/smoke.js && node dev/perf-check.js",
     "test:deploy": "node dev/deploy-test.js",
     "test:bundle": "tsc -p server/pilot && node dev/test-bundle.js",
