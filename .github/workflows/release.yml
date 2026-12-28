@@ -122,7 +122,7 @@ jobs:
             dist/ui-results/
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          retention-days: 30
       - name: 保存发布浏览器诊断
         if: always()
         uses: actions/upload-artifact@v4

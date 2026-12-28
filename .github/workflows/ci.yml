@@ -356,7 +356,7 @@ jobs:
           name: ui-results
           path: dist/ui-results/
           overwrite: true
-          retention-days: 3
+          retention-days: 7
 
       - name: 上传构建产物
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
@@ -378,31 +378,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 检查范围选择成功
-        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.docker != 'true' && needs.scope.outputs.docker != 'false'))
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.docker != 'true' && needs.scope.outputs.docker != 'false') || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false') || (needs.scope.outputs.docker == 'true' && (needs.scope.outputs.package != 'true' || needs.package.result != 'success')))
         run: exit 1
       - name: 无需执行本项检查
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'false'
         run: echo 'No matching changes'
       - uses: actions/checkout@v4
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
 
       - uses: actions/download-artifact@v4
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         with:
           name: anirss-fpk
           path: dist
       - name: 核验 FPK 并生成镜像上下文
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         run: |
           VERSION=$(node -p "require('./package.json').version")
           export VERSION
           bash dev/image-from-fpk.sh
       - name: 准备 buildx
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         uses: docker/setup-buildx-action@v3
 
       - name: 构建镜像（不推送，加载到本地）
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         uses: docker/build-push-action@v6
         with:
           context: ./image
@@ -415,7 +415,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=ci
 
       - name: 从源码构建镜像并核对已验收运行目录
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         run: |
           set -euo pipefail
           # 用独立样本验证 Docker 的父目录匹配，避免本机依赖覆盖 npm ci 结果。
@@ -439,7 +439,7 @@ jobs:
 
       # 只 build 不 run 的话，「镜像能起、/data 能写、重启后配置还在」都测不到。
       - name: 真跑容器（健康检查 + 配置持久化）
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true' && needs.scope.outputs.package == 'true' && needs.package.result == 'success'
         run: |
           set -euo pipefail
           mkdir -p .ci-data && chmod 777 .ci-data

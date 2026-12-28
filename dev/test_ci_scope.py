@@ -1,3 +1,4 @@
+import ast
 import os
 from pathlib import Path
 import re
@@ -133,6 +134,9 @@ class WorkflowTests(unittest.TestCase):
                 self.assertGreater(len(steps), 2)
                 extra_guard = (" || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false')"
                                f" || ({selected} && needs.package.result != 'success')") if key == "ui" else ""
+                if key == "docker":
+                    extra_guard = (" || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false')"
+                                   f" || ({selected} && (needs.scope.outputs.package != 'true' || needs.package.result != 'success'))")
                 guard = f"always() && (needs.scope.result != 'success' || {invalid}{extra_guard})"
                 self.assertIn(f"        if: {guard}\n", steps[0])
                 self.assertIn("        run: exit 1\n", steps[0])
@@ -153,6 +157,8 @@ class WorkflowTests(unittest.TestCase):
                             reuse = (step.startswith("uses: actions/download-artifact@v4") or
                                      step.startswith("name: 核验同次正式 FPK 浏览器验收结果"))
                             condition += " && needs.scope.outputs.package == " + ("'true'" if reuse else "'false'")
+                        if key == "docker":
+                            condition += " && needs.scope.outputs.package == 'true' && needs.package.result == 'success'"
                         # The named Node20 check still runs the actual shared
                         # unit suite; only Node24 builds/runs the real runtime.
                         if key == "test" and (step.startswith("uses: actions/setup-python@v5") or
@@ -247,6 +253,47 @@ class WorkflowTests(unittest.TestCase):
             ("fpk", "anirss-fpk-${{ steps.version.outputs.version }}"),
         })
         self.assertEqual(len(release_uploads), 3)
+
+    def test_docker_requires_selected_successful_package_before_download(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        docker = text.split("\n  docker:\n", 1)[1]
+        guard = re.search(r"(?m)^        if: (always\(\).*?)$", docker).group(1)
+        download = re.search(r"(?m)^      - uses: actions/download-artifact@v4\n        if: (.*)$", docker).group(1)
+
+        def evaluate(expression, package, package_result, docker=True, scope="success"):
+            values = {"always()": True, "success()": True, "cancelled()": False,
+                      "needs.scope.result": scope, "needs.scope.outputs.docker": str(docker).lower(),
+                      "needs.scope.outputs.package": package, "needs.package.result": package_result}
+            for field, value in values.items():
+                expression = expression.replace(field, repr(value))
+            expression = expression.replace("&&", " and ").replace("||", " or ")
+            expression = re.sub(r"!(?!=)", " not ", expression)
+            parsed = ast.parse(expression.strip(), mode="eval")
+            allowed = (ast.Expression, ast.BoolOp, ast.UnaryOp, ast.Compare, ast.Constant,
+                       ast.And, ast.Or, ast.Not, ast.Eq, ast.NotEq)
+            self.assertTrue(all(isinstance(node, allowed) for node in ast.walk(parsed)))
+            return eval(compile(parsed, "<CI guard>", "eval"), {"__builtins__": {}}, {})
+
+        for package, package_result in [("false", "success"), ("", "success"), ("yes", "success"),
+                                        ("true", "failure"), ("true", "cancelled"), ("true", "skipped")]:
+            with self.subTest(package=package, result=package_result):
+                self.assertTrue(evaluate(guard, package, package_result))
+                self.assertFalse(evaluate(download, package, package_result))
+        self.assertFalse(evaluate(guard, "true", "success"))
+        self.assertTrue(evaluate(download, "true", "success"))
+        self.assertFalse(evaluate(guard, "false", "success", docker=False))
+        self.assertFalse(evaluate(download, "false", "success", docker=False))
+        self.assertTrue(evaluate(guard, "true", "success", scope="failure"))
+        self.assertFalse(evaluate(download, "true", "success", scope="failure"))
+
+    def test_reused_reports_live_as_long_as_their_packages(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        package = ci.split("\n  package:\n", 1)[1].split("\n  docker:\n", 1)[0]
+        ui = ci.split("\n  ui:\n", 1)[1].split("\n  package:\n", 1)[0]
+        self.assertRegex(package, r"(?s)name: ui-results\s+path: dist/ui-results/\s+overwrite: true\s+retention-days: 7")
+        self.assertRegex(ui, r"(?s)name: ui-results\s+path: dist/ui-results/\s+overwrite: true\s+retention-days: 3")
+        self.assertRegex(release, r"(?s)name: anirss-release-candidate\s+path: \|.*?overwrite: true\s+retention-days: 30")
 
 
 if __name__ == "__main__":
