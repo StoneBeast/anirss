@@ -1055,7 +1055,7 @@ try {
   // mistaking a cache hit or arbitrarily delayed timer for a Vue update.
   const row = await page.locator('.download-table tbody tr').first().elementHandle()
   const card = await page.locator('.download-card').first().elementHandle()
-  async function pollAfterBaseChange() {
+  async function pollAfterBaseChange(onVisible = false) {
     const pollMarker = randomUUID()
     const pollResponse = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
       r.request().headers()['x-anirss-poll'] === '1' &&
@@ -1064,6 +1064,10 @@ try {
       headers: { 'X-CSRF-Token': csrfToken }, data: { note: pollMarker }
     })
     expect(changedBase.status()).toBe(200)
+    // Keep the first invocation on the actual 12-second interval. Later
+    // assertions exercise the same production visibility-triggered poll and
+    // actual response instead of waiting for an additional timer cycle.
+    if (onVisible) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await (await pollResponse).finished()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   }
@@ -1716,7 +1720,7 @@ try {
   expect((await tooLarge.json()).code).toBe('FILE_TOO_LARGE')
   const validTorrent = Buffer.from('d4:infod6:lengthi1024e4:name10:demo01.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee')
   await page.locator('#x-files').setInputFiles({ name: 'valid.torrent', mimeType: 'application/x-bittorrent', buffer: validTorrent })
-  await pollAfterBaseChange()
+  await pollAfterBaseChange(true)
   const selectedTorrent = await page.locator('#x-files').evaluate(async input => Promise.all([...input.files].map(async file => ({
     name:file.name, bytes:[...new Uint8Array(await file.arrayBuffer())]
   }))))
@@ -2303,6 +2307,7 @@ try {
     return route.continue()
   }
   await page.route(api + 'state', pausePoll)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect.poll(() => Boolean(heldPoll), { timeout:20000 }).toBe(true)
   await page.getByRole('button', { name: '退出登录' }).click()
   await title('登录 AniRSS')
