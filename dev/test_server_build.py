@@ -118,6 +118,73 @@ class ServerBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
             stage(unknown)
 
+    def test_source_runtime_revalidates_after_build_and_move(self):
+        stage = runpy.run_path(str(ROOT / "dev/build-next.py"))["stage_source_runtime"]
+        target = self.root / "runtime"
+
+        def new_candidate(root):
+            (root / "new.js").write_text("new", encoding="utf8")
+
+        def appeared(root):
+            new_candidate(root)
+            target.mkdir()
+            (target / "keep.txt").write_text("keep", encoding="utf8")
+
+        with patch.dict(stage.__globals__, stage_stable=appeared):
+            with self.assertRaisesRegex(ValueError, "unrecognized runtime|changed"):
+                stage(target)
+        self.assertEqual((target / "keep.txt").read_text(encoding="utf8"), "keep")
+
+        # A real generated directory may acquire a data directory while the
+        # new build is running. Preserve both the original runtime and data.
+        other = self.root / "runtime2"
+        with patch.dict(stage.__globals__, stage_stable=new_candidate):
+            stage(other)
+
+        def data_appeared(root):
+            new_candidate(root)
+            (other / "data").mkdir()
+            (other / "data/keep.txt").write_text("keep", encoding="utf8")
+
+        with patch.dict(stage.__globals__, stage_stable=data_appeared):
+            with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
+                stage(other)
+        self.assertEqual((other / "data/keep.txt").read_text(encoding="utf8"), "keep")
+
+        moved = self.root / "runtime3"
+        with patch.dict(stage.__globals__, stage_stable=new_candidate):
+            stage(moved)
+        rename = Path.rename
+
+        def post_move(self, dest):
+            result = rename(self, dest)
+            if self == moved and Path(dest).name == "previous":
+                (result / "data").mkdir()
+                (result / "data/keep.txt").write_text("keep", encoding="utf8")
+            return result
+
+        with patch.dict(stage.__globals__, stage_stable=new_candidate), patch.object(Path, "rename", post_move):
+            with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
+                stage(moved)
+        self.assertEqual((moved / "data/keep.txt").read_text(encoding="utf8"), "keep")
+
+        late = self.root / "runtime4"
+        with patch.dict(stage.__globals__, stage_stable=new_candidate):
+            stage(late)
+
+        def after_install(self, dest):
+            result = rename(self, dest)
+            if self.name == "candidate" and Path(dest) == late:
+                (self.parent / "previous/data").mkdir()
+                (self.parent / "previous/data/keep.txt").write_text("keep", encoding="utf8")
+            return result
+
+        with patch.dict(stage.__globals__, stage_stable=new_candidate), patch.object(Path, "rename", after_install):
+            with self.assertRaisesRegex(ValueError, "unrecognized runtime"):
+                stage(late)
+        self.assertEqual((late / "data/keep.txt").read_text(encoding="utf8"), "keep")
+        self.assertFalse(list(self.root.glob("anirss-source-*")))
+
     def test_shared_docker_runtime(self):
         write = runpy.run_path(str(ROOT / "dev/build-next.py"))["write_runtime_dockerfile"]
         out = self.root / "Dockerfile.runtime"

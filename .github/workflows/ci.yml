@@ -361,7 +361,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build -t anirss:source-ci .
-          cid=$(docker create -p 127.0.0.1::8777 anirss:source-ci)
+          cid=$(docker create --entrypoint npm -p 127.0.0.1::8777 anirss:source-ci start)
           trap 'docker rm -fv "$cid" >/dev/null' EXIT
           mkdir .ci-source
           docker cp "$cid:/app/app/." .ci-source/

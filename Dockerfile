@@ -7,8 +7,7 @@ COPY package.json package-lock.json ./
 COPY web/package.json web/package-lock.json ./web/
 RUN npm ci && npm ci --prefix web
 COPY . .
-RUN npm --prefix web run build:stable:web \
-    && python3 -X utf8 dev/build-next.py --source-runtime dist/source-runtime
+RUN npm run build:runtime
 
 # BEGIN ANIRSS RUNTIME
 FROM node:24-alpine

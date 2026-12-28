@@ -36,6 +36,7 @@ const { gunzipSync } = require('zlib');
 const assert = require('assert');
 const { spawn, spawnSync } = require('child_process');
 const { AuthClient } = require('./auth-helper');
+const { pythonCommand } = require('./python-command');
 
 const ROOT = path.resolve(__dirname, '..');
 const NODE = process.execPath;
@@ -404,6 +405,16 @@ async function prepareRelease() {
   const missingDirect = spawnSync(NODE, ['.'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 });
   assert.strictEqual(missingDirect.status, 1, '原 node . 入口不能回退旧版服务');
   assert.match(missingDirect.stderr, /npm run build:runtime/);
+  const missingWrapper = IS_WIN
+    ? spawnSync('cmd.exe', ['/d', '/c', 'start.cmd'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 })
+    : spawnSync('bash', ['start.sh'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 5000 });
+  assert.strictEqual(missingWrapper.status, 1, '启动脚本应传播未构建错误且不能暂停');
+  assert.match(missingWrapper.stderr, /npm run build:runtime/);
+  const missingNpm = IS_WIN
+    ? spawnSync('cmd.exe', ['/d', '/c', 'npm start'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 10000 })
+    : spawnSync('npm', ['start'], { cwd: dir, env: baseEnv(), encoding: 'utf8', timeout: 10000 });
+  assert.strictEqual(missingNpm.status, 1, 'npm start 不能回退旧版服务');
+  assert.match(missingNpm.stderr, /npm run build:runtime/);
   assert.ok(!fs.existsSync(path.join(dir, 'data')));
   const runtime = path.join(dir, 'dist/source-runtime');
   fs.cpSync(prepareStableRuntime(), runtime, { recursive: true });
@@ -456,6 +467,27 @@ async function prepareDocker() {
     encoding: 'utf8',
   });
   assert.strictEqual(dockerfile.status, 0, dockerfile.stderr || dockerfile.stdout);
+  // Exercise the actual npm CLI in the runtime-only layout (no dev directory).
+  // Offline password reset gives the same entry/argument forwarding without
+  // leaving an npm -> shell -> server process tree behind on failure.
+  const resetDir = path.join(TMP, 'data', 'docker-npm-entry');
+  fs.mkdirSync(resetDir, { recursive: true });
+  fs.writeFileSync(path.join(resetDir, 'config.json'), '{}');
+  assert.ok(!fs.existsSync(path.join(dir, 'dev')));
+  const resetOptions = {
+    cwd: dir,
+    env: { ...baseEnv(), ANIRSS_DATA: resetDir, NODE_ENV: 'production' },
+    input: 'isolated-docker-npm-password\n',
+    encoding: 'utf8',
+    timeout: 10000,
+  };
+  const args = ['start', '--', '--reset-auth', '--username', 'docker-npm', '--password-stdin'];
+  const reset = IS_WIN
+    ? spawnSync('cmd.exe', ['/d', '/c', `npm ${args.join(' ')}`], resetOptions)
+    : spawnSync('npm', args, resetOptions);
+  assert.strictEqual(reset.status, 0, `Docker 运行目录 npm start 失败：${reset.stderr || reset.stdout}`);
+  assert.match(reset.stdout, /管理员密码已重置（用户：docker-npm）/);
+  assert.ok(!reset.stdout.includes('isolated-docker-npm-password'));
   const dataDir = path.join(TMP, 'data', 'docker');
   const name = 'docker';
   return {
@@ -475,15 +507,6 @@ async function prepareDocker() {
       },
     }),
   };
-}
-
-function pythonCommand() {
-  if (process.env.ANIRSS_PYTHON) return process.env.ANIRSS_PYTHON;
-  for (const candidate of ['python3', 'python']) {
-    const probe = spawnSync(candidate, ['-c', 'import tarfile,gzip'], { stdio: 'ignore' });
-    if (probe.status === 0) return candidate;
-  }
-  throw new Error('找不到可用的 Python 3，FPK 形态需要 python3（或用 ANIRSS_PYTHON 指定）');
 }
 
 function extractTar(archive, dest) {

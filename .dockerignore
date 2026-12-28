@@ -36,6 +36,8 @@
 !dev/build-server.js
 !dev/bundle-server.js
 !dev/libarchive-notices.txt
+!dev/python-command.js
+!dev/run-python.js
 !web/
 !web/package.json
 !web/package-lock.json

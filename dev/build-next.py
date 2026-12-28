@@ -79,36 +79,98 @@ def stage_stable(root):
         raise ValueError("Build the stable web frontend first")
 
 
+SOURCE_RUNTIME_MARKER = ".anirss-source-runtime"
+SOURCE_RUNTIME_SIGNATURE = b"AniRSS source runtime\n"
+
+
+def path_present(path):
+    return os.path.lexists(path)
+
+
+def directory_identity(path):
+    stat = path.stat(follow_symlinks=False)
+    return stat.st_dev, stat.st_ino
+
+
+def runtime_identity(target):
+    if not path_present(target):
+        return None
+    marker = target / SOURCE_RUNTIME_MARKER
+    if (target.is_symlink() or target.is_junction() or not target.is_dir()
+            or marker.is_symlink() or marker.is_junction() or not marker.is_file()
+            or marker.read_bytes() != SOURCE_RUNTIME_SIGNATURE or path_present(target / "data")):
+        raise ValueError(f"Refusing to replace unrecognized runtime directory: {target}")
+    return directory_identity(target)
+
+
+def move_to_vacant(source, target):
+    # Windows rename refuses an existing destination. On POSIX, reserve the
+    # vacant name exclusively, then replace only our own empty reservation;
+    # an existing or populated user directory must never be replaced.
+    if os.name == "nt":
+        source.rename(target)
+        return
+    target.mkdir()
+    reserved = directory_identity(target)
+    try:
+        if (target.is_symlink() or target.is_junction() or directory_identity(target) != reserved
+                or any(target.iterdir())):
+            raise ValueError(f"Runtime destination changed: {target}")
+        source.rename(target)
+    except BaseException:
+        if (target.is_dir() and not target.is_symlink() and not target.is_junction()
+                and directory_identity(target) == reserved):
+            try:
+                target.rmdir()  # Only the empty reservation, never new contents.
+            except OSError:
+                pass
+        raise
+
+
 def stage_source_runtime(target):
     # Only replace a directory previously produced by this builder. Assemble the
     # new runtime separately, so a failed build does not destroy the current one.
     target = target.absolute()
-    marker = ".anirss-source-runtime"
-    signature = b"AniRSS source runtime\n"
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.is_symlink() or target.is_junction() or (target.exists() and (
-            not target.is_dir() or not (target / marker).is_file()
-            or (target / marker).read_bytes() != signature or (target / "data").exists())):
-        raise ValueError(f"Refusing to replace unrecognized runtime directory: {target}")
+    target = target.parent.resolve(strict=True) / target.name
+    initial = runtime_identity(target)
     temp = Path(tempfile.mkdtemp(dir=target.parent, prefix="anirss-source-"))
+    temp_identity = directory_identity(temp)
     candidate = temp / "candidate"
     previous = temp / "previous"
     installed = False
     try:
         candidate.mkdir()
         stage_stable(candidate)
-        (candidate / marker).write_bytes(signature)
-        if target.exists():
-            target.rename(previous)
-        try:
-            candidate.rename(target)
-            installed = True
-        except OSError:
-            if previous.exists():
-                previous.rename(target)
-            raise
+        (candidate / SOURCE_RUNTIME_MARKER).write_bytes(SOURCE_RUNTIME_SIGNATURE)
+        staged = runtime_identity(candidate)
+        if runtime_identity(target) != initial:
+            raise ValueError(f"Runtime directory changed while building: {target}")
+        if initial is not None:
+            move_to_vacant(target, previous)
+            if runtime_identity(previous) != initial:
+                raise ValueError(f"Runtime directory changed while moving: {previous}")
+        move_to_vacant(candidate, target)
+        installed = True
+        if path_present(previous):
+            try:
+                if runtime_identity(previous) != initial:
+                    raise ValueError(f"Previous runtime changed before cleanup: {previous}")
+            except (OSError, ValueError):
+                # If someone wrote data through an old open directory after
+                # the move, restore it when the new runtime is still untouched.
+                if runtime_identity(target) == staged:
+                    move_to_vacant(target, candidate)
+                    installed = False
+                raise
+            shutil.rmtree(previous)
+    except BaseException:
+        if not installed and path_present(previous) and not path_present(target):
+            move_to_vacant(previous, target)
+        raise
     finally:
-        if installed or not previous.exists():
+        if (not path_present(previous) and temp.is_dir() and not temp.is_symlink()
+                and not temp.is_junction() and directory_identity(temp) == temp_identity):
             shutil.rmtree(temp)
         else:
             print(f"Previous runtime preserved at {previous}", file=sys.stderr)
