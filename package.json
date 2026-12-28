@@ -8,6 +8,7 @@
     "start": "node .",
     "build:runtime": "npm --prefix web run build:stable:web && node dev/run-python.js -X utf8 dev/build-next.py --source-runtime dist/source-runtime",
     "test": "node dev/unit.js && node dev/smoke.js && node dev/perf-check.js",
+    "test:runtime": "node dev/smoke.js --runtime && node dev/perf-check.js --runtime",
     "test:deploy": "node dev/deploy-test.js",
     "test:bundle": "tsc -p server/pilot && node dev/test-bundle.js",
     "build:openapi": "node dev/openapi.js",

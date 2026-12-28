@@ -316,6 +316,11 @@ def main():
                             str(target / "server/index.js"), args.version, "--stable"], cwd=WEB, check=True)
         if (target / "www/index.html").read_bytes() != (root / "app/www/index.html").read_bytes():
             raise ValueError("Wrong UI in FPK")
+        # Exercise the real packaged Fastify entry with the same business,
+        # session and cache assertions as the old regression reference.
+        for script in ("smoke.js", "perf-check.js"):
+            subprocess.run(["node", str(ROOT / "dev" / script), "--entry", str(target / "server/index.js")],
+                           cwd=ROOT, check=True, timeout=180)
         if os.name == "posix":
             subprocess.run(["node", str(ROOT / "dev/test-shutdown.js"), identity], cwd=target, check=True, timeout=30)
         subprocess.run(["node", "test.mjs"], cwd=WEB, check=True,

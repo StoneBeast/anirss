@@ -5,18 +5,15 @@
  * 1. 静态资源 gzip + ETag/304
  * 2. /api/state 的 ETag/304 与变更后失效
  * 3. /api/state gzip 体积对比
- * 用法：node dev/perf-check.js
+ * 用法：node dev/perf-check.js [--legacy | --runtime | --entry <server/index.js>]
  */
 
-const { spawn } = require('child_process');
-const path = require('path');
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const { AuthClient } = require('./auth-helper');
-
-const ROOT = path.join(__dirname, '..');
-const PORT = 18777;
-const APP = `http://127.0.0.1:${PORT}`;
+const { testTarget, withTestWorkspace, freePort, launch, waitHealthy, stopService } = require('./runtime-test-helper');
 
 function fail(msg) {
   console.error(`✗ ${msg}`);
@@ -26,85 +23,46 @@ function fail(msg) {
 
 // ANIRSS_PERF_DATA is an optional parent, never a directory to clear.
 async function withPerfData(parent, run) {
-  fs.mkdirSync(parent, { recursive: true });
-  const base = fs.realpathSync(parent);
-  const dataDir = fs.mkdtempSync(path.join(base, 'anirss-perf-'));
-  try {
-    return await run(dataDir);
-  } finally {
-    if (path.dirname(dataDir) !== base || !path.basename(dataDir).startsWith('anirss-perf-')) {
-      throw new Error(`Refusing to clean unexpected performance test directory: ${dataDir}`);
-    }
-    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  }
+  return withTestWorkspace(parent, 'anirss-perf-', run);
 }
 
-async function runPerf(DATA_DIR) {
+async function runPerf(DATA_DIR, target) {
+  const port = process.env.ANIRSS_PERF_PORT === undefined ? await freePort() : Number(process.env.ANIRSS_PERF_PORT);
+  assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
+  const APP = `http://127.0.0.1:${port}`;
+  const index = target.bundled ? fs.readFileSync(path.join(target.www, 'index.html')) : null;
+  const script = target.bundled ? `/${index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1]}` : '/app.js';
+  const css = target.bundled ? `/${index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1]}` : null;
 
   // 预置一个追番，避免空状态
   fs.writeFileSync(path.join(DATA_DIR, 'config.json'), JSON.stringify({
-    qb: { baseUrl: 'http://127.0.0.1:18999', username: 'u', password: 'p' },
+    qb: { baseUrl: '', username: '', password: '' },
     subs: [{
-      id: 's_perf1', name: '性能验证番', url: 'http://127.0.0.1:18999/rss.xml',
-      seen: {}, createdAt: Date.now(), updatedAt: Date.now(), intervalMin: 10,
+      id: 's_perf1', name: '性能验证番', url: 'http://127.0.0.1:1/rss.xml', enabled: true,
+      seen: {}, createdAt: Date.now(), updatedAt: Date.now(), lastRunAt: Date.now(), intervalMin: 10,
     }],
   }));
 
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (/^(ANIRSS_|QBRSS_|TRIM_)/.test(key)) delete env[key];
-  }
-  const child = spawn(process.execPath, [path.join(ROOT, 'dev', 'start-legacy.js')], {
+  const service = launch(target, {
     env: {
-      ...env,
       ANIRSS_DATA: DATA_DIR,
-      ANIRSS_PORT: String(PORT),
+      ANIRSS_PORT: String(port),
       ANIRSS_HOST: '127.0.0.1',
       TRIM_APPNAME: 'anirss-perf',
       ANIRSS_AUTH_USER: 'admin',
       ANIRSS_AUTH_PASS: 'perf-secret-123',
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let closed = false;
-  let spawnError;
-  const finished = new Promise((resolve) => child.once('close', () => { closed = true; resolve(); }));
-  child.once('error', (error) => { spawnError = error; });
-  child.stderr.on('data', (d) => process.stderr.write(d));
-  let announced = false;
-  let pending = '';
-  child.stdout.on('data', (chunk) => {
-    pending += chunk.toString();
-    const lines = pending.split(/\r?\n/);
-    pending = lines.pop();
-    if (lines.includes(`[anirss] listening on ${APP}`)) announced = true;
-  });
-
-  const waitHealth = async () => {
-    for (let i = 0; i < 50; i++) {
-      if (spawnError) throw spawnError;
-      if (closed) fail('服务启动前退出');
-      // Never contact a foreign service if the fixed test port is occupied.
-      if (announced) {
-        try {
-          const r = await fetch(`${APP}/api/health`, { signal: AbortSignal.timeout(1000) });
-          if (r.ok) return;
-        } catch { /* not up yet */ }
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    fail('服务未启动');
-  };
   try {
-    await waitHealth();
+    await waitHealthy(service, APP, target);
     const prefix = '/app/anirss-perf';
     const redirect = await fetch(APP + prefix, { redirect: 'manual' });
     if (redirect.status !== 302 || redirect.headers.get('location') !== `${prefix}/`) fail('网关入口缺少尾斜杠跳转');
     for (const [suffix, method, expected] of [
       ['/api/health', 'GET', 200],
       ['/api/state', 'GET', 401],
-      ['/app.js', 'HEAD', 200],
-      ['/app.js', 'POST', 405],
+      [script, 'HEAD', 200],
+      [script, 'POST', 405],
       ['/%ZZ', 'GET', 400],
       ['-other/api/health', 'GET', 404],
     ]) {
@@ -121,31 +79,37 @@ async function runPerf(DATA_DIR) {
     if (res.headers.get('cache-control') !== 'no-store'
       || res.headers.get('x-frame-options') !== 'DENY'
       || !res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'")) fail('首页缓存或嵌入限制异常');
-    await res.arrayBuffer();
+    const home = Buffer.from(await res.arrayBuffer());
+    if (index) {
+      assert.deepStrictEqual(home, index, '首页必须与构建的 Vue 资源一致');
+      assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404);
+    }
     res = await fetch(`${APP}/`, { headers: { 'If-None-Match': htmlEtag } });
     if (res.status !== 304) fail(`index.html If-None-Match 应返回 304，实际 ${res.status}`);
 
-    res = await fetch(`${APP}/app.js`);
-    if (res.headers.get('content-encoding') !== 'gzip') fail('app.js 应该 gzip 传输');
-    if (!res.headers.get('etag')) fail('app.js 缺少 ETag');
-    const gzLen = Number(res.headers.get('content-length'));
-    const jsEtag = res.headers.get('etag');
-    await res.arrayBuffer(); // Node fetch 会自动解压，体积用 Content-Length 比较
-    const plain = await fetch(`${APP}/app.js`, { headers: { 'Accept-Encoding': 'identity' } });
-    const plainLen = Number(plain.headers.get('content-length'));
-    if (plain.headers.get('cache-control') !== 'no-cache' || plain.headers.has('content-encoding')
-      || plain.headers.get('etag') !== jsEtag) fail('未压缩脚本缓存头异常');
-    await plain.arrayBuffer();
-    if (!(gzLen > 0 && gzLen < plainLen)) fail(`gzip 体积异常：${gzLen} >= ${plainLen}`);
-    console.log(`✓ app.js 压缩传输：${plainLen} -> ${gzLen} 字节（${Math.round(gzLen * 100 / plainLen)}%）`);
-
-    res = await fetch(`${APP}/app.js`, { headers: { 'If-None-Match': jsEtag } });
-    if (res.status !== 304) fail(`app.js If-None-Match 应返回 304，实际 ${res.status}`);
-    const head = await fetch(`${APP}/app.js`, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
-    if (head.status !== 200 || Number(head.headers.get('content-length')) !== plainLen
-      || (await head.arrayBuffer()).byteLength !== 0) fail('HEAD 应返回原始长度和空正文');
-    const hit = await fetch(`${APP}/app.js`, { headers: { 'If-None-Match': `"other", ${jsEtag}` } });
-    if (hit.status !== 304 || hit.headers.get('vary') !== 'Accept-Encoding') fail('多个 ETag 应匹配脚本缓存');
+    for (const asset of [script, css].filter(Boolean)) {
+      res = await fetch(APP + asset);
+      if (res.headers.get('content-encoding') !== 'gzip') fail(`${asset} 应该 gzip 传输`);
+      const etag = res.headers.get('etag');
+      if (!etag) fail(`${asset} 缺少 ETag`);
+      const gzLen = Number(res.headers.get('content-length'));
+      const decoded = Buffer.from(await res.arrayBuffer()); // fetch 自动解压
+      const plain = await fetch(APP + asset, { headers: { 'Accept-Encoding': 'identity' } });
+      const plainLen = Number(plain.headers.get('content-length'));
+      if (plain.headers.get('cache-control') !== 'no-cache' || plain.headers.has('content-encoding')
+        || plain.headers.get('etag') !== etag) fail('未压缩资源缓存头异常');
+      assert.deepStrictEqual(Buffer.from(await plain.arrayBuffer()), decoded);
+      if (target.bundled) assert.deepStrictEqual(decoded, fs.readFileSync(path.join(target.www, asset.slice(1))));
+      if (!(gzLen > 0 && gzLen < plainLen)) fail(`gzip 体积异常：${gzLen} >= ${plainLen}`);
+      console.log(`✓ ${asset} 压缩传输：${plainLen} -> ${gzLen} 字节（${Math.round(gzLen * 100 / plainLen)}%）`);
+      res = await fetch(APP + asset, { headers: { 'If-None-Match': etag } });
+      if (res.status !== 304) fail(`${asset} If-None-Match 应返回 304，实际 ${res.status}`);
+      const head = await fetch(APP + asset, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
+      if (head.status !== 200 || Number(head.headers.get('content-length')) !== plainLen
+        || (await head.arrayBuffer()).byteLength !== 0) fail('HEAD 应返回原始长度和空正文');
+      const hit = await fetch(APP + asset, { headers: { 'If-None-Match': `"other", ${etag}` } });
+      if (hit.status !== 304 || hit.headers.get('vary') !== 'Accept-Encoding') fail('多个 ETag 应匹配资源缓存');
+    }
     console.log('✓ 静态资源 ETag/304');
 
     // 登录获取会话 Cookie 与 CSRF 令牌
@@ -161,6 +125,7 @@ async function runPerf(DATA_DIR) {
     const stateBuf = Buffer.from(await res.arrayBuffer()); // fetch 已解压
     const state = JSON.parse(stateBuf.toString('utf8'));
     if (!Array.isArray(state.subs) || state.subs.length !== 1) fail('/api/state 数据异常');
+    assert.ok(state.subs[0].nextCheckAt > Date.now(), '性能测试追番不应在测试期间联系外部服务');
     const plainState = await client.raw('/api/state', { headers: { 'Accept-Encoding': 'identity' } });
     const plainStateLen = Number(plainState.headers.get('content-length'));
     await plainState.arrayBuffer();
@@ -191,16 +156,14 @@ async function runPerf(DATA_DIR) {
 
     console.log('\nperf-check 全部通过');
   } finally {
-    if (!closed) {
-      child.kill('SIGTERM');
-      const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
-      try { await finished; } finally { clearTimeout(timeout); }
-    }
+    await stopService(service);
   }
 }
 
 if (require.main === module) {
-  withPerfData(process.env.ANIRSS_PERF_DATA || os.tmpdir(), runPerf).catch((e) => {
+  const target = testTarget(process.argv.slice(2));
+  console.log(`性能回归：${target.bundled ? 'Fastify' : 'legacy'} ${target.app} ${target.version}`);
+  withPerfData(process.env.ANIRSS_PERF_DATA || os.tmpdir(), (dir) => runPerf(dir, target)).catch((e) => {
     console.error(e.message);
     process.exitCode = 1;
   });

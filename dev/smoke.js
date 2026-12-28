@@ -6,7 +6,7 @@
  *   - 内置一个假 RSS 源（可动态加条目）
  *   - 拉起真实 anirss 服务，逐项断言追番 / 正则 / 去重 / 失败重试 / 种子提交
  *
- * 运行：node dev/smoke.js
+ * 运行：node dev/smoke.js [--legacy | --runtime | --entry <server/index.js>]
  */
 
 const http = require('http');
@@ -14,26 +14,15 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const assert = require('assert');
-const { spawn } = require('child_process');
 const { parseTorrentInfo } = require('../app/server/bencode');
 const { buildZip } = require('./zip-builder');
 const { AuthClient } = require('./auth-helper');
+const { testTarget, withTestWorkspace, freePort, launch, waitHealthy, stopService, exitCode } = require('./runtime-test-helper');
 
-const NODE = process.execPath;
-const ROOT = path.resolve(__dirname, '..');
-const SERVER = path.join(ROOT, 'dev', 'start-legacy.js');
-// 默认放在仓库外的 work/ 下；沙箱或 CI 里可以用 ANIRSS_SMOKE_DATA 指到可写目录
-const DATA_DIR = process.env.ANIRSS_SMOKE_DATA || path.join(ROOT, '..', 'work', 'anirss-smoke-data');
-// 生产模式（不带 ANIRSS_DEV_ALLOW_CUSTOM_BASES）单独起一个实例：验证内置站点替换与 403
-const PROD_DATA_DIR = `${DATA_DIR}-prod`;
-const APP_PORT = 8788;
-const QB_PORT = 18080;
-const RSS_PORT = 18081;
-const PROXY_PORT = 18082;
-const PROD_PORT = 8789;
-const APP = `http://127.0.0.1:${APP_PORT}`;
-const PROD_APP = `http://127.0.0.1:${PROD_PORT}`;
-const QB = `http://127.0.0.1:${QB_PORT}`;
+const TARGET = testTarget(process.argv.slice(2));
+// All test paths and fixture ports are owned by this run. An optional
+// ANIRSS_SMOKE_DATA is a parent directory, never a recursive-delete target.
+let DATA_DIR, PROD_DATA_DIR, APP_PORT, QB_PORT, RSS_PORT, PROXY_PORT, PROD_PORT, APP, PROD_APP, QB;
 const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 let qbMode = 'ok'; // ok | fail | down
@@ -60,7 +49,7 @@ function startServer(handler, port) {
   return new Promise((resolve, reject) => {
     const server = http.createServer(handler);
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
+    server.listen(port ?? 0, '127.0.0.1', () => resolve(server));
   });
 }
 
@@ -384,6 +373,10 @@ async function startProxyMock() {
       res.writeHead(400);
       return res.end('bad proxy target');
     }
+    if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || ![QB_PORT, RSS_PORT].includes(Number(target.port))) {
+      res.writeHead(403);
+      return res.end('outside smoke fixtures');
+    }
     const proxied = http.request({
       hostname: target.hostname,
       port: Number(target.port) || 80,
@@ -614,21 +607,6 @@ async function mediaToolsChecks() {
   console.log('✓ 媒体库工具：字幕上传与目录复制 / 正片字幕同步改名 / 正则范围与捕获组 / 冲突和过期预览');
 }
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitHealth() {
-  for (let i = 0; i < 80; i++) {
-    try {
-      const res = await fetch(`${APP}/api/health`);
-      if (res.ok) return;
-    } catch { /* retry */ }
-    await sleep(100);
-  }
-  throw new Error('anirss 未在预期时间内启动');
-}
-
 /**
  * 生产模式（不带任何测试开关）单独起一个实例，验证：
  *   - 启动时把配置里的自定义站点替换成两个内置站点，并把追番迁到内置站点
@@ -637,7 +615,8 @@ async function waitHealth() {
  *   - 导出不包含站点
  */
 async function productionChecks() {
-  fs.rmSync(PROD_DATA_DIR, { recursive: true, force: true });
+  PROD_PORT = await freePort();
+  PROD_APP = `http://127.0.0.1:${PROD_PORT}`;
   fs.mkdirSync(PROD_DATA_DIR, { recursive: true });
   const sourceRoot = path.join(PROD_DATA_DIR, 'Private parent', 'Downloads');
   const libraryRoot = path.join(PROD_DATA_DIR, 'Another parent', 'Library');
@@ -650,35 +629,21 @@ async function productionChecks() {
     paths: [],
     subs: [{
       id: 's_legacy', name: '旧追番', baseId: 'b_legacy', path: 'RSS/Bangumi?bangumiId=7',
-      url: 'https://legacy.example/RSS/Bangumi?bangumiId=7', include: '1080p',
+      url: 'https://legacy.example/RSS/Bangumi?bangumiId=7', include: '1080p', enabled: false,
     }],
     extras: [], downloads: [], logs: [],
   }, null, 2));
 
-  const logPath = path.join(PROD_DATA_DIR, 'stdout.log');
-  const logFd = fs.openSync(logPath, 'a');
   const env = {
-    ...process.env, ANIRSS_DATA: PROD_DATA_DIR, ANIRSS_PORT: String(PROD_PORT), ANIRSS_HOST: '127.0.0.1',
+    ANIRSS_DATA: PROD_DATA_DIR, ANIRSS_PORT: String(PROD_PORT), ANIRSS_HOST: '127.0.0.1',
     ANIRSS_AUTH_USER: 'admin',
     ANIRSS_AUTH_PASS: 'prod-secret-123',
     TRIM_SERVICE_PORT: String(PROD_PORT),
     TRIM_DATA_ACCESSIBLE_PATHS: [sourceRoot, libraryRoot, sourceRoot, path.join(PROD_DATA_DIR, 'missing')].join(path.delimiter),
   };
-  delete env.ANIRSS_DEV_ALLOW_CUSTOM_BASES;
-  delete env.ANIRSS_DEV_ALLOW_LOCAL_FETCH;
-  const child = spawn(NODE, [SERVER], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], windowsHide: true });
-  const stop = () => {
-    try { child.kill('SIGTERM'); } catch { /* ignore */ }
-    try { fs.closeSync(logFd); } catch { /* ignore */ }
-  };
+  const service = launch(TARGET, { env, logFile: path.join(PROD_DATA_DIR, 'stdout.log') });
   try {
-    for (let i = 0; i < 80; i++) {
-      try {
-        const res = await fetch(`${PROD_APP}/api/health`);
-        if (res.ok) break;
-      } catch { /* retry */ }
-      await sleep(100);
-    }
+    await waitHealthy(service, PROD_APP, TARGET);
 
     // 环境变量预置成功时，首个请求即看到已初始化状态
     const prodClient = clientFor(PROD_APP);
@@ -743,54 +708,33 @@ async function productionChecks() {
     assert.strictEqual(exp.auth, undefined, '导出不应包含鉴权信息');
     console.log('✓ 生产模式：导入后内存/磁盘一致 / 导出不含站点与鉴权');
   } finally {
-    stop();
+    await stopService(service);
   }
 }
 
 async function securityLifecycleChecks() {
-  const SEC_PORT = 8790;
+  const SEC_PORT = await freePort();
   const SEC_APP = `http://127.0.0.1:${SEC_PORT}`;
   const SEC_DATA = `${DATA_DIR}-sec`;
-  fs.rmSync(SEC_DATA, { recursive: true, force: true });
   fs.mkdirSync(SEC_DATA, { recursive: true });
+  fs.writeFileSync(path.join(SEC_DATA, 'config.json'), '{}');
 
   const spawnSec = (extraEnv = {}) => {
     const env = {
-      ...process.env,
       ANIRSS_DATA: SEC_DATA,
       ANIRSS_PORT: String(SEC_PORT),
       ANIRSS_HOST: '127.0.0.1',
       ...extraEnv,
     };
-    delete env.ANIRSS_DEV_ALLOW_CUSTOM_BASES;
-    delete env.ANIRSS_DEV_ALLOW_LOCAL_FETCH;
-    return spawn(NODE, [SERVER], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    return launch(TARGET, { env, logFile: path.join(SEC_DATA, 'stdout.log') });
   };
 
-  const waitUp = async () => {
-    for (let i = 0; i < 80; i++) {
-      try {
-        const r = await fetch(`${SEC_APP}/api/health`);
-        if (r.ok) return;
-      } catch { /* retry */ }
-      await sleep(100);
-    }
-    throw new Error('安全烟测实例未能启动');
-  };
-
-  const stopChild = async (c) => {
-    if (!c || c.exitCode !== null) return;
-    try { c.kill('SIGTERM'); } catch { /* ignore */ }
-    for (let i = 0; i < 40 && c.exitCode === null; i++) await sleep(50);
-    if (c.exitCode === null) {
-      try { c.kill('SIGKILL'); } catch { /* ignore */ }
-      await sleep(100);
-    }
-  };
+  const waitUp = () => waitHealthy(child, SEC_APP, TARGET);
+  const stopChild = stopService;
 
   // 1) 无效 ANIRSS_AUTH_PASS 启动必须 fail-fast 退出
   const badProc = spawnSec({ ANIRSS_AUTH_PASS: 'short' });
-  const badExit = await new Promise((resolve) => badProc.on('exit', resolve));
+  const badExit = await exitCode(badProc);
   assert.notStrictEqual(badExit, 0, '过短 ANIRSS_AUTH_PASS 应启动失败');
 
   // 2) 正常环境变量初始化 + 写入一条业务数据（后续验证离线重置不丢数据）
@@ -805,12 +749,12 @@ async function securityLifecycleChecks() {
     assert.strictEqual(addedPath.status, 201);
     const savedQb = await c1.json('/api/qb/config', {
       method: 'PUT',
-      body: { baseUrl: 'http://127.0.0.1:18099', username: 'sec-qb', password: 'sec-qb-password-!@#', skipTlsVerify: false },
+      body: { baseUrl: '', username: 'sec-qb', password: 'sec-qb-password-!@#', skipTlsVerify: false },
     });
     assert.strictEqual(savedQb.status, 200);
     const savedProxy = await c1.json('/api/proxy', {
       method: 'PUT',
-      body: { enabled: false, type: 'http', host: '127.0.0.1', port: 17890, username: 'sec-proxy', password: 'sec-proxy-password-!@#' },
+      body: { enabled: false, type: 'http', host: '127.0.0.1', port: PROXY_PORT, username: 'sec-proxy', password: 'sec-proxy-password-!@#' },
     });
     assert.strictEqual(savedProxy.status, 200);
 
@@ -933,14 +877,13 @@ async function securityLifecycleChecks() {
     // 8) 离线 --reset-auth：停服重置密码，旧会话失效且全部业务数据完好
     const preResetCookie = c2.cookieHeader();
     await stopChild(child);
-    const resetProc = spawn(NODE, [SERVER, '--reset-auth', '--password-stdin'], {
-      cwd: ROOT,
-      env: { ...process.env, ANIRSS_DATA: SEC_DATA },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
+    const resetProc = launch(TARGET, {
+      args: ['--reset-auth', '--password-stdin'],
+      env: { ANIRSS_DATA: SEC_DATA },
+      stdin: true,
     });
-    resetProc.stdin.end('offline-reset-9999\n');
-    const resetCode = await new Promise((resolve) => resetProc.on('exit', resolve));
+    resetProc.child.stdin.end('offline-reset-9999\n');
+    const resetCode = await exitCode(resetProc);
     assert.strictEqual(resetCode, 0, '离线重置密码应返回 0');
 
     child = spawnSec();
@@ -963,13 +906,13 @@ async function securityLifecycleChecks() {
     fs.unlinkSync(secKeyPath);
 
     const missingKeyProc = spawnSec();
-    const missingKeyCode = await new Promise((resolve) => missingKeyProc.on('exit', resolve));
+    const missingKeyCode = await exitCode(missingKeyProc);
     assert.notStrictEqual(missingKeyCode, 0, '缺少密钥时服务必须拒绝启动');
     assert.strictEqual(fs.existsSync(secKeyPath), false, '缺钥失败时不得自动生成替代 .secret.key');
     assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '缺钥失败时不得改写 config.json');
 
     const wrongKeyProc = spawnSec({ ANIRSS_SECRET_KEY: 'a'.repeat(64) });
-    const wrongKeyCode = await new Promise((resolve) => wrongKeyProc.on('exit', resolve));
+    const wrongKeyCode = await exitCode(wrongKeyProc);
     assert.notStrictEqual(wrongKeyCode, 0, '错误密钥时服务必须拒绝启动');
     assert.strictEqual(fs.readFileSync(secCfgPath, 'utf8'), cfgBeforeKeyLoss, '错误密钥时不得改写 config.json');
 
@@ -1084,46 +1027,46 @@ async function securityLifecycleChecks() {
     console.log('✓ 安全全生命周期：环境变量 fail-fast / 持久化会话 / 免密白名单重判 / 429 限流 / 吊销落盘 / 离线重置 / 损坏拒绝降级');
   } finally {
     await stopChild(child);
-    fs.rmSync(SEC_DATA, { recursive: true, force: true });
   }
 }
 
-async function main() {
-  fs.rmSync(DATA_DIR, { recursive: true, force: true });
+async function main(workspace) {
+  DATA_DIR = path.join(workspace, 'main');
+  PROD_DATA_DIR = path.join(workspace, 'production');
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(path.join(DATA_DIR, 'config.json'), '{}');
 
-  seedItems();
-  const qbServer = await startQbMock();
-  const rssServer = await startRssMock();
-  const proxyServer = await startProxyMock();
-
-  const logPath = path.join(DATA_DIR, 'stdout.log');
-  const logFd = fs.openSync(logPath, 'a');
-  const child = spawn(NODE, [SERVER], {
-    cwd: ROOT,
-    // ANIRSS_DEV_ALLOW_CUSTOM_BASES：站点已内置，烟测需要指向本机假 qB / 假 RSS 的自定义站点，
-    // 用这个测试开关保留配置里的站点并放开 bases 增删改接口
-    env: { ...process.env, ANIRSS_DATA: DATA_DIR, ANIRSS_PORT: String(APP_PORT), ANIRSS_HOST: '127.0.0.1', ANIRSS_DEV_ALLOW_CUSTOM_BASES: '1' },
-    stdio: ['ignore', logFd, logFd],
-    windowsHide: true,
-  });
-
-  const cleanup = async () => {
-    try { child.kill('SIGTERM'); } catch { /* ignore */ }
-    await sleep(300);
-    try { qbServer.close(); } catch { /* ignore */ }
-    try { rssServer.close(); } catch { /* ignore */ }
-    try { proxyServer.close(); } catch { /* ignore */ }
-    try { fs.closeSync(logFd); } catch { /* ignore */ }
-  };
-
+  const fixtures = [];
+  let service;
   try {
-    await waitHealth();
+    seedItems();
+    const qbServer = await startQbMock();
+    fixtures.push(qbServer);
+    QB_PORT = qbServer.address().port;
+    QB = `http://127.0.0.1:${QB_PORT}`;
+    const rssServer = await startRssMock();
+    fixtures.push(rssServer);
+    RSS_PORT = rssServer.address().port;
+    const proxyServer = await startProxyMock();
+    fixtures.push(proxyServer);
+    PROXY_PORT = proxyServer.address().port;
+    APP_PORT = await freePort();
+    APP = `http://127.0.0.1:${APP_PORT}`;
+    // Test-only custom bases allow the isolated mock qB/RSS fixtures.
+    service = launch(TARGET, {
+      env: { ANIRSS_DATA: DATA_DIR, ANIRSS_PORT: String(APP_PORT), ANIRSS_HOST: '127.0.0.1', ANIRSS_DEV_ALLOW_CUSTOM_BASES: '1' },
+      logFile: path.join(DATA_DIR, 'stdout.log'),
+    });
+    await waitHealthy(service, APP, TARGET);
 
     // 1) 未初始化拦截 + 安全响应头 + 并发 setup 原子性（仅 1 个成功，其余 409）
     const homeRes = await fetch(`${APP}/`);
     assert.strictEqual(homeRes.headers.get('x-frame-options'), 'DENY', 'HTML 应带 X-Frame-Options: DENY');
     assert.match(homeRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/, 'CSP 应带 frame-ancestors none');
+    if (TARGET.bundled) {
+      assert.deepStrictEqual(Buffer.from(await homeRes.arrayBuffer()), fs.readFileSync(path.join(TARGET.www, 'index.html')));
+      assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404, '新版运行目录不得回退旧页面');
+    } else await homeRes.arrayBuffer();
     const anonState = await fetch(`${APP}/api/state`);
     assert.strictEqual(anonState.status, 401);
     assert.strictEqual((await anonState.json()).code, 'AUTH_SETUP_REQUIRED');
@@ -1132,8 +1075,8 @@ async function main() {
     assert.match(healthResponse.headers.get('content-type'), /^application\/json/);
     const healthProbe = await healthResponse.json();
     assert.strictEqual(healthProbe.ok, true);
-    assert.strictEqual(healthProbe.app, 'anirss');
-    assert.strictEqual(healthProbe.version, require('../package.json').version);
+    assert.strictEqual(healthProbe.app, TARGET.app);
+    assert.strictEqual(healthProbe.version, TARGET.version);
     assert.strictEqual(healthProbe.port, Number(new URL(APP).port));
     assert.strictEqual(typeof healthProbe.socket, 'boolean');
     assert.ok(Number.isInteger(healthProbe.uptime) && healthProbe.uptime >= 0);
@@ -1332,11 +1275,19 @@ async function main() {
 
     rssItems.push({ id: 8, title: '[Sub] Test Anime - 07 [1080p][简日]', at: Date.now() });
     qbMode = 'down';
-    await expectError(
+    const outage = await expectError(
       () => api(`/api/subs/${subId}/check`, { method: 'POST', body: {} }),
       502,
-      'qBittorrent 不可用',
+      TARGET.bundled ? '服务器内部错误' : 'qBittorrent 不可用',
     );
+    assert.strictEqual(outage.data.code, 'QB_UNAVAILABLE');
+    if (TARGET.bundled) {
+      // The Fastify contract deliberately redacts public 5xx details while
+      // preserving the stable business code and authenticated diagnostic log.
+      assert.strictEqual(outage.data.error, '服务器内部错误');
+      const diagnostic = await api('/api/logs');
+      assert.ok(diagnostic.logs.some((entry) => entry.msg.includes('qBittorrent 不可用')));
+    }
     const stateDown = await api('/api/state');
     assert.strictEqual(stateDown.subs.find((s) => s.id === subId).seenCount, seenBefore, 'qB 不可用时不应吞掉新条目');
     qbMode = 'ok';
@@ -1665,8 +1616,8 @@ async function main() {
 
     // 补番：下载完成后自动挑正片 + 字幕，平铺到季目录
     const hlHash = 'e'.repeat(40);
-    const dlRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-smoke-dl-'));
-    const linkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-smoke-hl-'));
+    const dlRoot = fs.mkdtempSync(path.join(workspace, 'dl-'));
+    const linkRoot = fs.mkdtempSync(path.join(workspace, 'hl-'));
     const showDir = path.join(dlRoot, 'Show');
     fs.mkdirSync(path.join(showDir, 'subs'), { recursive: true });
     fs.mkdirSync(path.join(showDir, 'CDs'), { recursive: true });
@@ -2047,7 +1998,7 @@ async function main() {
 
     // 健康检查标识与导入配置（放在统计之后，因为导入是覆盖式的）
     const health = await api('/api/health');
-    assert.strictEqual(health.app, 'anirss');
+    assert.strictEqual(health.app, TARGET.app);
     // 导入前先让 qB 处于「已验证」、代理带密码，验证导入会保留验证状态和密码
     await api('/api/qb/test', { method: 'POST', body: {} });
     await api('/api/proxy', {
@@ -2080,7 +2031,7 @@ async function main() {
           needsSeed: true,
         }],
         extras: [],
-        qb: { baseUrl: 'http://127.0.0.1:18080', username: 'admin', skipTlsVerify: false, password: 'file-qb-pass' },
+        qb: { baseUrl: QB, username: 'admin', skipTlsVerify: false, password: 'file-qb-pass' },
         proxy: { enabled: false, type: 'http', host: '', port: 0, username: '', noProxy: '', skipTlsVerify: false, password: 'file-proxy-pass' },
       },
     });
@@ -2105,15 +2056,26 @@ async function main() {
 
     console.log(`\n全部通过。qB 收到 ${qbAdds.length} 个种子，RSS 拉取 ${rssHits} 次。`);
   } finally {
-    await cleanup();
+    await stopService(service);
+    for (const server of fixtures) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 }
 
-main().catch(async (e) => {
+withTestWorkspace(process.env.ANIRSS_SMOKE_DATA || os.tmpdir(), 'anirss-smoke-', async (workspace) => {
+  console.log(`烟测：${TARGET.bundled ? 'Fastify' : 'legacy'} ${TARGET.app} ${TARGET.version}`);
+  try { await main(workspace); } catch (error) {
+    for (const dir of [DATA_DIR, PROD_DATA_DIR, `${DATA_DIR}-sec`]) {
+      try {
+        const log = fs.readFileSync(path.join(dir, 'stdout.log'), 'utf8');
+        console.error(`\n--- anirss log (${path.basename(dir)}) ---\n${log.slice(-4000)}`);
+      } catch { /* ignore */ }
+    }
+    throw error;
+  }
+}).catch((e) => {
   console.error('\n烟测失败：', e && e.stack ? e.stack : e);
-  try {
-    const log = fs.readFileSync(path.join(DATA_DIR, 'stdout.log'), 'utf8');
-    console.error(`\n--- anirss log ---\n${log.slice(-4000)}`);
-  } catch { /* ignore */ }
   process.exitCode = 1;
 });
