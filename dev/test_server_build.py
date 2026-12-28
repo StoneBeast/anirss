@@ -26,6 +26,15 @@ class RuntimeInputsTest(unittest.TestCase):
                 result = subprocess.run([sys.executable, "-O", "-c", script], check=False)
                 self.assertEqual(result.returncode, expected)
 
+    def test_docker_allowlist_does_not_reopen_parent_directories(self):
+        rules = (ROOT / ".dockerignore").read_text(encoding="utf8").splitlines()
+        rules = [line.strip().rstrip("/") for line in rules if line.strip() and not line.startswith("#")]
+        self.assertEqual(rules[0], "**")
+        for path in ["web/node_modules/local.js", "web/.env", "web/dist/index.html",
+                     "app/www/app.js", "dev/.env", "server/.env"]:
+            for parent in Path(path).parents:
+                self.assertNotIn("!" + parent.as_posix(), rules)
+
 
 class ServerBuildTest(unittest.TestCase):
     def setUp(self):

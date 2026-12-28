@@ -362,6 +362,14 @@ jobs:
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.docker == 'true'
         run: |
           set -euo pipefail
+          # 用独立样本验证 Docker 的父目录匹配，避免本机依赖覆盖 npm ci 结果。
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture"/{web/node_modules,web/dist,web/src/nested,dev,app/www,server}
+          cp .dockerignore "$fixture/"
+          touch "$fixture"/{web/node_modules/local.js,web/.env,web/dist/index.html,dev/.env,app/www/app.js,server/.env}
+          touch "$fixture"/{web/package.json,web/src/main.ts,web/src/nested/App.vue}
+          printf 'FROM scratch\nCOPY . /\n' | docker buildx build -f - --output "type=local,dest=$fixture-out" "$fixture"
+          find "$fixture-out" -type f -printf '%P\n' | LC_ALL=C sort | diff -u <(printf '%s\n' web/package.json web/src/main.ts web/src/nested/App.vue) -
           docker build -t anirss:source-ci .
           cid=$(docker create --entrypoint npm -p 127.0.0.1::8777 anirss:source-ci start)
           trap 'docker rm -fv "$cid" >/dev/null' EXIT
