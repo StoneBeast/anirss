@@ -64,6 +64,8 @@ jobs:
     name: 发布前完整浏览器回归
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      candidate_sha256: ${{ steps.candidate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,7 +76,59 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm ci --prefix web
-      - run: npm run test:ui
+      - name: 解析候选版本号
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION="${INPUT_VERSION}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "版本号需要形如 1.13.3，实际收到：${VERSION}" >&2
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+      - name: 获取升级基线 1.16.2
+        uses: actions/checkout@v4
+        with:
+          ref: dde2db7521355d1195a8a48bd4e35ca180b54553
+          path: dist/baseline
+          persist-credentials: false
+      # This read-only gate builds the exact candidate, including the full
+      # FPK browser suite and old-version upgrade/rollback before publication.
+      - name: 构建正式候选包并验证升级、回滚和网关
+        run: |
+          set -euo pipefail
+          mkdir -p dist/ui-results
+          export ANIRSS_UI_RESULTS="$PWD/dist/ui-results"
+          npm --prefix web run build:stable -- --version "${VERSION}" --previous-server ../dist/baseline/app/server/index.js 2>&1 | tee dist/ui-results/console.log
+      - name: 核验候选 FPK 并记录摘要
+        id: candidate
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum "anirss-${VERSION}.fpk" > SHA256SUMS)
+          python3 dev/verify_ci_artifact.py --package-dir dist --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"
+          printf 'sha256=%s\n' "$(cut -d ' ' -f 1 dist/SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - name: 保存同次发布候选包与验收证据
+        uses: actions/upload-artifact@v4
+        with:
+          name: anirss-release-candidate
+          path: |
+            dist/anirss-*.fpk
+            dist/SHA256SUMS
+            dist/ui-results/
+          if-no-files-found: error
+          retention-days: 3
+      - name: 保存发布浏览器诊断
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ui-results
+          path: dist/ui-results/
+          retention-days: 3
 
   fpk:
     name: 构建并发布 FPK
@@ -108,23 +162,21 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - name: 下载本次已验收的正式候选包
+        uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-      - run: npm ci
-      - run: npm ci --prefix web
-      - name: 获取升级基线 1.16.2
-        uses: actions/checkout@v4
-        with:
-          ref: dde2db7521355d1195a8a48bd4e35ca180b54553
-          path: dist/baseline
-          persist-credentials: false
-      - name: 构建正式版并验证升级、回滚和网关
-        working-directory: web
-        run: npm run build:stable -- --version "${VERSION}" --previous-server ../dist/baseline/app/server/index.js
-
-      - name: 生成校验和
-        run: cd dist && sha256sum *.fpk > SHA256SUMS && cat SHA256SUMS
+          name: anirss-release-candidate
+          path: dist/candidate
+      - name: 独立核验候选包及浏览器验收证据
+        env:
+          CANDIDATE_SHA256: ${{ needs.ui.outputs.candidate_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 dev/verify_ci_artifact.py --package-dir dist/candidate --results-dir dist/candidate/ui-results --commit "$GITHUB_SHA" --version "$VERSION" --expected-sha "$CANDIDATE_SHA256"
+          cp "dist/candidate/anirss-${VERSION}.fpk" "dist/anirss-${VERSION}.fpk"
+          cp dist/candidate/SHA256SUMS dist/SHA256SUMS
+          python3 dev/verify_ci_artifact.py --package-dir dist --results-dir dist/candidate/ui-results --commit "$GITHUB_SHA" --version "$VERSION" --expected-sha "$CANDIDATE_SHA256"
+          (cd dist && sha256sum --strict -c SHA256SUMS && cat SHA256SUMS)
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4

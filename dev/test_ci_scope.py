@@ -182,6 +182,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: anirss-fpk", package)
         self.assertIn("if-no-files-found: error", package)
 
+    def test_release_handoff_keeps_read_only_candidate_and_both_publish_gates(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+                               text.split("jobs:\n", 1)[1]))
+        self.assertEqual(set(jobs), {"test", "ui", "fpk", "docker"})
+        candidate, publish = jobs["ui"], jobs["fpk"]
+        self.assertIn("permissions:\n  contents: read", text)
+        self.assertNotIn("contents: write", candidate)
+        self.assertNotIn("gh release", candidate)
+        self.assertNotIn("docker/build-push", candidate)
+        self.assertIn("ref: dde2db7521355d1195a8a48bd4e35ca180b54553", candidate)
+        self.assertIn('--previous-server ../dist/baseline/app/server/index.js', candidate)
+        self.assertIn('npm --prefix web run build:stable', candidate)
+        self.assertIn('candidate_sha256: ${{ steps.candidate.outputs.sha256 }}', candidate)
+        self.assertIn('python3 dev/verify_ci_artifact.py --package-dir dist --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"', candidate)
+        self.assertIn('name: anirss-release-candidate', candidate)
+        self.assertIn("needs: [test, ui]", publish)
+        self.assertNotIn("if: always()", publish)
+        self.assertIn("contents: write", publish)
+        self.assertIn("uses: actions/download-artifact@v4", publish)
+        self.assertIn("name: anirss-release-candidate", publish)
+        self.assertNotIn("run-id:", publish)
+        self.assertIn("CANDIDATE_SHA256: ${{ needs.ui.outputs.candidate_sha256 }}", publish)
+        self.assertIn('python3 dev/verify_ci_artifact.py --package-dir dist/candidate --results-dir dist/candidate/ui-results --commit "$GITHUB_SHA" --version "$VERSION" --expected-sha "$CANDIDATE_SHA256"', publish)
+        self.assertLess(publish.index("dev/verify_ci_artifact.py"), publish.index("gh release view"))
+        self.assertIn("name: anirss-fpk-${{ steps.version.outputs.version }}", publish)
+        self.assertIn("if: github.event_name == 'push'", publish)
+        self.assertIn("needs: fpk", jobs["docker"])
+        self.assertIn("if: github.event_name == 'push' || inputs.push_image", jobs["docker"])
+        self.assertIn("name: anirss-fpk-${{ env.VERSION }}", jobs["docker"])
+
 
 if __name__ == "__main__":
     unittest.main()
