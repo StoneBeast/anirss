@@ -214,6 +214,14 @@ try {
     const icon = await page.request.get(href)
     expect(icon.status()).toBe(200)
     expect(icon.headers()['content-type']).toContain('image/png')
+    const touchHref = await page.locator('link[rel="apple-touch-icon"]').evaluate(link => link.href)
+    expect(touchHref.startsWith(base + 'assets/')).toBeTruthy()
+    const touch = await page.request.get(touchHref)
+    expect(touch.status()).toBe(200)
+    expect(touch.headers()['content-type']).toContain('image/png')
+    const bytes = await touch.body()
+    expect(bytes.readUInt32BE(16)).toBe(180)
+    expect(bytes.readUInt32BE(20)).toBe(180)
   }
   if (packaged) {
     const health = await page.request.get(root + 'api/health')

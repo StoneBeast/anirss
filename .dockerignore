@@ -33,6 +33,7 @@
 !web/src/**/*.css
 !web/src/shared/ui.mjs
 !web/src/shared/favicon.png
+!web/src/shared/apple-touch-icon.png
 # 即使位于已放行的源码或打包资源目录内，也不复制本机依赖与环境配置。
 **/node_modules
 **/.env
