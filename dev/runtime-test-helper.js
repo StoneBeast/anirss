@@ -10,12 +10,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const ROOT = path.resolve(__dirname, '..');
 
-// Keep the old dispatcher available as an explicit regression reference while
-// running the exact same assertions against the supported packaged entrypoints.
+// Test the supported assembled runtime or a trusted unpacked FPK entrypoint.
 function testTarget(args) {
-  if (args.length === 1 && args[0] === '--legacy') {
-    return { entry: path.join(ROOT, 'dev/start-legacy.js'), app: 'anirss', version: require('../package.json').version, bundled: false };
-  }
   let entry;
   let server;
   if (args.length === 0 || (args.length === 1 && args[0] === '--runtime')) {
@@ -25,7 +21,7 @@ function testTarget(args) {
     entry = path.resolve(args[1]);
     server = path.dirname(entry);
   } else {
-    throw new Error('Usage: [--legacy | --runtime | --entry <built server/index.js>]');
+    throw new Error('Usage: [--runtime | --entry <built server/index.js>]');
   }
   for (const file of [entry, path.join(server, 'index.js'), path.join(server, 'api.bundle.js'), path.join(server, '../www/index.html')]) {
     assert.ok(fs.statSync(file, { throwIfNoEntry: false })?.isFile(), `Build runtime first: missing ${file}`);
@@ -34,7 +30,7 @@ function testTarget(args) {
   const { APP_NAME, APP_VERSION, BUNDLED_API } = require(path.join(server, 'util.js'));
   assert.strictEqual(BUNDLED_API, true);
   assert.ok(['anirss', 'anirss-next'].includes(APP_NAME), `Unexpected runtime ${APP_NAME}`);
-  return { entry, app: APP_NAME, version: APP_VERSION, bundled: true, www: path.join(server, '../www') };
+  return { entry, app: APP_NAME, version: APP_VERSION, www: path.join(server, '../www') };
 }
 
 function cleanEnv() {

@@ -6,7 +6,7 @@
  *   - 内置一个假 RSS 源（可动态加条目）
  *   - 拉起真实 anirss 服务，逐项断言追番 / 正则 / 去重 / 失败重试 / 种子提交
  *
- * 运行：node dev/smoke.js [--legacy | --runtime | --entry <server/index.js>]
+ * 运行：node dev/smoke.js [--runtime | --entry <server/index.js>]
  */
 
 const http = require('http');
@@ -697,16 +697,29 @@ async function productionChecks() {
           id: 's_imported', name: '导入追番', baseId: 'b_imported',
           path: 'RSS/Bangumi?bangumiId=9', url: 'https://example.test/RSS/Bangumi?bangumiId=9', enabled: false,
         }],
+        proxy: { enabled:false, type:'http', host:'127.0.0.1', port:PROXY_PORT,
+          scopes:['rss'], username:'import-fixture', password:'file-only' },
       },
     }, PROD_APP);
     assert.strictEqual(imported.totals.bases, 2, '导入后站点应仍是 2 个内置站点');
     const after = await api('/api/state', {}, PROD_APP);
     assert.deepStrictEqual(after.bases.map((b) => b.id), ['b_mikan', 'b_mikan_overseas'], '导入后内存态也应是内置站点');
     assert.strictEqual(after.subs[0].baseId, 'b_mikan', '导入的追番应迁移到内置站点');
+    assert.strictEqual(imported.imported.proxy, 1, '未配置的新设备应导入非敏感代理字段');
+    assert.strictEqual(after.proxy.host, '127.0.0.1');
+    assert.strictEqual(after.proxy.port, PROXY_PORT);
+    assert.strictEqual(after.proxy.username, 'import-fixture');
+    assert.strictEqual(after.proxy.hasPassword, false);
+    assert.deepStrictEqual(after.proxy.scopes, ['rss']);
+    const second = await api('/api/import', { method:'POST', body:{
+      proxy:{ enabled:false, type:'http', host:'127.0.0.1', port:1, scopes:[], password:'ignored' },
+    } }, PROD_APP);
+    assert.strictEqual(second.imported.proxy, undefined, '已有本机代理设置时导入不得覆盖');
+    assert.deepStrictEqual((await api('/api/state', {}, PROD_APP)).proxy, after.proxy);
     const exp = await (await prodClient.raw('/api/export')).json();
     assert.strictEqual(exp.bases, undefined, '导出不应包含站点');
     assert.strictEqual(exp.auth, undefined, '导出不应包含鉴权信息');
-    console.log('✓ 生产模式：导入后内存/磁盘一致 / 导出不含站点与鉴权');
+    console.log('✓ 生产模式：导入后内存/磁盘一致 / 新设备代理仅导入非敏感字段 / 保持本机代理与作用范围 / 导出不含站点与鉴权');
   } finally {
     await stopService(service);
   }
@@ -1063,10 +1076,8 @@ async function main(workspace) {
     const homeRes = await fetch(`${APP}/`);
     assert.strictEqual(homeRes.headers.get('x-frame-options'), 'DENY', 'HTML 应带 X-Frame-Options: DENY');
     assert.match(homeRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/, 'CSP 应带 frame-ancestors none');
-    if (TARGET.bundled) {
-      assert.deepStrictEqual(Buffer.from(await homeRes.arrayBuffer()), fs.readFileSync(path.join(TARGET.www, 'index.html')));
-      assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404, '新版运行目录不得回退旧页面');
-    } else await homeRes.arrayBuffer();
+    assert.deepStrictEqual(Buffer.from(await homeRes.arrayBuffer()), fs.readFileSync(path.join(TARGET.www, 'index.html')));
+    assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404, '新版运行目录不得回退旧页面');
     const anonState = await fetch(`${APP}/api/state`);
     assert.strictEqual(anonState.status, 401);
     assert.strictEqual((await anonState.json()).code, 'AUTH_SETUP_REQUIRED');
@@ -1278,16 +1289,14 @@ async function main(workspace) {
     const outage = await expectError(
       () => api(`/api/subs/${subId}/check`, { method: 'POST', body: {} }),
       502,
-      TARGET.bundled ? '服务器内部错误' : 'qBittorrent 不可用',
+      '服务器内部错误',
     );
     assert.strictEqual(outage.data.code, 'QB_UNAVAILABLE');
-    if (TARGET.bundled) {
-      // The Fastify contract deliberately redacts public 5xx details while
-      // preserving the stable business code and authenticated diagnostic log.
-      assert.strictEqual(outage.data.error, '服务器内部错误');
-      const diagnostic = await api('/api/logs');
-      assert.ok(diagnostic.logs.some((entry) => entry.msg.includes('qBittorrent 不可用')));
-    }
+    // The Fastify contract deliberately redacts public 5xx details while
+    // preserving the stable business code and authenticated diagnostic log.
+    assert.strictEqual(outage.data.error, '服务器内部错误');
+    const diagnostic = await api('/api/logs');
+    assert.ok(diagnostic.logs.some((entry) => entry.msg.includes('qBittorrent 不可用')));
     const stateDown = await api('/api/state');
     assert.strictEqual(stateDown.subs.find((s) => s.id === subId).seenCount, seenBefore, 'qB 不可用时不应吞掉新条目');
     qbMode = 'ok';
@@ -2065,7 +2074,7 @@ async function main(workspace) {
 }
 
 withTestWorkspace(process.env.ANIRSS_SMOKE_DATA || os.tmpdir(), 'anirss-smoke-', async (workspace) => {
-  console.log(`烟测：${TARGET.bundled ? 'Fastify' : 'legacy'} ${TARGET.app} ${TARGET.version}`);
+  console.log(`烟测：Fastify ${TARGET.app} ${TARGET.version}`);
   try { await main(workspace); } catch (error) {
     for (const dir of [DATA_DIR, PROD_DATA_DIR, `${DATA_DIR}-sec`]) {
       try {

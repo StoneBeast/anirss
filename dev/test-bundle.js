@@ -618,7 +618,7 @@ async function verifyListeners(context, headers, csrfToken, password) {
     await once(tcp.listen(0, '127.0.0.1'), 'listening');
     await once(socket.listen(socketPath), 'listening');
     const host = { host: '127.0.0.1', port: tcp.address().port };
-    // 独立于 Fastify 注册表，按 native-api 的方法和路径核对匿名请求的入口。
+    // 独立于 Fastify 注册表，按迁移前固化的方法和路径核对匿名请求的入口。
     const protectedPaths = {
       GET: [
         'auth/security', 'bases', 'cover/id', 'downloads', 'export', 'extras', 'hardlink/probe',

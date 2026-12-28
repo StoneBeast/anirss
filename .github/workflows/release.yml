@@ -48,6 +48,9 @@ jobs:
       - name: 单元测试
         run: node dev/unit.js
 
+      - name: 构建统一运行目录
+        run: npm run build:runtime
+
       - name: 端到端烟测（假 qB / 假 RSS）
         run: node dev/smoke.js
 
@@ -66,7 +69,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node dev/run-ui.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm ci --prefix web
+      - run: npm run test:ui
 
   fpk:
     name: 构建并发布 FPK

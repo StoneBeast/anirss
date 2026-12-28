@@ -32,7 +32,7 @@ def stage_server(target):
                             check=True, stdout=subprocess.PIPE)
     for name in json.loads(result.stdout):
         if name == "native-api.js":
-            continue
+            raise ValueError("Retired native API dispatcher in compiler output")
         dest = target / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "app/server" / name, dest)

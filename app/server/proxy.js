@@ -6,12 +6,11 @@ const http = require('http');
 const https = require('https');
 const util = require('./util');
 const { httpError } = util;
-const next = util.BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1';
 const scopes = ['rss', 'search', 'metadata', 'images', 'torrents', 'subtitles', 'updates'];
 let currentProxy = defaultProxy();
 function defaultProxy() {
   return {
-    ...(next ? { scopes: [...scopes] } : {}),
+    scopes: [...scopes],
     enabled: false,
     type: 'http',
     host: '',
@@ -54,7 +53,7 @@ function normalizeProxy(input, current) {
   if (!port && type === 'https') {port = 443;}
   if (port && (port < 1 || port > 65535)) {port = 0;}
   return {
-    ...(next ? { scopes: normalizeScopes(src.scopes) } : {}),
+    scopes: normalizeScopes(src.scopes),
     enabled: !!src.enabled,
     type,
     host,
@@ -70,7 +69,7 @@ function normalizeScopes(value) {
 }
 function proxyFor(scope, proxy = currentProxy) {
   // HTTP 将 null 和 undefined 视为使用全局代理，直连须显式禁用。
-  return next && proxy?.scopes && !proxy.scopes.includes(scope) ? defaultProxy() : proxy;
+  return proxy?.scopes && !proxy.scopes.includes(scope) ? defaultProxy() : proxy;
 }
 function isProxyEnabled(proxy) {
   const p = proxy || currentProxy;

@@ -80,83 +80,76 @@ async function start() {
   await auth.initFromEnv();
 
   // 正式与 Next 组装运行目录均配送 Fastify。缺包或初始化失败时在监听前退出。
-  let handlers: Parameters<typeof createHttpServer>[0];
-  if (utilModule.BUNDLED_API) {
-    const context = {
-      app: APP_NAME,
-      version: APP_VERSION,
-      port: PORT,
-      socket: !!SOCKET,
-      auth,
-      resolveContext: auth.resolveContext.bind(auth),
-      readState,
-      ...operations,
-      getCover: engine.getCover.bind(engine),
-      fetchImage: engine.fetchImage.bind(engine),
-      readMediaSubtitleJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
-      exportConfig: () => engine.exportConfig(),
-      importConfig: engine.importConfig.bind(engine),
-      readImportJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
-      readExtras: () => engine.extras.extrasPublic(),
-      probeHardlinkPath: engine.extras.probeHardlinkPath.bind(engine.extras),
-      saveHardlink: engine.extras.saveHardlink.bind(engine.extras),
-      updateExtraHardlink: engine.extras.updateExtraHardlink.bind(engine.extras),
-      linkExtra: engine.extras.linkExtra.bind(engine.extras),
-      readTorrentJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
-      readSubtitleJson: (stream: Readable) => readJson(stream, 64 * 1024 * 1024),
-      uploadSubtitles: engine.extras.addExtraSubsUpload.bind(engine.extras),
-      fetchSubtitles: engine.extras.addExtraSubsFromUrl.bind(engine.extras),
-      removeSubtitles: engine.extras.removeExtraSubs.bind(engine.extras),
-      addMagnet: engine.extras.addExtra.bind(engine.extras),
-      addTorrentFile: engine.extras.addExtraFile.bind(engine.extras),
-      deleteExtra: engine.extras.deleteExtra.bind(engine.extras),
-      refreshExtras: () => engine.extras.extrasStatus(),
-      previewExtraPaths: engine.extras.previewPaths.bind(engine.extras),
-      checkAll: () => engine.checkAll(),
-      getCachedItems: engine.getCachedItems.bind(engine),
-      createSub: engine.createSub.bind(engine),
-      findSub: engine.findSub.bind(engine),
-      setSubItemSkipped: engine.setSubItemSkipped.bind(engine),
-      checkSub: engine.checkSub.bind(engine),
-      previewSub: engine.previewSub.bind(engine),
-      logSubPreviewFailure: (message: string) => engine.log('error', `POST /api/subs/:id/preview -> ${message}`),
-      downloadFromSub: engine.downloadFromSub.bind(engine),
-      downloadExisting: engine.downloadExisting.bind(engine),
-      refreshSubMeta: engine.refreshSubMeta.bind(engine),
-      resetSub: engine.resetSub.bind(engine),
-      toggleSub: engine.toggleSub.bind(engine),
-      updateSub: engine.updateSub.bind(engine),
-      deleteSub: engine.deleteSub.bind(engine),
-      readLogs: () => engine.data.logs,
-      readBases: () => engine.data.bases,
-      readPaths: () => engine.data.paths,
-      resolveName: engine.resolveName.bind(engine),
-      guessEpisode: engine.guessEpisodeTool.bind(engine),
-      previewInput: engine.previewInput.bind(engine),
-      logPreviewFailure: (message: string) => engine.log('error', `POST /api/preview -> ${message}`),
-      searchBangumi: engine.searchBangumi.bind(engine),
-      logSearchFailure: (message: string) => engine.log('error', `GET /api/search -> ${message}`),
-      allowRedownload: engine.allowRedownload.bind(engine),
-      retryDownload: engine.retryDownload.bind(engine),
-      clearDownloads: () => engine.clearDownloads(),
-      readDownloads: engine.downloadsPublic.bind(engine),
-      qbStatus: engine.qbStatus.bind(engine),
-      readJson,
-      testProxy: engine.testProxy.bind(engine),
-      saveProxy: engine.saveProxy.bind(engine),
-      saveQb: engine.saveQb.bind(engine),
-      testQb: engine.testQb.bind(engine),
-      logQbFailure: (message: string) => engine.log('error', `POST /api/qb/test -> ${message}`),
-      checkForUpdates,
-      logUpdateFailure: (message: string) => engine.log('error', `POST /api/updates/check -> ${message}`),
-    };
-    const api: { createDispatcher(input: typeof context): Promise<NextDispatcher> } = require('./api.bundle.js');
-    handlers = { gatewayPrefix: GATEWAY_PREFIX, nextApi: await api.createDispatcher(context) };
-  } else {
-    const { createNativeApi }: typeof import('./native-api') = require('./native-api');
-    const handleApi = createNativeApi({ engine, auth, operations, readState, checkForUpdates, socket: !!SOCKET, port: PORT });
-    handlers = { gatewayPrefix: GATEWAY_PREFIX, auth, engine, handleApi };
-  }
+  const context = {
+    app: APP_NAME,
+    version: APP_VERSION,
+    port: PORT,
+    socket: !!SOCKET,
+    auth,
+    resolveContext: auth.resolveContext.bind(auth),
+    readState,
+    ...operations,
+    getCover: engine.getCover.bind(engine),
+    fetchImage: engine.fetchImage.bind(engine),
+    readMediaSubtitleJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
+    exportConfig: () => engine.exportConfig(),
+    importConfig: engine.importConfig.bind(engine),
+    readImportJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
+    readExtras: () => engine.extras.extrasPublic(),
+    probeHardlinkPath: engine.extras.probeHardlinkPath.bind(engine.extras),
+    saveHardlink: engine.extras.saveHardlink.bind(engine.extras),
+    updateExtraHardlink: engine.extras.updateExtraHardlink.bind(engine.extras),
+    linkExtra: engine.extras.linkExtra.bind(engine.extras),
+    readTorrentJson: (stream: Readable) => readJson(stream, 12 * 1024 * 1024),
+    readSubtitleJson: (stream: Readable) => readJson(stream, 64 * 1024 * 1024),
+    uploadSubtitles: engine.extras.addExtraSubsUpload.bind(engine.extras),
+    fetchSubtitles: engine.extras.addExtraSubsFromUrl.bind(engine.extras),
+    removeSubtitles: engine.extras.removeExtraSubs.bind(engine.extras),
+    addMagnet: engine.extras.addExtra.bind(engine.extras),
+    addTorrentFile: engine.extras.addExtraFile.bind(engine.extras),
+    deleteExtra: engine.extras.deleteExtra.bind(engine.extras),
+    refreshExtras: () => engine.extras.extrasStatus(),
+    previewExtraPaths: engine.extras.previewPaths.bind(engine.extras),
+    checkAll: () => engine.checkAll(),
+    getCachedItems: engine.getCachedItems.bind(engine),
+    createSub: engine.createSub.bind(engine),
+    findSub: engine.findSub.bind(engine),
+    setSubItemSkipped: engine.setSubItemSkipped.bind(engine),
+    checkSub: engine.checkSub.bind(engine),
+    previewSub: engine.previewSub.bind(engine),
+    logSubPreviewFailure: (message: string) => engine.log('error', `POST /api/subs/:id/preview -> ${message}`),
+    downloadFromSub: engine.downloadFromSub.bind(engine),
+    downloadExisting: engine.downloadExisting.bind(engine),
+    refreshSubMeta: engine.refreshSubMeta.bind(engine),
+    resetSub: engine.resetSub.bind(engine),
+    toggleSub: engine.toggleSub.bind(engine),
+    updateSub: engine.updateSub.bind(engine),
+    deleteSub: engine.deleteSub.bind(engine),
+    readLogs: () => engine.data.logs,
+    readBases: () => engine.data.bases,
+    readPaths: () => engine.data.paths,
+    resolveName: engine.resolveName.bind(engine),
+    guessEpisode: engine.guessEpisodeTool.bind(engine),
+    previewInput: engine.previewInput.bind(engine),
+    logPreviewFailure: (message: string) => engine.log('error', `POST /api/preview -> ${message}`),
+    searchBangumi: engine.searchBangumi.bind(engine),
+    logSearchFailure: (message: string) => engine.log('error', `GET /api/search -> ${message}`),
+    allowRedownload: engine.allowRedownload.bind(engine),
+    retryDownload: engine.retryDownload.bind(engine),
+    clearDownloads: () => engine.clearDownloads(),
+    readDownloads: engine.downloadsPublic.bind(engine),
+    qbStatus: engine.qbStatus.bind(engine),
+    readJson,
+    testProxy: engine.testProxy.bind(engine),
+    saveProxy: engine.saveProxy.bind(engine),
+    saveQb: engine.saveQb.bind(engine),
+    testQb: engine.testQb.bind(engine),
+    logQbFailure: (message: string) => engine.log('error', `POST /api/qb/test -> ${message}`),
+    checkForUpdates,
+    logUpdateFailure: (message: string) => engine.log('error', `POST /api/updates/check -> ${message}`),
+  };
+  const api: { createDispatcher(input: typeof context): Promise<NextDispatcher> } = require('./api.bundle.js');
+  const handlers = { gatewayPrefix: GATEWAY_PREFIX, nextApi: await api.createDispatcher(context) };
 
   const servers: Server[] = [];
   if (process.env.ANIRSS_PASSWORD_SOCKET) {
@@ -186,7 +179,7 @@ async function start() {
       server.close(() => resolve());
       server.closeIdleConnections?.();
     })));
-    if ('nextApi' in handlers) await handlers.nextApi.close();
+    await handlers.nextApi.close();
     destroyAgents();
     clearTimeout(deadline);
     // exit 钩子统一落盘，包括关闭期间完成的会话变更。
@@ -248,8 +241,8 @@ async function start() {
 
 // A direct node app/server/index.js (and node .) in a checkout must use
 // the same assembled runtime as npm start, never silently serve old pages.
-// Only the explicit legacy regression launcher still runs the source dispatcher.
-if (!utilModule.BUNDLED_API && process.env.ANIRSS_LEGACY_DEV !== '1') {
+// No alternative dispatcher exists in the checkout or staged runtime.
+if (!utilModule.BUNDLED_API) {
   require(path.join(APP_DIR, '..', 'dev/start-source.js'));
 } else {
   start().catch((e) => {

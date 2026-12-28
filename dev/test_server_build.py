@@ -15,11 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RuntimeInputsTest(unittest.TestCase):
     def test_extracted_web_resources(self):
-        # The old UI stays a frozen regression reference until parity is
-        # independently reviewed. Resource extraction itself must not alter it.
+        # The original resource bytes were verified before the reviewed removal.
+        # The canonical shared resources must now be standalone build inputs.
         shared = ROOT / "web/src/shared"
         for name in ("ui.mjs", "style.css", "style-classic.css", "auth.css", "favicon.png", "apple-touch-icon.png"):
-            self.assertEqual((shared / name).read_bytes(), (ROOT / "app/www" / name).read_bytes(), name)
+            self.assertTrue((shared / name).is_file(), name)
+        self.assertFalse((ROOT / "app/www/app.js").exists())
         for source in [ROOT / "web/index.html", *(ROOT / "web/src").rglob("*.ts"), *(ROOT / "web/src").rglob("*.vue")]:
             self.assertNotIn("app/www", source.read_text(encoding="utf8"), str(source))
         rules = (ROOT / ".dockerignore").read_text(encoding="utf8")
@@ -96,11 +97,15 @@ class ServerBuildTest(unittest.TestCase):
         target = self.root / "stage"
         for name in ("cli.js", "native-api.js", "local.js"):
             (self.out / name).write_bytes(name.encode())
-        manifest = subprocess.CompletedProcess([], 0, stdout=b'["cli.js", "native-api.js"]')
+        manifest = subprocess.CompletedProcess([], 0, stdout=b'["cli.js"]')
         with patch.dict(stage.__globals__, ROOT=self.root), patch.object(subprocess, "run", return_value=manifest):
             stage(target)
         self.assertEqual(list(target.iterdir()), [target / "cli.js"])
         self.assertEqual((target / "cli.js").read_bytes(), b"cli.js")
+        retired = subprocess.CompletedProcess([], 0, stdout=b'["native-api.js"]')
+        with patch.dict(stage.__globals__, ROOT=self.root), patch.object(subprocess, "run", return_value=retired):
+            with self.assertRaisesRegex(ValueError, "Retired native API"):
+                stage(self.root / "retired")
 
     def test_unpacked_server(self):
         verify = runpy.run_path(str(ROOT / "dev/build-next.py"))["verify_server"]

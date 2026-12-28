@@ -5,7 +5,7 @@
  * 1. 静态资源 gzip + ETag/304
  * 2. /api/state 的 ETag/304 与变更后失效
  * 3. /api/state gzip 体积对比
- * 用法：node dev/perf-check.js [--legacy | --runtime | --entry <server/index.js>]
+ * 用法：node dev/perf-check.js [--runtime | --entry <server/index.js>]
  */
 
 const assert = require('node:assert/strict');
@@ -30,9 +30,9 @@ async function runPerf(DATA_DIR, target) {
   const port = process.env.ANIRSS_PERF_PORT === undefined ? await freePort() : Number(process.env.ANIRSS_PERF_PORT);
   assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
   const APP = `http://127.0.0.1:${port}`;
-  const index = target.bundled ? fs.readFileSync(path.join(target.www, 'index.html')) : null;
-  const script = target.bundled ? `/${index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1]}` : '/app.js';
-  const css = target.bundled ? `/${index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1]}` : null;
+  const index = fs.readFileSync(path.join(target.www, 'index.html'));
+  const script = `/${index.toString().match(/src="\.\/(assets\/[^"/]+\.js)"/)[1]}`;
+  const css = `/${index.toString().match(/href="\.\/(assets\/[^"/]+\.css)"/)[1]}`;
 
   // 预置一个追番，避免空状态
   fs.writeFileSync(path.join(DATA_DIR, 'config.json'), JSON.stringify({
@@ -80,14 +80,12 @@ async function runPerf(DATA_DIR, target) {
       || res.headers.get('x-frame-options') !== 'DENY'
       || !res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'")) fail('首页缓存或嵌入限制异常');
     const home = Buffer.from(await res.arrayBuffer());
-    if (index) {
-      assert.deepStrictEqual(home, index, '首页必须与构建的 Vue 资源一致');
-      assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404);
-    }
+    assert.deepStrictEqual(home, index, '首页必须与构建的 Vue 资源一致');
+    assert.strictEqual((await fetch(`${APP}/app.js`)).status, 404);
     res = await fetch(`${APP}/`, { headers: { 'If-None-Match': htmlEtag } });
     if (res.status !== 304) fail(`index.html If-None-Match 应返回 304，实际 ${res.status}`);
 
-    for (const asset of [script, css].filter(Boolean)) {
+    for (const asset of [script, css]) {
       res = await fetch(APP + asset);
       if (res.headers.get('content-encoding') !== 'gzip') fail(`${asset} 应该 gzip 传输`);
       const etag = res.headers.get('etag');
@@ -99,7 +97,7 @@ async function runPerf(DATA_DIR, target) {
       if (plain.headers.get('cache-control') !== 'no-cache' || plain.headers.has('content-encoding')
         || plain.headers.get('etag') !== etag) fail('未压缩资源缓存头异常');
       assert.deepStrictEqual(Buffer.from(await plain.arrayBuffer()), decoded);
-      if (target.bundled) assert.deepStrictEqual(decoded, fs.readFileSync(path.join(target.www, asset.slice(1))));
+      assert.deepStrictEqual(decoded, fs.readFileSync(path.join(target.www, asset.slice(1))));
       if (!(gzLen > 0 && gzLen < plainLen)) fail(`gzip 体积异常：${gzLen} >= ${plainLen}`);
       console.log(`✓ ${asset} 压缩传输：${plainLen} -> ${gzLen} 字节（${Math.round(gzLen * 100 / plainLen)}%）`);
       res = await fetch(APP + asset, { headers: { 'If-None-Match': etag } });
@@ -162,7 +160,7 @@ async function runPerf(DATA_DIR, target) {
 
 if (require.main === module) {
   const target = testTarget(process.argv.slice(2));
-  console.log(`性能回归：${target.bundled ? 'Fastify' : 'legacy'} ${target.app} ${target.version}`);
+  console.log(`性能回归：Fastify ${target.app} ${target.version}`);
   withPerfData(process.env.ANIRSS_PERF_DATA || os.tmpdir(), (dir) => runPerf(dir, target)).catch((e) => {
     console.error(e.message);
     process.exitCode = 1;

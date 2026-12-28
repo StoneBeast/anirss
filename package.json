@@ -20,8 +20,8 @@
     "build:server": "node dev/build-server.js --write",
     "typecheck:server": "tsc -p server --noEmit",
     "check:server": "node dev/build-server.js",
-    "lint": "npm run check:server && eslint . && stylelint \"app/www/**/*.css\" \"web/src/shared/**/*.css\"",
-    "lint:fix": "eslint . --fix && stylelint \"app/www/**/*.css\" \"web/src/shared/**/*.css\" --fix"
+    "lint": "npm run check:server && eslint . && stylelint \"web/src/shared/**/*.css\"",
+    "lint:fix": "eslint . --fix && stylelint \"web/src/shared/**/*.css\" --fix"
   },
   "engines": {
     "node": ">=18"

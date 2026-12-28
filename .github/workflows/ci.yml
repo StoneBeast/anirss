@@ -391,9 +391,9 @@ jobs:
           mkdir -p "$fixture"/{web/node_modules,web/dist,web/src/nested,web/src/shared,dev,app/www,server}
           cp .dockerignore "$fixture/"
           touch "$fixture"/{web/node_modules/local.js,web/.env,web/dist/index.html,dev/.env,app/www/app.js,app/www/favicon.png,server/.env}
-          touch "$fixture"/{web/package.json,web/src/main.ts,web/src/nested/App.vue,web/src/shared/ui.mjs,web/src/shared/favicon.png,web/src/shared/style.css}
+          touch "$fixture"/{web/package.json,web/src/main.ts,web/src/nested/App.vue,web/src/shared/ui.mjs,web/src/shared/favicon.png,web/src/shared/apple-touch-icon.png,web/src/shared/style.css}
           printf 'FROM scratch\nCOPY . /\n' | docker buildx build -f - --output "type=local,dest=$fixture-out" "$fixture"
-          find "$fixture-out" -type f -printf '%P\n' | LC_ALL=C sort | diff -u <(printf '%s\n' web/package.json web/src/main.ts web/src/nested/App.vue web/src/shared/favicon.png web/src/shared/style.css web/src/shared/ui.mjs) -
+          find "$fixture-out" -type f -printf '%P\n' | LC_ALL=C sort | diff -u <(printf '%s\n' web/package.json web/src/main.ts web/src/nested/App.vue web/src/shared/apple-touch-icon.png web/src/shared/favicon.png web/src/shared/style.css web/src/shared/ui.mjs) -
           docker build -t anirss:source-ci .
           cid=$(docker create --entrypoint npm -p 127.0.0.1::8777 anirss:source-ci start)
           trap 'docker rm -fv "$cid" >/dev/null' EXIT

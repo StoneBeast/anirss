@@ -11,7 +11,6 @@ try {
   if (error.code !== 'EEXIST') throw error
 }
 Object.assign(process.env, {
-  ANIRSS_NEXT_DEV: '1',
   ANIRSS_HOST: '127.0.0.1',
   ANIRSS_PORT: '8778',
   ANIRSS_DATA: data

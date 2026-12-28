@@ -16,6 +16,8 @@ def plan(paths, full=False):
     for path in paths:
         if path.startswith("web/src/shared/"):
             jobs.update(("lint", "next", "package", "deploy", "docker"))
+            if path.endswith(".css"):
+                jobs.add("quick")
         elif path.startswith("web/") or path == "dev/build-next.py":
             jobs.update(("next", "package", "deploy", "docker"))
         elif path in ("Dockerfile", ".dockerignore", "docker-compose.yml"):
@@ -27,8 +29,6 @@ def plan(paths, full=False):
             "app/server/extras.js", "app/server/bencode.js",
         ):
             jobs.update(("lint", "test", "next", "quick"))
-        elif path.startswith("app/www/") and path.endswith(".css"):
-            jobs.update(("lint", "quick", "next", "package", "deploy", "docker"))
         else:
             full = True
     if full:

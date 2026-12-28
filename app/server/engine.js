@@ -4,7 +4,7 @@ const store_1 = require('./store');
 const connectionTargets = require('./connection-targets');
 const { qbFingerprint, qbTargetKey, sameQbTarget, proxyTargetKey, sameProxyTarget } = connectionTargets;
 const utilModule = require('./util');
-const { BUNDLED_API, APP_VERSION, uid, nowMs, httpError, badRequest, normalizeBaseUrl, validateFeedUrl, composeUrl, compileFilters, matchTitle, isMagnet, filenameFromUrl, looksLikeHtml, isHttpUrl, truncate, clampNumber, parseBool, todayStart, guessEpisode, ByteLruCache } = utilModule;
+const { APP_VERSION, uid, nowMs, httpError, badRequest, normalizeBaseUrl, validateFeedUrl, composeUrl, compileFilters, matchTitle, isMagnet, filenameFromUrl, looksLikeHtml, isHttpUrl, truncate, clampNumber, parseBool, todayStart, guessEpisode, ByteLruCache } = utilModule;
 const rss_1 = require('./rss');
 const http_1 = require('./http');
 const outboundModule = require('./outbound');
@@ -300,8 +300,8 @@ class Engine {
       return this.publicSub(sub);
     } catch (error) {
       const e = error;
-      // 上游错误可能带有响应正文，Next 的公开元数据和日志只保留固定提示。
-      const failure = (BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1') && (!e.status || e.status >= 500)
+      // 上游错误可能带有响应正文，公开元数据和日志只保留固定提示。
+      const failure = (!e.status || e.status >= 500)
         ? httpError(e.status || 500, '刷新番组信息失败，请稍后重试', e.status ? e.code : 'INTERNAL')
         : e;
       sub.meta.error = failure.message;
@@ -1986,7 +1986,15 @@ class Engine {
     }
     // 下载器和代理分别判断。旧版没有配置标记，按出厂值及测试记录识别。
     const defaults = (0, store_1.defaultData)();
-    const untouched = (key) => Object.entries(defaults[key]).every(([k, v]) => Reflect.get(next[key], k) === v);
+    const untouched = (key) => Object.entries(defaults[key]).every(([k, v]) => {
+      const current = Reflect.get(next[key], k);
+      // The unified proxy has a fresh default scopes array on each call.
+      // Compare its values, not identity; a locally selected scope still
+      // differs from the defaults and must not be replaced by the backup.
+      return Array.isArray(v)
+        ? Array.isArray(current) && current.length === v.length && v.every((scope, index) => scope === current[index])
+        : current === v;
+    });
     if (src.qb && typeof src.qb === 'object' && !next.qb.configured && untouched('qb')) {
       const qb = { ...defaults.qb };
       if (src.qb.baseUrl) {qb.baseUrl = normalizeBaseUrl(src.qb.baseUrl);}

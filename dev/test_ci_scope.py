@@ -20,7 +20,7 @@ class ScopeTests(unittest.TestCase):
     def test_next(self):
         self.assertEqual(plan(["web/src/App.vue", "docs/test.md"]), {"next", "package", "deploy", "docker"})
         self.assertEqual(plan(["dev/build-next.py"]), {"next", "package", "deploy", "docker"})
-        self.assertEqual(plan(["web/src/shared/style.css"]), {"lint", "next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["web/src/shared/style.css"]), {"lint", "quick", "next", "package", "deploy", "docker"})
         self.assertEqual(plan(["web/src/shared/ui.mjs"]), {"lint", "next", "package", "deploy", "docker"})
 
     def test_backend(self):
@@ -36,7 +36,8 @@ class ScopeTests(unittest.TestCase):
 
 
     def test_css(self):
-        self.assertEqual(plan(["app/www/style.css"]), {"lint", "quick", "next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["web/src/shared/style-classic.css"]), {"lint", "quick", "next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["app/www/style.css"]), plan([], full=True))
 
     def test_invalid_base_uses_full(self):
         with patch("ci_scope.subprocess.run") as git:
@@ -88,7 +89,7 @@ class ScopeTests(unittest.TestCase):
             docs = commit("docs/test file.md", "docs only")
             check(base, set())
             check(base, set(), main=True)
-            css = commit("app/www/style.css", "a {}")
+            css = commit("web/src/shared/style.css", "a {}")
             check(docs, {"lint", "quick", "next", "package", "deploy", "docker"})
             check(docs, plan([], full=True), main=True)
             next_commit = commit("web/src/App.vue", "app")

@@ -11,7 +11,7 @@ const {
   deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes, cleanFeedTitle,
   parseSizeText, classifySizeItem, sizeStats,
 } = require('../app/server/meta');
-const { normalizeProxy, isNoProxy, publicProxy, prepareProxyRequest, proxyError } = require('../app/server/proxy');
+const { normalizeProxy, isNoProxy, publicProxy, prepareProxyRequest, proxyError, proxyFor, isProxyEnabled } = require('../app/server/proxy');
 const { extractArchive, archiveKind } = require('../app/server/archive');
 const { buildZip } = require('./zip-builder');
 const zlib = require('zlib');
@@ -382,10 +382,18 @@ test('解析 Mikan 搜索页：多部作品、去重、排除导航链接', () =
   assert.strictEqual(works[0].homeUrl, 'https://mikanime.tv/Home/Bangumi/4032');
 });
 
-test('正式版忽略 Next 代理作用范围', () => {
+test('统一运行时代理作用范围：空范围直连、按服务选择并兼容旧配置', () => {
   const proxy = normalizeProxy({ scopes: [], enabled: true, host: 'localhost:7890' });
-  assert.strictEqual(Object.hasOwn(proxy, 'scopes'), false);
-  assert.strictEqual(Object.hasOwn(publicProxy(proxy), 'scopes'), false);
+  assert.deepStrictEqual(proxy.scopes, []);
+  assert.deepStrictEqual(publicProxy(proxy).scopes, []);
+  assert.strictEqual(isProxyEnabled(proxyFor('rss', proxy)), false);
+  const scoped = normalizeProxy({ ...proxy, scopes: ['rss', 'unknown', 'rss'] });
+  assert.deepStrictEqual(scoped.scopes, ['rss']);
+  assert.strictEqual(isProxyEnabled(proxyFor('rss', scoped)), true);
+  assert.strictEqual(isProxyEnabled(proxyFor('images', scoped)), false);
+  const migrated = normalizeProxy({ enabled: true, host: 'localhost:7890' });
+  assert.deepStrictEqual(migrated.scopes, ['rss', 'search', 'metadata', 'images', 'torrents', 'subtitles', 'updates']);
+  assert.strictEqual(isProxyEnabled(proxyFor('updates', migrated)), true);
 });
 
 test('代理配置规范化与 noProxy', () => {
@@ -1907,6 +1915,10 @@ test('硬链接：正片/字幕识别与规划', () => {
       mixed.saveQb({});
       assert.deepStrictEqual(mixed.importConfig(backup).imported, { proxy: 1 });
       assert.strictEqual(mixed.data.qb.username, 'admin');
+      const scopedOnly = new Engine(new Store(path.join(dir, 'scoped-only.json')));
+      scopedOnly.saveProxy({ scopes: [] });
+      assert.deepStrictEqual(scopedOnly.importConfig(backup).imported, { qb: 1 });
+      assert.deepStrictEqual(scopedOnly.data.proxy.scopes, [], '显式本机作用范围也是已配置状态');
 
       // 4) saveQb / saveProxy 更换目标时不输入新密码同样清除旧密码
       engine.saveQb({ baseUrl: 'http://new.local:9000', username: 'new', password: 'pw1' });

@@ -6,7 +6,6 @@ import util = require('./util');
 
 const { httpError } = util;
 
-const next = util.BUNDLED_API || process.env.ANIRSS_NEXT_DEV === '1';
 const scopes = ['rss', 'search', 'metadata', 'images', 'torrents', 'subtitles', 'updates'] as const;
 type Scope = typeof scopes[number];
 
@@ -38,7 +37,7 @@ let currentProxy = defaultProxy();
 
 function defaultProxy(): ProxyConfig {
   return {
-    ...(next ? { scopes: [...scopes] } : {}),
+    scopes: [...scopes],
     enabled: false,
     type: 'http',
     host: '',
@@ -86,7 +85,7 @@ function normalizeProxy(input?: ProxyInput | null, current?: ProxyInput | null):
   if (port && (port < 1 || port > 65535)) port = 0;
 
   return {
-    ...(next ? { scopes: normalizeScopes(src.scopes) } : {}),
+    scopes: normalizeScopes(src.scopes),
     enabled: !!src.enabled,
     type,
     host,
@@ -104,7 +103,7 @@ function normalizeScopes(value: unknown): Scope[] {
 
 function proxyFor(scope: Scope, proxy = currentProxy): ProxyConfig {
   // HTTP 将 null 和 undefined 视为使用全局代理，直连须显式禁用。
-  return next && proxy?.scopes && !proxy.scopes.includes(scope) ? defaultProxy() : proxy;
+  return proxy?.scopes && !proxy.scopes.includes(scope) ? defaultProxy() : proxy;
 }
 
 function isProxyEnabled(proxy?: Partial<ProxyConfig> | null) {

@@ -11,8 +11,8 @@ def main():
         icon = source.convert("RGBA")
 
     outputs = {
-        64: ("ICON.PNG", "app/ui/images/icon_64.png", "web/src/shared/favicon.png", "app/www/favicon.png"),
-        180: ("web/src/shared/apple-touch-icon.png", "app/www/apple-touch-icon.png"),
+        64: ("ICON.PNG", "app/ui/images/icon_64.png", "web/src/shared/favicon.png"),
+        180: ("web/src/shared/apple-touch-icon.png",),
         256: ("ICON_256.PNG", "app/ui/images/icon_256.png"),
     }
     for size, paths in outputs.items():

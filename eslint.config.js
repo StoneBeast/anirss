@@ -55,9 +55,9 @@ module.exports = defineConfig(
     rules: sharedRules,
   },
 
-  // 前端入口与功能模块使用浏览器原生 ES Modules。
+  // 前端共用工具以浏览器 ES Modules 提供给 Vue。
   {
-    files: ['app/www/**/*.{js,mjs}', 'web/src/shared/**/*.mjs'],
+    files: ['web/src/shared/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -65,9 +65,5 @@ module.exports = defineConfig(
     },
     plugins: { '@stylistic': stylistic },
     rules: sharedRules,
-  },
-  {
-    files: ['app/www/theme-init.js'],
-    languageOptions: { sourceType: 'script' },
   },
 );
