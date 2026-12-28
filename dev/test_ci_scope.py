@@ -111,6 +111,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(set(jobs), set(OUTPUTS) - {"quick"} | {"scope"})
         self.assertIn("node: ['20', '24']", jobs["test"])
         self.assertIn("name: 测试（Node ${{ matrix.node }}）", jobs["test"])
+        self.assertEqual(jobs["test"].count("uses: actions/setup-node@v4"), 1)
+        self.assertEqual(jobs["test"].count("&& matrix.node == '24'"), 4)
         for key, job in jobs.items():
             if key == "scope":
                 continue
@@ -142,6 +144,13 @@ class WorkflowTests(unittest.TestCase):
                         self.assertIn("uses: actions/upload-artifact@v4", step)
                     else:
                         condition = ordinary + selected
+                        # The named Node20 check still runs the actual shared
+                        # unit suite; only Node24 builds/runs the real runtime.
+                        if key == "test" and (step.startswith("uses: actions/setup-python@v5") or
+                                             step.startswith("name: 构建统一运行目录") or
+                                             step.startswith("name: 端到端烟测") or
+                                             step.startswith("name: 性能自检")):
+                            condition += " && matrix.node == '24'"
                     self.assertEqual(re.findall(r"(?m)^        if: (.*)$", step), [condition])
         self.assertEqual(re.findall(r"(?m)^      ([a-z]+): \$\{\{ steps.paths.outputs.\1 \}\}$",
                                     jobs["scope"]), list(OUTPUTS))

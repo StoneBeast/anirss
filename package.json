@@ -16,7 +16,7 @@
     "check:api": "node dev/test-openapi.js && node dev/api-types.js --check",
     "test:ui": "npm --prefix web test",
     "verify": "npm test && npm run test:deploy",
-    "verify:all": "npm run verify && npm run test:ui",
+    "verify:all": "npm run verify && npm --prefix web run test:built",
     "build:server": "node dev/build-server.js --write",
     "typecheck:server": "tsc -p server --noEmit",
     "check:server": "node dev/build-server.js",

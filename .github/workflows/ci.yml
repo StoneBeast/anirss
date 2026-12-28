@@ -176,28 +176,24 @@ jobs:
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/unit.js
 
-      # The Node 20 context still exercises the shared modules above. Both
-      # contexts then verify the supported Node 24 assembled Vue/Fastify runtime.
-      - uses: actions/setup-node@v4
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
-        with:
-          node-version: '24'
+      # Both matrix contexts exercise the shared modules on their named Node
+      # version. Only Node 24 is a supported assembled application runtime.
       - uses: actions/setup-python@v5
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true' && matrix.node == '24'
         with:
           python-version: '3.12'
       - name: 构建统一运行目录
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true' && matrix.node == '24'
         run: |
           npm ci --prefix web
           npm run build:runtime
 
       - name: 端到端烟测（假 qB / 假 RSS）
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true' && matrix.node == '24'
         run: node dev/smoke.js
 
       - name: 性能自检
-        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true' && matrix.node == '24'
         run: node dev/perf-check.js
 
   deploy:
