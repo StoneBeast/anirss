@@ -419,7 +419,10 @@ jobs:
             -H 'Content-Type: application/json' \
             -H "X-CSRF-Token: $CSRF" \
             -d '{"baseUrl":"http://127.0.0.1:18099","username":"docker-check","password":"secret"}' >/dev/null
-          docker restart anirss-ci >/dev/null
+          docker stop --timeout 10 anirss-ci >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' anirss-ci)" = 0
+          docker logs anirss-ci 2>&1 | grep -F '[anirss] SIGTERM received, shutting down'
+          docker start anirss-ci >/dev/null
           wait_ready
           curl -fsS -b .ci-cookies http://127.0.0.1:18777/api/state | grep -q '"username":"docker-check"'
           # 在运行中的容器执行重置，即时吊销旧会话，保留连接配置。
