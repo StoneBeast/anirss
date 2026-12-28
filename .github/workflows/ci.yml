@@ -102,6 +102,7 @@ jobs:
           name: anirss-next-image
           path: dist/anirss-next-image.tar.gz
           if-no-files-found: error
+          overwrite: true
           retention-days: 3
       - run: cd dist && sha256sum anirss-next-*.fpk > SHA256SUMS
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.next == 'true'
@@ -113,6 +114,7 @@ jobs:
             dist/anirss-next-*.fpk
             dist/SHA256SUMS
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   lint:
@@ -300,6 +302,7 @@ jobs:
         with:
           name: ui-results
           path: dist/ui-results/
+          overwrite: true
           retention-days: 3
 
   package:
@@ -352,6 +355,7 @@ jobs:
         with:
           name: ui-results
           path: dist/ui-results/
+          overwrite: true
           retention-days: 3
 
       - name: 上传构建产物
@@ -364,6 +368,7 @@ jobs:
             dist/*.fpk
             dist/SHA256SUMS
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   docker:

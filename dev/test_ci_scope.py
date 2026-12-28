@@ -213,6 +213,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("if: github.event_name == 'push' || inputs.push_image", jobs["docker"])
         self.assertIn("name: anirss-fpk-${{ env.VERSION }}", jobs["docker"])
 
+    def test_retry_replaces_same_run_artifacts_without_parallel_producers(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+
+        def uploads(text):
+            jobs = dict(re.findall(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+                                   text.split("jobs:\n", 1)[1]))
+            found = []
+            for job, content in jobs.items():
+                for step in re.split(r"(?m)^      - ", content):
+                    if "uses: actions/upload-artifact@v4" not in step:
+                        continue
+                    name = re.search(r"(?m)^          name: (.+)$", step).group(1)
+                    self.assertIn("          overwrite: true\n", step)
+                    self.assertNotIn("run_attempt", name)
+                    found.append((job, name, step))
+            return found
+
+        ci_uploads = uploads(ci)
+        self.assertEqual({(job, name) for job, name, _ in ci_uploads}, {
+            ("next", "anirss-next-image"), ("next", "anirss-next-fpk"),
+            ("package", "anirss-fpk"), ("package", "ui-results"), ("ui", "ui-results"),
+        })
+        self.assertEqual(len(ci_uploads), 5)
+        # These are the only same-name producers. Their conditions remain
+        # mutually exclusive even when a failed job is retried in this run.
+        self.assertIn("needs.scope.outputs.package == 'true'", next(step for job, name, step in ci_uploads if (job, name) == ("package", "ui-results")))
+        self.assertIn("needs.scope.outputs.package == 'false'", next(step for job, name, step in ci_uploads if (job, name) == ("ui", "ui-results")))
+        release_uploads = uploads(release)
+        self.assertEqual({(job, name) for job, name, _ in release_uploads}, {
+            ("ui", "anirss-release-candidate"), ("ui", "release-ui-results"),
+            ("fpk", "anirss-fpk-${{ steps.version.outputs.version }}"),
+        })
+        self.assertEqual(len(release_uploads), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

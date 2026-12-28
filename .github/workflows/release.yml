@@ -121,6 +121,7 @@ jobs:
             dist/SHA256SUMS
             dist/ui-results/
           if-no-files-found: error
+          overwrite: true
           retention-days: 3
       - name: 保存发布浏览器诊断
         if: always()
@@ -128,6 +129,7 @@ jobs:
         with:
           name: release-ui-results
           path: dist/ui-results/
+          overwrite: true
           retention-days: 3
 
   fpk:
@@ -186,6 +188,7 @@ jobs:
             dist/*.fpk
             dist/SHA256SUMS
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
       - name: 发布到 GitHub Releases
