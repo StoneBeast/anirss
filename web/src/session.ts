@@ -186,6 +186,7 @@ export const useSession = defineStore('session', () => {
     recoveryModal.value = undefined
     updateChecking.value = false
     updateResult.value = undefined
+    nextUpdateCheckAt = 0
     qbLive.value = undefined
     extraDraft.value = null
     expandedExtras.value.clear()
@@ -354,6 +355,9 @@ export const useSession = defineStore('session', () => {
       const res = await request<Json<paths['/api/auth/password']['put']>>(
         'auth/password', input, 'PUT')
       authEpoch.value++
+      // The old request's finally cannot touch the new authentication epoch.
+      // Release its loading state now so a new update check can start.
+      updateChecking.value = false
       auth.value = {
         ...(auth.value ?? { initialized: true, authenticated: true }),
         initialized: true,

@@ -9,7 +9,8 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
-    "test": "npm run build && node test.mjs",
+    "test": "npm --prefix .. run build:runtime && node test.mjs",
+    "test:legacy": "npm run build && node test.mjs --legacy",
     "runtime": "node -p process.execPath",
     "server": "node server.mjs"
   },

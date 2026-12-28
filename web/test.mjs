@@ -3,13 +3,21 @@ import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { preview } from 'vite'
 import { chromium, expect } from '@playwright/test'
 
+const legacy = process.argv.includes('--legacy')
+if (legacy && process.env.NEXT_PACKAGED_SERVER) throw new Error('Cannot combine --legacy and NEXT_PACKAGED_SERVER')
+const packaged = legacy ? undefined : process.env.NEXT_PACKAGED_SERVER || resolve('../dist/source-runtime/app/server/index.js')
+const stable = packaged && (!process.env.NEXT_PACKAGED_SERVER || process.env.PACKAGE_ID === 'anirss')
+const identity = stable ? 'anirss' : 'anirss-next'
+const packageVersion = stable
+  ? process.env.NEXT_PACKAGED_SERVER ? process.env.PACKAGE_VERSION : JSON.parse(await readFile('../package.json', 'utf8')).version
+  : '2.0.0'
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
@@ -160,10 +168,6 @@ const rss = createServer(async (_req, res) => {
 })
 rss.listen(0, '127.0.0.1')
 await once(rss, 'listening')
-const packaged = process.env.NEXT_PACKAGED_SERVER
-const stable = packaged && process.env.PACKAGE_ID === 'anirss'
-const identity = stable ? 'anirss' : 'anirss-next'
-const packageVersion = stable ? process.env.PACKAGE_VERSION : '2.0.0'
 // These browser fixtures must never inherit a real adjacent legacy install.
 await writeFile(join(dir, 'config.json'), '{}', { flag:'wx' })
 const { port, origin, env } = await testServer()
@@ -177,11 +181,13 @@ const backend = spawn(process.execPath, packaged
 const handled = []
 backend.on('message', message => handled.push(message))
 let server, browser, page
+const pageErrors = []
 try {
   await waitForServer(backend, origin)
   if (!packaged) server = await preview({ preview: { port: 0, strictPort: false, proxy: { '/api/': { target: origin } } } })
   browser = await chromium.launch({channel:'chrome'})
   page = await browser.newPage({colorScheme:'light'})
+  page.on('pageerror', error => pageErrors.push(error.message))
   page.setDefaultTimeout(5000)
   const root = origin + '/'
   const baseUrl = packaged ? root + 'app/' + identity + '/' : server.resolvedUrls.local[0]
@@ -956,6 +962,25 @@ try {
   await title('没有符合筛选的记录')
   await button('查看全部').click()
   await expect(page.locator('.download-table')).toContainText('重复跳过')
+  // The old keyed-patch acceptance checked identity after an idle poll. Require
+  // a real 200 snapshot too, with an unrelated persisted change, rather than
+  // mistaking a cache hit or arbitrarily delayed timer for a Vue update.
+  const row = await page.locator('.download-table tbody tr').first().elementHandle()
+  const card = await page.locator('.download-card').first().elementHandle()
+  const pollMarker = randomUUID()
+  const pollResponse = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
+    r.request().headers()['x-anirss-poll'] === '1' &&
+    (await r.json()).bases.some(b => b.id === base.id && b.note === pollMarker), { timeout: 20000 })
+  const changedBase = await page.request.put(api + 'bases/' + base.id, {
+    headers: { 'X-CSRF-Token': csrfToken }, data: { note: pollMarker }
+  })
+  expect(changedBase.status()).toBe(200)
+  await pollResponse
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  expect(await row.evaluate(el => el === document.querySelector('.download-table tbody tr'))).toBe(true)
+  expect(await card.evaluate(el => el === document.querySelector('.download-card'))).toBe(true)
+  await row.dispose()
+  await card.dispose()
   const desktopSize = page.viewportSize()
   await page.setViewportSize({width:390,height:844})
   await expect(page.locator('.download-card').first()).toBeVisible()
@@ -1234,6 +1259,31 @@ try {
   await title('内置站点')
   const paths = page.locator('.preset-item')
   await checkEscape(button('新增'))
+  // Native dialogs must preserve the old explicit-dismissal behavior, including
+  // a clean backdrop click but not a gesture starting within the panel.
+  await button('新增').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.waitForTimeout(300)
+  const pathName = page.locator('#path-name')
+  const inputBox = await pathName.boundingBox()
+  await page.mouse.move(inputBox.x + 8, inputBox.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(3, 3)
+  await page.mouse.up()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.mouse.click(3, 3)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await button('新增').click()
+  await pathName.fill('不应误关的草稿')
+  await page.waitForTimeout(300)
+  await page.mouse.click(3, 3)
+  await expect(pathName).toHaveValue('不应误关的草稿')
+  await expect(page.getByText('表单已填写', {exact:false})).toHaveCount(0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await button('取消').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button('新增')).toBeFocused()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const addPathStart = handled.length
   for (const root of [join(dir, 'one'), join(dir, 'two')]) {
     await button('新增').click()
@@ -1933,14 +1983,30 @@ try {
     }
   }
   // UI-006、UI-007：草稿切页恢复与取消清理、移动端无横向溢出、弹层不占历史
+  const nav = page.getByRole('navigation')
+  await nav.getByRole('link', { name: '总览' }).click()
+  await title('总览')
   const histBefore = await page.evaluate(() => history.length)
-  await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
+  await nav.getByRole('link', { name: '追番' }).click()
+  await title('追番')
+  expect(await page.evaluate(() => [location.hash, history.length])).toEqual(['#/subs', histBefore + 1])
+  await nav.getByRole('link', { name: '补番' }).click()
+  await title('补番')
+  await nav.getByRole('link', { name: '补番' }).click()
+  expect(await page.evaluate(() => [location.hash, history.length])).toEqual(['#/extras', histBefore + 2])
+  await page.goBack()
+  await title('追番')
+  await expect(nav.getByRole('link', { name: '追番' })).toHaveClass(/active/)
   await page.locator('.page-actions').getByText('新增追番').click()
   await page.getByLabel('追番名称').fill('草稿追番')
   await page.getByLabel('追番路径').fill('draft-feed')
-  await page.evaluate(() => { location.hash = '#/overview' })
+  expect(await page.evaluate(() => history.length)).toBe(histBefore + 2)
+  await page.goBack()
   await title('总览')
-  await page.getByRole('navigation').getByRole('link', { name: '追番' }).click()
+  await page.goForward()
+  await title('追番')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await page.evaluate(() => history.length)).toBe(histBefore + 2)
   await page.locator('.page-actions').getByText('新增追番').click()
   await expect(page.getByLabel('追番名称')).toHaveValue('草稿追番')
   await expect(page.getByLabel('追番路径')).toHaveValue('draft-feed')
@@ -1959,7 +2025,9 @@ try {
   // OPS-001、OPS-002、OPS-003
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   let updateMode = 'fail'
+  let heldUpdate
   await page.route(api + 'updates/check', route => {
+    if (updateMode === 'hold') { heldUpdate = route; return }
     if (updateMode === 'fail') {
       return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: '更新源不可达' }) })
     }
@@ -2066,6 +2134,10 @@ try {
   await page.locator('#sec-new-pass2').fill(password2)
   await button('修改密码').click()
   await expect(page.locator('#auth-password-form [role="alert"]')).toContainText('当前密码不正确')
+  updateMode = 'hold'
+  await button('检查更新').click()
+  await expect.poll(() => Boolean(heldUpdate)).toBe(true)
+  await expect(button('检查更新')).toBeDisabled()
   await page.locator('#sec-cur-pass').fill(password)
   await button('修改密码').click()
   await expect(page.locator('#auth-password-form [role="status"]')).toContainText('管理员密码已更新')
@@ -2074,6 +2146,17 @@ try {
   const code1 = await page.locator('#sec-recovery-code').inputValue()
   expect(code1).toMatch(/^[a-f0-9-]{35}$/)
   await button('已保存').click()
+  // A password change invalidates the pending update request. Its late error
+  // must not leak into the new session or keep the check button disabled.
+  const oldUpdate = page.waitForResponse(r => r.url() === api + 'updates/check' && r.status() === 502)
+  await heldUpdate.fulfill({ status:502, json:{ error:'旧会话检查结果' } })
+  await (await oldUpdate).finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await expect(button('检查更新')).toBeEnabled()
+  await expect(page.locator('#update-result')).not.toContainText('旧会话检查结果')
+  updateMode = 'available'
+  await button('检查更新').click()
+  await expect(page.locator('#update-result')).toContainText('发现新版本 v9.9.9')
   await expect(page.locator('#sec-recovery-mask')).toBeVisible()
   await checkEscape(button('重新生成恢复码'))
   await button('重新生成恢复码').click()
@@ -2082,6 +2165,29 @@ try {
   const code2 = await page.locator('#sec-recovery-code').inputValue()
   expect(code2).not.toBe(code1)
   await button('已保存').click()
+  await page.route(api + 'auth/logout', route => route.fulfill({ status:502, json:{ error:'退出登录失败' } }), { times:1 })
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await expect(page.getByRole('alert')).toContainText('退出登录失败')
+  await expect(page.locator('#auth-password-form')).toBeVisible()
+  let heldPoll
+  const pausePoll = route => {
+    if (heldPoll || route.request().headers()['x-anirss-poll'] !== '1') return route.continue()
+    heldPoll = route
+  }
+  await page.route(api + 'state', pausePoll)
+  await expect.poll(() => Boolean(heldPoll), { timeout:20000 }).toBe(true)
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await title('登录 AniRSS')
+  await page.getByLabel('密码').fill(password2)
+  await button('登录').click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+  const oldPoll = page.waitForResponse(r => r.url() === api + 'state' && r.status() === 401)
+  await heldPoll.fulfill({ status:401, json:{ code:'AUTH_REQUIRED' } })
+  await (await oldPoll).finished()
+  await page.unroute(api + 'state', pausePoll)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await expect(page.getByRole('navigation')).toBeVisible()
+  await expect(page.getByRole('heading', {name:'登录 AniRSS',exact:true})).toHaveCount(0)
   await page.getByRole('button', { name: '退出登录' }).click()
   await title('登录 AniRSS')
   await page.getByLabel('密码').fill(password)
@@ -2158,6 +2264,7 @@ try {
   }
   await page.reload()
   await title('登录 AniRSS')
+  expect(pageErrors).toEqual([])
   console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, library paths, episode controls, download history, qB config/test/reconnect, HTTP/SOCKS5 proxy, auth security/recovery/bypass/logout-all')
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())

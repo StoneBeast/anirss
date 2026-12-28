@@ -10,7 +10,7 @@ export async function testServer() {
   await once(listener, 'listening')
   const { port } = listener.address()
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_)/i.test(key)))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANIRSS_|QBRSS_|TRIM_|NODE_OPTIONS$)/i.test(key)))
   Object.assign(env, { ANIRSS_HOST: host, ANIRSS_PORT: String(port) })
   return { host, port, origin: `http://${host}:${port}`, env }
 }
