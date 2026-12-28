@@ -169,7 +169,7 @@ export const useSession = defineStore('session', () => {
   try { dismissedUpdate.value = localStorage.getItem(DISMISSED_UPDATE_KEY) || '' } catch { /* ignore */ }
   let nextUpdateCheckAt = 0
   let stateEtag = ''
-  let pollingState = false
+  let pollingEpoch: number | undefined
   // 后台快照只能在同一会话、同一轮前台操作内落地。
   let stateRevision = 0
 
@@ -308,10 +308,12 @@ export const useSession = defineStore('session', () => {
   }
 
   async function pollState() {
-    if (!auth.value?.authenticated || busy.value || pollingState) return
     const epoch = authEpoch.value
+    // A request from a discarded session must neither block this session nor
+    // release its current polling lock when the older request later finishes.
+    if (!auth.value?.authenticated || busy.value || pollingEpoch === epoch) return
     const revision = stateRevision
-    pollingState = true
+    pollingEpoch = epoch
     try {
       const headers = new Headers({ 'X-AniRSS-Poll': '1' })
       if (stateEtag) headers.set('If-None-Match', stateEtag)
@@ -331,7 +333,7 @@ export const useSession = defineStore('session', () => {
     } catch {
       /* 弱网后台轮询失败静默保留当前视图 */
     } finally {
-      pollingState = false
+      if (pollingEpoch === epoch) pollingEpoch = undefined
     }
   }
   async function loadSecurity() {

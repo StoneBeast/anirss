@@ -18,6 +18,7 @@ const identity = stable ? 'anirss' : 'anirss-next'
 const packageVersion = stable
   ? process.env.NEXT_PACKAGED_SERVER ? process.env.PACKAGE_VERSION : JSON.parse(await readFile('../package.json', 'utf8')).version
   : '2.0.0'
+const coverFixture = await readFile('src/shared/favicon.png')
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
@@ -141,9 +142,13 @@ const rss = createServer(async (_req, res) => {
     if (failMeta) return res.writeHead(503).end('mock upstream detail')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     return res.end(`<p class="bangumi-title">星空纪行</p>
-      <div class="bangumi-poster" style="background-image:url(/missing.jpg)"></div>
+      <div class="bangumi-poster" style="background-image:url(/cover-fixture.png)"></div>
       <div class="subgroup-text" id="203"><a href="/Home/PublishGroup/70">星空字幕组</a>
       <a href="/RSS/Bangumi?bangumiId=4059&subgroupid=203" class="mikan-rss">RSS</a></div>`)
+  }
+  if (url.pathname === '/cover-fixture.png') {
+    res.setHeader('Content-Type', 'image/png')
+    return res.end(coverFixture)
   }
   if (url.pathname.startsWith('/subtitles/')) {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8')
@@ -232,6 +237,12 @@ try {
   }
   await page.goto(baseUrl)
   await checkFavicon(baseUrl)
+  await expect(page.getByRole('heading', {name:'设置管理员', exact:true})).toBeVisible()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await page.getByRole('button', {name:'切换到深色主题'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', {name:'切换到浅色主题'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', {exact:true}).fill(password)
   await page.getByLabel('确认密码').fill('mismatch')
@@ -251,10 +262,25 @@ try {
     expect((await logs.json()).logs.length).toBeGreaterThan(0)
     await expect.poll(() => handled.slice()).toContainEqual({ route:'/api/logs', status:200 })
   }
-  await page.getByRole('dialog').getByRole('button', { name: '生成恢复码' }).click()
+  // If the one-time no-reauth eligibility expires between the prompt and
+  // submission, the browser must offer the ordinary password input and retry.
+  const recoveryDialog = page.getByRole('dialog')
+  await expect(recoveryDialog.locator('#sec-recovery-pass')).toHaveCount(0)
+  await page.route(baseUrl + 'api/auth/recovery-code', route => route.fulfill({
+    status:400, json:{ error:'生成恢复码需要验证当前密码', code:'EMPTY_CURRENT_PASSWORD' }
+  }), { times:1 })
+  await recoveryDialog.getByRole('button', { name: '生成恢复码' }).click()
+  await expect(recoveryDialog.getByRole('alert')).toContainText('验证当前密码')
+  await recoveryDialog.getByLabel('当前密码').fill(password)
+  await recoveryDialog.getByRole('button', { name: '生成恢复码' }).click()
   await expect(page.locator('#sec-recovery-code')).toHaveValue(/^[a-f0-9-]{35}$/)
+  const initialCode = await page.locator('#sec-recovery-code').inputValue()
+  const mask = code => code.slice(0, 4) + '*'.repeat(24) + code.slice(-4)
   await page.getByRole('button', { name: '已保存' }).click()
+  await expect(page.locator('#sec-recovery-code')).toHaveCount(0)
   await page.getByRole('button', { name:'退出登录' }).click()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  const loginStart = handled.length
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'登录'}).click()
@@ -270,6 +296,7 @@ try {
   }
   const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   await title('总览')
+  if (packaged) expect(handled.slice(loginStart).filter(e => e.route === '/api/auth/security')).toEqual([])
   await expect(page.locator('.onboarding .card-title')).toHaveText('快速开始')
   if (packaged) {
     const cookies = await page.context().cookies()
@@ -286,6 +313,13 @@ try {
   await title('总览')
   await expect(page.locator('.stat-value')).toHaveText(['0', '0', '0', '0'])
   const originalViewport = page.viewportSize()
+  const navLabels = ['总览', '追番', '补番', '下载记录', '管理媒体库', '站点与媒体库', '设置']
+  const navIcons = await page.locator('nav .nav-icon svg').evaluateAll(icons => icons.map(icon => ({
+    shape:icon.innerHTML, colored:Boolean(icon.querySelector('.nav-pigment'))
+  })))
+  expect(navIcons).toHaveLength(7)
+  expect(new Set(navIcons.map(icon => icon.shape)).size).toBe(7)
+  expect(navIcons.every(icon => icon.colored)).toBe(true)
   for (const width of [320, 390]) {
     await page.setViewportSize({width, height:800})
     await expect(button('刷新数据')).toBeVisible()
@@ -294,6 +328,17 @@ try {
     const bar = page.locator('.topbar-right')
     expect(await bar.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(42)
     expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+    const links = await page.locator('nav a').evaluateAll(links => links.map(link => {
+      const box = link.getBoundingClientRect()
+      const glyph = link.querySelector('svg').getBoundingClientRect()
+      const label = link.children[1].getBoundingClientRect()
+      return { label:link.children[1].textContent.trim(), top:Math.round(box.top),
+        fits:box.left >= 0 && box.right <= innerWidth + 1 && glyph.left >= box.left - 1 &&
+          glyph.right <= label.left + 1 && label.right <= box.right + 1 }
+    }))
+    expect(links.map(link => link.label)).toEqual(navLabels)
+    expect(new Set(links.map(link => link.top)).size).toBe(2)
+    expect(links.every(link => link.fits)).toBe(true)
   }
   await page.setViewportSize(originalViewport)
   await expect(page.locator('.stat-label')).toHaveText(['追番总数', '补番总数', '今日追番提交', '追番提交失败'])
@@ -619,9 +664,11 @@ try {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const length = await page.evaluate(() => history.length)
+  const previewHistory = await page.evaluate(() => [location.href, history.length])
   const subPreviewStart = handled.length
   const previewResponse = page.waitForResponse(r => /\/api\/subs\/[^/]+\/preview$/.test(r.url()) && r.request().method() === 'POST')
   await button('预览').click()
+  expect(await page.evaluate(() => [location.href, history.length])).toEqual(previewHistory)
   const savedPreview = await (await previewResponse).json()
   expect(savedPreview).toMatchObject({ total:2, matched:1, truncated:false, sub:{ include:'1080p' } })
   expect(savedPreview.newCount).toBe(savedPreview.items.filter(item => !item.seen).length)
@@ -665,6 +712,7 @@ try {
   await expect(page.getByText('Demo 720p')).toBeVisible()
   await button('关闭').click()
   await expect(button('预览')).toBeFocused()
+  expect(await page.evaluate(() => [location.href, history.length])).toEqual(previewHistory)
   const previewUrl = '**/api/subs/*/preview'
   await page.route(previewUrl, async route => {
     const response = await route.fetch()
@@ -823,18 +871,45 @@ try {
   if (packaged) await expect.poll(() => handled.slice(metaStart).filter(e => e.route === '/api/subs/:id/meta')
     .map(e => e.status)).toEqual([502, 200])
   await button('封面视图').click()
-  await expect(page.locator('.tile-cover-empty')).toHaveCount(2)
+  await expect(page.locator('.tile-cover-empty')).toHaveCount(1)
+  const coverTile = page.locator('.sub-tile').filter({hasText:'星空纪行'})
+  const coverImage = coverTile.locator('img.tile-cover')
+  await expect.poll(() => coverImage.evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true)
+  const coverResponse = await page.request.get(await coverImage.evaluate(img => img.src))
+  expect(coverResponse.status()).toBe(200)
+  expect(coverResponse.headers()['content-type']).toContain('image/png')
+  expect(await coverResponse.body()).toEqual(coverFixture)
+  const demoTile = page.locator('.sub-tile').filter({hasText:'Demo 更新'})
+  await demoTile.hover()
+  await demoTile.getByRole('button', {name:'启用'}).click()
+  await expect(demoTile.getByRole('button', {name:'暂停'})).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await demoTile.getByRole('button', {name:'暂停'}).click()
+  await expect(demoTile.getByRole('button', {name:'启用'})).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await coverTile.hover()
+  await coverTile.getByRole('button', {name:'删除追番'}).click()
+  await expect(page.getByRole('dialog')).toContainText('删除追番')
+  await button('取消').click()
+  await expect(coverTile).toBeVisible()
+  expect((await (await page.request.get(api + 'subs')).json()).subs.some(sub => sub.id === metaSub.id)).toBe(true)
   await button('列表视图').click()
   await button('新增追番').click()
   await expect(page.getByLabel('追番名称')).toHaveValue('')
   await button('取消').click()
   await page.getByRole('link', {name:'设置'}).click()
   await expect(theme).toHaveAttribute('data-appearance', 'manga')
+  await expect(page.locator('#sec-recovery-mask')).toHaveText(mask(initialCode))
   for (const [label, appearance] of [['经典', 'classic'], ['漫画', 'manga']]) {
     await button(label).click()
     await expect(theme).toHaveAttribute('data-appearance', appearance)
     await page.reload()
     await expect(theme).toHaveAttribute('data-appearance', appearance)
+    const glyphs = await page.locator('nav .nav-icon svg').evaluateAll(icons => icons.map(icon => ({
+      shape:icon.innerHTML, colored:Boolean(icon.querySelector('.nav-pigment'))
+    })))
+    expect(new Set(glyphs.map(icon => icon.shape)).size).toBe(7)
+    expect(glyphs.every(icon => icon.colored === (appearance === 'manga'))).toBe(true)
     await expect(theme).toHaveAttribute('data-theme', after)
     const background = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg'))
     const previous = await background()
@@ -967,16 +1042,19 @@ try {
   // mistaking a cache hit or arbitrarily delayed timer for a Vue update.
   const row = await page.locator('.download-table tbody tr').first().elementHandle()
   const card = await page.locator('.download-card').first().elementHandle()
-  const pollMarker = randomUUID()
-  const pollResponse = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
-    r.request().headers()['x-anirss-poll'] === '1' &&
-    (await r.json()).bases.some(b => b.id === base.id && b.note === pollMarker), { timeout: 20000 })
-  const changedBase = await page.request.put(api + 'bases/' + base.id, {
-    headers: { 'X-CSRF-Token': csrfToken }, data: { note: pollMarker }
-  })
-  expect(changedBase.status()).toBe(200)
-  await pollResponse
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  async function pollAfterBaseChange() {
+    const pollMarker = randomUUID()
+    const pollResponse = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
+      r.request().headers()['x-anirss-poll'] === '1' &&
+      (await r.json()).bases.some(b => b.id === base.id && b.note === pollMarker), { timeout: 20000 })
+    const changedBase = await page.request.put(api + 'bases/' + base.id, {
+      headers: { 'X-CSRF-Token': csrfToken }, data: { note: pollMarker }
+    })
+    expect(changedBase.status()).toBe(200)
+    await (await pollResponse).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  await pollAfterBaseChange()
   expect(await row.evaluate(el => el === document.querySelector('.download-table tbody tr'))).toBe(true)
   expect(await card.evaluate(el => el === document.querySelector('.download-card'))).toBe(true)
   await row.dispose()
@@ -1264,6 +1342,10 @@ try {
   await button('新增').click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.waitForTimeout(300)
+  const cleanDialog = await page.getByRole('dialog').elementHandle()
+  const dialogBox = await cleanDialog.boundingBox()
+  await page.mouse.click(dialogBox.x + 9, dialogBox.y + 13)
+  await expect(page.getByRole('dialog')).toBeVisible()
   const pathName = page.locator('#path-name')
   const inputBox = await pathName.boundingBox()
   await page.mouse.move(inputBox.x + 8, inputBox.y + 8)
@@ -1272,7 +1354,10 @@ try {
   await page.mouse.up()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.mouse.click(3, 3)
+  expect(await cleanDialog.evaluate(el => !el.isConnected || !el.open)).toBe(true)
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button('新增')).toBeFocused()
+  await cleanDialog.dispose()
   await button('新增').click()
   await pathName.fill('不应误关的草稿')
   await page.waitForTimeout(300)
@@ -1618,6 +1703,11 @@ try {
   expect((await tooLarge.json()).code).toBe('FILE_TOO_LARGE')
   const validTorrent = Buffer.from('d4:infod6:lengthi1024e4:name10:demo01.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee')
   await page.locator('#x-files').setInputFiles({ name: 'valid.torrent', mimeType: 'application/x-bittorrent', buffer: validTorrent })
+  await pollAfterBaseChange()
+  const selectedTorrent = await page.locator('#x-files').evaluate(async input => Promise.all([...input.files].map(async file => ({
+    name:file.name, bytes:[...new Uint8Array(await file.arrayBuffer())]
+  }))))
+  expect(selectedTorrent).toEqual([{name:'valid.torrent', bytes:[...validTorrent]}])
   await button('添加下载').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.extra-card')).toHaveCount(3)
@@ -2014,20 +2104,33 @@ try {
   await page.locator('.page-actions').getByText('新增追番').click()
   await expect(page.getByLabel('追番名称')).toHaveValue('')
   await page.keyboard.press('Escape')
-  for (const navLabel of [/^补番/, /^管理媒体库$/, /^站点与媒体库$/]) {
-    await page.getByRole('navigation').getByRole('link', { name: navLabel }).click()
-    await page.setViewportSize({ width: 390, height: 844 })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    await page.setViewportSize({ width: 1280, height: 720 })
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const headers = []
+    for (const label of navLabels) {
+      await nav.getByRole('link', { name: label }).click()
+      await title(label)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      headers.push(await page.locator('.page-head').evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        return { left:rect.left, width:rect.width, fits:[...el.querySelectorAll('.page-actions > *')].every(action => {
+          const box = action.getBoundingClientRect()
+          return box.left >= rect.left - 1 && box.right <= rect.right + 1 && box.bottom <= rect.bottom + 1
+        }) }
+      }))
+    }
+    expect(headers.every(header => header.fits && Math.abs(header.left - headers[0].left) <= 1 &&
+      Math.abs(header.width - headers[0].width) <= 1)).toBe(true)
   }
+  await page.setViewportSize({width:1280,height:720})
   expect(await page.evaluate(() => history.length)).toBeGreaterThanOrEqual(histBefore)
 
   // OPS-001、OPS-002、OPS-003
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
   let updateMode = 'fail'
-  let heldUpdate
+  const heldUpdates = []
   await page.route(api + 'updates/check', route => {
-    if (updateMode === 'hold') { heldUpdate = route; return }
+    if (updateMode === 'hold') { heldUpdates.push(route); return }
     if (updateMode === 'fail') {
       return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: '更新源不可达' }) })
     }
@@ -2136,7 +2239,7 @@ try {
   await expect(page.locator('#auth-password-form [role="alert"]')).toContainText('当前密码不正确')
   updateMode = 'hold'
   await button('检查更新').click()
-  await expect.poll(() => Boolean(heldUpdate)).toBe(true)
+  await expect.poll(() => heldUpdates.length).toBe(1)
   await expect(button('检查更新')).toBeDisabled()
   await page.locator('#sec-cur-pass').fill(password)
   await button('修改密码').click()
@@ -2146,18 +2249,24 @@ try {
   const code1 = await page.locator('#sec-recovery-code').inputValue()
   expect(code1).toMatch(/^[a-f0-9-]{35}$/)
   await button('已保存').click()
+  await expect(page.locator('#sec-recovery-code')).toHaveCount(0)
   // A password change invalidates the pending update request. Its late error
-  // must not leak into the new session or keep the check button disabled.
+  // must not leak into the new session or clear a new pending check.
+  await expect(button('检查更新')).toBeEnabled()
+  await button('检查更新').click()
+  await expect.poll(() => heldUpdates.length).toBe(2)
+  await expect(button('检查更新')).toBeDisabled()
   const oldUpdate = page.waitForResponse(r => r.url() === api + 'updates/check' && r.status() === 502)
-  await heldUpdate.fulfill({ status:502, json:{ error:'旧会话检查结果' } })
+  await heldUpdates[0].fulfill({ status:502, json:{ error:'旧会话检查结果' } })
   await (await oldUpdate).finished()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  await expect(button('检查更新')).toBeEnabled()
+  await expect(button('检查更新')).toBeDisabled()
   await expect(page.locator('#update-result')).not.toContainText('旧会话检查结果')
   updateMode = 'available'
-  await button('检查更新').click()
+  await heldUpdates[1].fulfill({ status:200, json:{ updateAvailable:true, latestVersion:'9.9.9', releaseUrl:'https://github.com/StoneBeast/anirss/releases/tag/v9.9.9' } })
+  await expect(button('检查更新')).toBeEnabled()
   await expect(page.locator('#update-result')).toContainText('发现新版本 v9.9.9')
-  await expect(page.locator('#sec-recovery-mask')).toBeVisible()
+  await expect(page.locator('#sec-recovery-mask')).toHaveText(mask(code1))
   await checkEscape(button('重新生成恢复码'))
   await button('重新生成恢复码').click()
   await page.locator('#sec-recovery-pass').fill(password2)
@@ -2165,14 +2274,20 @@ try {
   const code2 = await page.locator('#sec-recovery-code').inputValue()
   expect(code2).not.toBe(code1)
   await button('已保存').click()
+  await expect(page.locator('#sec-recovery-code')).toHaveCount(0)
+  await expect(page.locator('#sec-recovery-mask')).toHaveText(mask(code2))
   await page.route(api + 'auth/logout', route => route.fulfill({ status:502, json:{ error:'退出登录失败' } }), { times:1 })
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page.getByRole('alert')).toContainText('退出登录失败')
   await expect(page.locator('#auth-password-form')).toBeVisible()
   let heldPoll
+  let holdNewPoll = false
+  let heldNewPoll
   const pausePoll = route => {
-    if (heldPoll || route.request().headers()['x-anirss-poll'] !== '1') return route.continue()
-    heldPoll = route
+    if (route.request().headers()['x-anirss-poll'] !== '1') return route.continue()
+    if (!heldPoll) { heldPoll = route; return }
+    if (holdNewPoll && !heldNewPoll) { heldNewPoll = route; return }
+    return route.continue()
   }
   await page.route(api + 'state', pausePoll)
   await expect.poll(() => Boolean(heldPoll), { timeout:20000 }).toBe(true)
@@ -2181,13 +2296,49 @@ try {
   await page.getByLabel('密码').fill(password2)
   await button('登录').click()
   await expect(page.getByRole('navigation')).toBeVisible()
+  // Complete the new session's independent update check first: its foreground
+  // POST intentionally invalidates a concurrent background snapshot.
+  await nav.getByRole('link', {name:'设置'}).click()
+  await expect(button('检查更新')).toBeEnabled()
+  await button('检查更新').click()
+  await expect(page.locator('#update-result')).toContainText('发现新版本 v9.9.9')
+  await nav.getByRole('link', {name:'追番'}).click()
+  await title('追番')
+  const newHeaders = { 'X-CSRF-Token':(await (await page.request.get(api + 'auth/status')).json()).csrfToken }
+  const pollName = '新版会话轮询-' + randomUUID()
+  const createdForPoll = await page.request.post(api + 'subs', {
+    headers:newHeaders, data:{name:pollName, url:base.url + '/feed?poll=' + randomUUID(), enabled:false, fetchMeta:false}
+  })
+  expect(createdForPoll.status()).toBe(201)
+  const pollSub = (await createdForPoll.json()).sub
+  // The discarded session's request still has no response. The new session
+  // must receive and render a real updated Fastify snapshot independently.
+  const newPoll = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
+    r.request().headers()['x-anirss-poll'] === '1' && (await r.json()).subs.some(sub => sub.id === pollSub.id), {timeout:20000})
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await (await newPoll).finished()
+  await title(pollName)
+  holdNewPoll = true
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect.poll(() => Boolean(heldNewPoll), {timeout:20000}).toBe(true)
   const oldPoll = page.waitForResponse(r => r.url() === api + 'state' && r.status() === 401)
   await heldPoll.fulfill({ status:401, json:{ code:'AUTH_REQUIRED' } })
   await (await oldPoll).finished()
-  await page.unroute(api + 'state', pausePoll)
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await expect(page.getByRole('navigation')).toBeVisible()
   await expect(page.getByRole('heading', {name:'登录 AniRSS',exact:true})).toHaveCount(0)
+  // Finishing the old request must not unlock the still-pending current poll.
+  const duplicate = page.waitForRequest(r => r.url() === api + 'state' && r.headers()['x-anirss-poll'] === '1', {timeout:700})
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(duplicate).rejects.toThrow(/Timeout/)
+  const removedForPoll = await page.request.delete(api + 'subs/' + pollSub.id, {headers:newHeaders})
+  expect(removedForPoll.ok()).toBe(true)
+  const currentPoll = page.waitForResponse(async r => r.url() === api + 'state' && r.status() === 200 &&
+    r.request().headers()['x-anirss-poll'] === '1' && !(await r.json()).subs.some(sub => sub.id === pollSub.id), {timeout:20000})
+  await heldNewPoll.continue()
+  await (await currentPoll).finished()
+  await expect(page.getByRole('heading', {name:pollName,exact:true})).toHaveCount(0)
+  await page.unroute(api + 'state', pausePoll)
   await page.getByRole('button', { name: '退出登录' }).click()
   await title('登录 AniRSS')
   await page.getByLabel('密码').fill(password)
@@ -2233,6 +2384,9 @@ try {
     await expect(p3.getByRole('heading', { name: '总览', exact: true })).toBeVisible()
     await p3.getByRole('button', { name: '退出登录' }).click()
     await expect(p3.getByRole('heading', { name: '登录 AniRSS', exact: true })).toBeVisible()
+    await p3.reload()
+    await expect(p3.getByRole('heading', { name: '登录 AniRSS', exact: true })).toBeVisible()
+    await expect(p3.getByRole('navigation')).toHaveCount(0)
     await p3.getByRole('button', { name: '使用当前网络免密进入' }).click()
     await expect(p3.getByRole('heading', { name: '总览', exact: true })).toBeVisible()
   } finally {
