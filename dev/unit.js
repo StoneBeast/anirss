@@ -755,6 +755,61 @@ test('硬链接：正片/字幕识别与规划', () => {
 });
 
 (async () => {
+  test('Python 入口：仅 python3 时可用、python 回退及显式解释器', () => {
+    const { pythonCommand } = require('./python-command');
+    const env = { PATH: '/only-python3' };
+    const calls = [];
+    const probe = (command, args, options) => {
+      calls.push(command);
+      assert.ok(args[1].includes('(3, 12)'));
+      assert.strictEqual(options.env, env);
+      return { status: command === 'python3' ? 0 : 1 };
+    };
+    assert.strictEqual(pythonCommand(env, probe), 'python3');
+    assert.deepStrictEqual(calls, ['python3']);
+    assert.strictEqual(pythonCommand(env, (command) => ({ status: command === 'python' ? 0 : 1 })), 'python');
+    const specified = { PATH: '/none', ANIRSS_PYTHON: '/my python3' };
+    assert.strictEqual(pythonCommand(specified, (command) => ({ status: command === specified.ANIRSS_PYTHON ? 0 : 1 })), specified.ANIRSS_PYTHON);
+    assert.throws(() => pythonCommand(specified, () => ({ status: 1 })), /ANIRSS_PYTHON/);
+    if (process.platform !== 'win32') {
+      const only = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-python3-only-'));
+      try {
+        fs.writeFileSync(path.join(only, 'python3'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+        assert.strictEqual(pythonCommand({ PATH: only }), 'python3');
+      } finally {
+        fs.rmSync(only, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await testAsync('性能测试目录：保留父目录和用户文件，成功/失败均只清理独占子目录', async () => {
+    const { withPerfData } = require('./perf-check');
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'anirss-perf-parent-'));
+    const sentinel = path.join(parent, 'keep.txt');
+    fs.writeFileSync(sentinel, 'keep');
+    let first;
+    let second;
+    try {
+      await withPerfData(parent, async (dir) => {
+        first = dir;
+        assert.strictEqual(path.dirname(dir), fs.realpathSync(parent));
+        fs.writeFileSync(path.join(dir, 'test.txt'), 'temporary');
+      });
+      assert.ok(!fs.existsSync(first));
+      await assert.rejects(withPerfData(parent, async (dir) => {
+        second = dir;
+        fs.writeFileSync(path.join(dir, 'test.txt'), 'temporary');
+        throw new Error('startup failed');
+      }), /startup failed/);
+      assert.notStrictEqual(second, first);
+      assert.ok(!fs.existsSync(second));
+      assert.strictEqual(fs.readFileSync(sentinel, 'utf8'), 'keep');
+      assert.deepStrictEqual(fs.readdirSync(parent), ['keep.txt']);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   test('下载器测试草稿：相同配置可复用，修改密码或 TLS 选项后指纹失效', () => {
     const { qbFingerprint } = require('../app/server/connection-targets');
     const draft = { baseUrl: 'https://box.local', username: 'admin', password: '', skipTlsVerify: false };

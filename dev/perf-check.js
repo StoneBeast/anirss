@@ -11,12 +11,12 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { AuthClient } = require('./auth-helper');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 18777;
 const APP = `http://127.0.0.1:${PORT}`;
-const DATA_DIR = process.env.ANIRSS_PERF_DATA || path.join(ROOT, '..', 'work', 'anirss-perf-data');
 
 function fail(msg) {
   console.error(`✗ ${msg}`);
@@ -24,9 +24,22 @@ function fail(msg) {
   throw new Error(msg);
 }
 
-async function main() {
-  fs.rmSync(DATA_DIR, { recursive: true, force: true });
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+// ANIRSS_PERF_DATA is an optional parent, never a directory to clear.
+async function withPerfData(parent, run) {
+  fs.mkdirSync(parent, { recursive: true });
+  const base = fs.realpathSync(parent);
+  const dataDir = fs.mkdtempSync(path.join(base, 'anirss-perf-'));
+  try {
+    return await run(dataDir);
+  } finally {
+    if (path.dirname(dataDir) !== base || !path.basename(dataDir).startsWith('anirss-perf-')) {
+      throw new Error(`Refusing to clean unexpected performance test directory: ${dataDir}`);
+    }
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
+async function runPerf(DATA_DIR) {
 
   // 预置一个追番，避免空状态
   fs.writeFileSync(path.join(DATA_DIR, 'config.json'), JSON.stringify({
@@ -37,9 +50,13 @@ async function main() {
     }],
   }));
 
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(ANIRSS_|QBRSS_|TRIM_)/.test(key)) delete env[key];
+  }
   const child = spawn(process.execPath, [path.join(ROOT, 'dev', 'start-legacy.js')], {
     env: {
-      ...process.env,
+      ...env,
       ANIRSS_DATA: DATA_DIR,
       ANIRSS_PORT: String(PORT),
       ANIRSS_HOST: '127.0.0.1',
@@ -49,21 +66,37 @@ async function main() {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let closed = false;
+  let spawnError;
+  const finished = new Promise((resolve) => child.once('close', () => { closed = true; resolve(); }));
+  child.once('error', (error) => { spawnError = error; });
   child.stderr.on('data', (d) => process.stderr.write(d));
+  let announced = false;
+  let pending = '';
+  child.stdout.on('data', (chunk) => {
+    pending += chunk.toString();
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop();
+    if (lines.includes(`[anirss] listening on ${APP}`)) announced = true;
+  });
 
   const waitHealth = async () => {
     for (let i = 0; i < 50; i++) {
-      try {
-        const r = await fetch(`${APP}/api/health`);
-        if (r.ok) return;
-      } catch { /* not up yet */ }
+      if (spawnError) throw spawnError;
+      if (closed) fail('服务启动前退出');
+      // Never contact a foreign service if the fixed test port is occupied.
+      if (announced) {
+        try {
+          const r = await fetch(`${APP}/api/health`, { signal: AbortSignal.timeout(1000) });
+          if (r.ok) return;
+        } catch { /* not up yet */ }
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
     fail('服务未启动');
   };
-  await waitHealth();
-
   try {
+    await waitHealth();
     const prefix = '/app/anirss-perf';
     const redirect = await fetch(APP + prefix, { redirect: 'manual' });
     if (redirect.status !== 302 || redirect.headers.get('location') !== `${prefix}/`) fail('网关入口缺少尾斜杠跳转');
@@ -158,13 +191,19 @@ async function main() {
 
     console.log('\nperf-check 全部通过');
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 500));
-    try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    if (!closed) {
+      child.kill('SIGTERM');
+      const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
+      try { await finished; } finally { clearTimeout(timeout); }
+    }
   }
 }
 
-main().catch((e) => {
-  console.error(e.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  withPerfData(process.env.ANIRSS_PERF_DATA || os.tmpdir(), runPerf).catch((e) => {
+    console.error(e.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { withPerfData };
