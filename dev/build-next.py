@@ -1,5 +1,6 @@
 """Package and test Vue for an isolated Next installation or the stable fnOS identity."""
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -323,9 +324,11 @@ def main():
                            cwd=ROOT, check=True, timeout=180)
         if os.name == "posix":
             subprocess.run(["node", str(ROOT / "dev/test-shutdown.js"), identity], cwd=target, check=True, timeout=30)
+        with candidate.open("rb") as package_file:
+            candidate_sha256 = hashlib.file_digest(package_file, "sha256").hexdigest()
         subprocess.run(["node", "test.mjs"], cwd=WEB, check=True,
                        env={**os.environ, "PACKAGE_ID": identity, "PACKAGE_VERSION": args.version if args.stable else APP_VERSION,
-                            "NEXT_PACKAGED_SERVER": str(target / "server/index.js")})
+                            "NEXT_PACKAGED_SERVER": str(target / "server/index.js"), "NEXT_PACKAGED_SHA256": candidate_sha256})
         candidate.replace(output)
     print(output)
 

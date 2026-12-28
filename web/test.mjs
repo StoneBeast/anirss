@@ -2459,6 +2459,11 @@ try {
   await rm(dir,{recursive:true,force:true,maxRetries:3})
   if (resultsDir) {
     await mkdir(resultsDir, {recursive:true})
-    await writeFile(join(resultsDir, 'result.json'), JSON.stringify({suite:'web/test.mjs', passed, durationMs:Date.now() - startedAt}) + '\n')
+    await writeFile(join(resultsDir, 'result.json'), JSON.stringify({
+      suite:'web/test.mjs', passed, durationMs:Date.now() - startedAt,
+      runtime:process.env.NEXT_PACKAGED_SERVER ? 'fpk' : 'source-runtime',
+      app:identity, version:packageVersion, commit:process.env.GITHUB_SHA || null,
+      packageSha256:process.env.NEXT_PACKAGED_SERVER ? (process.env.NEXT_PACKAGED_SHA256 || null) : null
+    }) + '\n')
   }
 }
