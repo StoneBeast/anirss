@@ -940,9 +940,20 @@ test('硬链接：正片/字幕识别与规划', () => {
     const config = path.join(dir, 'config.json');
     const password = crypto.randomUUID();
     const open = () => new Store(config, { secret: { env: {} } });
+    // This unit exercises the same offline command module independently of
+    // HTTP startup or the Node 24 staged runtime (also on the Node 20 matrix).
+    // Real entrypoint --reset-auth/restart remains covered by smoke.js.
+    const offlineCommand = `
+      const { Store } = require(${JSON.stringify(require.resolve('../app/server/store'))});
+      const { AuthManager } = require(${JSON.stringify(require.resolve('../app/server/auth'))});
+      const { runOfflineResetAuth } = require(${JSON.stringify(require.resolve('../app/server/offline-reset'))});
+      const auth = new AuthManager(new Store(${JSON.stringify(config)}));
+      runOfflineResetAuth(process.argv.slice(1), auth).catch(error => {
+        console.error(error.message); process.exitCode = 1;
+      });`;
     const reset = (source) => {
       const result = spawnSync(process.execPath, [
-        require.resolve('./start-legacy.js'), '--reset-auth', '--username', 'offline-admin', '--password-file', source,
+        '-e', offlineCommand, '--', '--username', 'offline-admin', '--password-file', source,
       ], { env: { ANIRSS_DATA: dir }, windowsHide: true, encoding: 'utf8', timeout: 10000 });
       if (result.error) throw result.error;
       assert.ok(!result.stdout.includes(password) && !result.stderr.includes(password));

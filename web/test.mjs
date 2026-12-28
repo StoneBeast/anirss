@@ -19,6 +19,8 @@ const packageVersion = stable
   ? process.env.NEXT_PACKAGED_SERVER ? process.env.PACKAGE_VERSION : JSON.parse(await readFile('../package.json', 'utf8')).version
   : '2.0.0'
 const coverFixture = await readFile('src/shared/favicon.png')
+const startedAt = Date.now()
+const resultsDir = process.env.ANIRSS_UI_RESULTS
 const dir = await mkdtemp(join(tmpdir(), 'next-test-'))
 const password = 'Aa1!' + randomUUID()
 const qbSecret = randomUUID()
@@ -187,6 +189,7 @@ const handled = []
 backend.on('message', message => handled.push(message))
 let server, browser, page
 const pageErrors = []
+let passed = false
 try {
   await waitForServer(backend, origin)
   if (!packaged) server = await preview({ preview: { port: 0, strictPort: false, proxy: { '/api/': { target: origin } } } })
@@ -2427,9 +2430,16 @@ try {
   await page.reload()
   await title('登录 AniRSS')
   expect(pageErrors).toEqual([])
+  passed = true
   console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, library paths, episode controls, download history, qB config/test/reconnect, HTTP/SOCKS5 proxy, auth security/recovery/bypass/logout-all')
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())
+  if (page && resultsDir) {
+    try {
+      await mkdir(resultsDir, {recursive:true})
+      await page.screenshot({path:join(resultsDir, 'failure.png'), fullPage:true, timeout:5000})
+    } catch (captureError) { console.warn('无法保存失败截图：', captureError.message) }
+  }
   throw error
 } finally {
   rss.close()
@@ -2444,4 +2454,8 @@ try {
     await exit
   }
   await rm(dir,{recursive:true,force:true,maxRetries:3})
+  if (resultsDir) {
+    await mkdir(resultsDir, {recursive:true})
+    await writeFile(join(resultsDir, 'result.json'), JSON.stringify({suite:'web/test.mjs', passed, durationMs:Date.now() - startedAt}) + '\n')
+  }
 }

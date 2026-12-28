@@ -176,6 +176,22 @@ jobs:
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/unit.js
 
+      # The Node 20 context still exercises the shared modules above. Both
+      # contexts then verify the supported Node 24 assembled Vue/Fastify runtime.
+      - uses: actions/setup-node@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        with:
+          python-version: '3.12'
+      - name: 构建统一运行目录
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
+        run: |
+          npm ci --prefix web
+          npm run build:runtime
+
       - name: 端到端烟测（假 qB / 假 RSS）
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.test == 'true'
         run: node dev/smoke.js
@@ -242,17 +258,25 @@ jobs:
         with:
           node-version: '24'
 
-      # run-ui.js 自己起演示数据、8777 实例和 headless Chrome，跑完回收
+      - uses: actions/setup-python@v5
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        with:
+          python-version: '3.12'
+      - name: 安装前后端构建依赖
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        run: |
+          npm ci
+          npm ci --prefix web
+
+      # The unified browser regression uses isolated fixtures and the actual
+      # assembled Vue/Fastify entry. Keep both old UI scope paths and artifacts.
       - name: 交互用例
         if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
-        env:
-          QUICK: ${{ needs.scope.outputs.quick }}
         run: |
-          if [[ "$QUICK" == true ]]; then
-            node dev/run-ui.js --only ui-history-check,ui-modal-check,ui-subs-check
-          else
-            node dev/run-ui.js
-          fi
+          set -o pipefail
+          mkdir -p dist/ui-results
+          export ANIRSS_UI_RESULTS="$PWD/dist/ui-results"
+          npm run test:ui 2>&1 | tee dist/ui-results/console.log
 
       - name: 保存 UI 耗时与失败截图
         if: always() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && !((needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false'))

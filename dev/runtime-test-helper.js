@@ -13,12 +13,12 @@ const ROOT = path.resolve(__dirname, '..');
 // Keep the old dispatcher available as an explicit regression reference while
 // running the exact same assertions against the supported packaged entrypoints.
 function testTarget(args) {
-  if (args.length === 0 || (args.length === 1 && args[0] === '--legacy')) {
+  if (args.length === 1 && args[0] === '--legacy') {
     return { entry: path.join(ROOT, 'dev/start-legacy.js'), app: 'anirss', version: require('../package.json').version, bundled: false };
   }
   let entry;
   let server;
-  if (args.length === 1 && args[0] === '--runtime') {
+  if (args.length === 0 || (args.length === 1 && args[0] === '--runtime')) {
     entry = path.join(ROOT, 'dev/start-source.js');
     server = path.join(ROOT, 'dist/source-runtime/app/server');
   } else if (args.length === 2 && args[0] === '--entry') {
