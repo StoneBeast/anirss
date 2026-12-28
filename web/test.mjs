@@ -7,13 +7,10 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { preview } from 'vite'
 import { chromium, expect } from '@playwright/test'
 
-const legacy = process.argv.includes('--legacy')
-if (legacy && process.env.NEXT_PACKAGED_SERVER) throw new Error('Cannot combine --legacy and NEXT_PACKAGED_SERVER')
-const packaged = legacy ? undefined : process.env.NEXT_PACKAGED_SERVER || resolve('../dist/source-runtime/app/server/index.js')
-const stable = packaged && (!process.env.NEXT_PACKAGED_SERVER || process.env.PACKAGE_ID === 'anirss')
+const packaged = process.env.NEXT_PACKAGED_SERVER || resolve('../dist/source-runtime/app/server/index.js')
+const stable = !process.env.NEXT_PACKAGED_SERVER || process.env.PACKAGE_ID === 'anirss'
 const identity = stable ? 'anirss' : 'anirss-next'
 const packageVersion = stable
   ? process.env.NEXT_PACKAGED_SERVER ? process.env.PACKAGE_VERSION : JSON.parse(await readFile('../package.json', 'utf8')).version
@@ -178,27 +175,24 @@ await once(rss, 'listening')
 // These browser fixtures must never inherit a real adjacent legacy install.
 await writeFile(join(dir, 'config.json'), '{}', { flag:'wx' })
 const { port, origin, env } = await testServer()
-const backend = spawn(process.execPath, packaged
-  ? ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged]
-  : ['../dev/start-legacy.js'], {
-  env: { ...env, ANIRSS_NEXT_DEV: packaged ? '' : '1', ANIRSS_DATA:dir,
+const backend = spawn(process.execPath, ['--no-global-search-paths', '--import', './test-fastify.mjs', packaged], {
+  env: { ...env, ANIRSS_DATA:dir,
     ANIRSS_DEV_ALLOW_CUSTOM_BASES:'1', ANIRSS_AUTH_USER:'admin', ANIRSS_AUTH_PASS:'' },
-  stdio: packaged ? ['ignore','pipe','inherit','ipc'] : ['ignore','pipe','inherit']
+  stdio: ['ignore','pipe','inherit','ipc']
 })
 const handled = []
 backend.on('message', message => handled.push(message))
-let server, browser, page
+let browser, page
 const pageErrors = []
 let passed = false
 try {
   await waitForServer(backend, origin)
-  if (!packaged) server = await preview({ preview: { port: 0, strictPort: false, proxy: { '/api/': { target: origin } } } })
   browser = await chromium.launch({channel:'chrome'})
   page = await browser.newPage({colorScheme:'light'})
   page.on('pageerror', error => pageErrors.push(error.message))
   page.setDefaultTimeout(5000)
   const root = origin + '/'
-  const baseUrl = packaged ? root + 'app/' + identity + '/' : server.resolvedUrls.local[0]
+  const baseUrl = root + 'app/' + identity + '/'
   async function checkFileAlignment(selector) {
     const field = page.locator(selector)
     await expect(field).toBeVisible()
@@ -292,6 +286,11 @@ try {
   await page.getByRole('button', { name:'退出登录' }).click()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   const loginStart = handled.length
+  const loginSecurityRequests = []
+  const recordLoginRequest = request => {
+    if (new URL(request.url()).pathname.endsWith('/api/auth/security')) loginSecurityRequests.push(request.method())
+  }
+  page.on('request', recordLoginRequest)
   await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'登录'}).click()
@@ -307,6 +306,9 @@ try {
   }
   const title = name => expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   await title('总览')
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  page.off('request', recordLoginRequest)
+  expect(loginSecurityRequests).toEqual([])
   if (packaged) expect(handled.slice(loginStart).filter(e => e.route === '/api/auth/security')).toEqual([])
   await expect(page.locator('.onboarding .card-title')).toHaveText('快速开始')
   if (packaged) {
@@ -2433,7 +2435,9 @@ try {
   passed = true
   console.log('PASS login, session, history, theme, subscriptions, toggle, edit, preview, search, subgroup selection, library paths, episode controls, download history, qB config/test/reconnect, HTTP/SOCKS5 proxy, auth security/recovery/bypass/logout-all')
 } catch (error) {
-  if (page) console.log(await page.locator('body').innerText())
+  if (page) {
+    try { console.log(await page.locator('body').innerText({timeout:5000})) } catch { /* preserve original error */ }
+  }
   if (page && resultsDir) {
     try {
       await mkdir(resultsDir, {recursive:true})
@@ -2447,7 +2451,6 @@ try {
   httpProxy.close()
   socks.close()
   await browser?.close()
-  await server?.close()
   if (backend.exitCode === null) {
     const exit = once(backend,'exit')
     backend.kill()

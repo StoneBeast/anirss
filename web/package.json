@@ -10,7 +10,6 @@
     "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
     "test": "npm --prefix .. run build:runtime && node test.mjs",
-    "test:legacy": "npm run build && node test.mjs --legacy",
     "runtime": "node -p process.execPath",
     "server": "node server.mjs"
   },

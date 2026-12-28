@@ -235,8 +235,8 @@ export const useSession = defineStore('session', () => {
       body: JSON.stringify(body)
     })
     const result = res.ok ? await res.json() : await res.json().catch(() => ({}))
-    if (foreground) stateRevision++
     if (epoch !== authEpoch.value) throw new Error('会话已变更，请刷新后重试')
+    if (foreground) stateRevision++
     if ((res.status === 401 || res.status === 503) && !isPublicAuthPath(path)) {
       handleSessionLost(result)
     }
