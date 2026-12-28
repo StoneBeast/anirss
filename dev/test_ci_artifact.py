@@ -30,12 +30,21 @@ class ArtifactTests(unittest.TestCase):
         self.write_result()
         (self.results_dir / "console.log").write_text("actual test stdout\nPASS login, session, history, theme\n", encoding="utf-8")
 
-    def make_package(self, content, duplicate=False):
+    def make_package(self, content, duplicate=False, aliases=()):
         with tarfile.open(self.package, "w:gz") as archive:
             for _ in range(2 if duplicate else 1):
                 member = tarfile.TarInfo("manifest")
                 member.size = len(content)
                 archive.addfile(member, io.BytesIO(content))
+            for name, kind in aliases:
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                if kind == tarfile.REGTYPE:
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+                else:
+                    member.linkname = "manifest"
+                    archive.addfile(member)
         self.digest = sha256(self.package)
         (self.package_dir / "SHA256SUMS").write_text(f"{self.digest}  {self.package.name}\n", encoding="utf-8")
 
@@ -102,6 +111,30 @@ class ArtifactTests(unittest.TestCase):
                                    (b"appname=anirss\nversion=2.0.0\n", True)]:
             with self.subTest(content=content, duplicate=duplicate):
                 self.make_package(content, duplicate)
+                self.result["packageSha256"] = self.digest
+                self.write_result()
+                with self.assertRaisesRegex(ValueError, "manifest"):
+                    self.verify()
+
+    def test_rejects_indented_or_comment_decorated_manifest_assignments(self):
+        for content in [b"appname=anirss\nversion=2.0.0\n  appname=anirss-next\n",
+                        b"appname=anirss\nversion=2.0.0\nversion=9.9.9 # duplicate\n",
+                        b"appname=anirss\nversion=2.0.0 # ambiguous\n",
+                        b" appname=anirss\nversion=2.0.0\n"]:
+            with self.subTest(content=content):
+                self.make_package(content)
+                self.result["packageSha256"] = self.digest
+                self.write_result()
+                with self.assertRaisesRegex(ValueError, "manifest"):
+                    self.verify()
+
+    def test_rejects_normalized_duplicate_and_linked_manifest_members(self):
+        for name, kind in [("./manifest", tarfile.REGTYPE), ("x/../manifest", tarfile.REGTYPE),
+                           ("/manifest", tarfile.REGTYPE), (".\\manifest", tarfile.REGTYPE),
+                           ("./manifest", tarfile.SYMTYPE), ("manifest", tarfile.LNKTYPE),
+                           ("./manifest", tarfile.DIRTYPE)]:
+            with self.subTest(name=name, kind=kind):
+                self.make_package(b"appname=anirss\nversion=2.0.0\n", aliases=[(name, kind)])
                 self.result["packageSha256"] = self.digest
                 self.write_result()
                 with self.assertRaisesRegex(ValueError, "manifest"):

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
 import tarfile
 
@@ -26,18 +27,29 @@ def regular_file(path, max_size=None):
 
 def package_manifest(package):
     with tarfile.open(package, "r:gz") as archive:
-        entries = [member for member in archive.getmembers() if member.name == "manifest"]
-        if len(entries) != 1 or not entries[0].isreg() or entries[0].size > 64 * 1024:
+        # Count aliases too: a tar reader may normalize ./manifest, parent
+        # segments or backslashes. Only a single canonical regular member is
+        # the build tool's contract, not duplicate/linked manifest paths.
+        entries = [member for member in archive.getmembers()
+                   if posixpath.normpath("/" + member.name.replace("\\", "/")).lstrip("/") == "manifest"]
+        if (len(entries) != 1 or entries[0].name != "manifest" or not entries[0].isreg()
+                or entries[0].size > 64 * 1024):
             raise ValueError("Invalid FPK manifest member")
         with archive.extractfile(entries[0]) as manifest:
             return manifest.read().decode("utf-8")
 
 
 def manifest_field(manifest, field):
-    values = re.findall(rf"(?m)^{field}\s*=\s*([^\s]+)\s*$", manifest)
-    if len(values) != 1:
+    key = re.escape(field)
+    # Count assignment-like lines even if indented or decorated with comments.
+    # A duplicate must not become invisible merely because it is malformed.
+    assignments = [line for line in manifest.splitlines() if re.match(rf"^\s*{key}\s*=", line)]
+    if len(assignments) != 1:
         raise ValueError(f"Invalid or ambiguous manifest {field}")
-    return values[0]
+    value = re.fullmatch(rf"{key}[ \t]*=[ \t]*([^\s#]+)[ \t]*", assignments[0])
+    if not value:
+        raise ValueError(f"Invalid or ambiguous manifest {field}")
+    return value.group(1)
 
 
 def verify(package_dir, results_dir, commit, app, version, expected_sha=None):
