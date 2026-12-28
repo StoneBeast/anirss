@@ -5,14 +5,14 @@
 ## 开始工作
 
 1. 运行 `git status -sb`，确认分支和已有改动。Next 在 `next` 开发，正式版按 [开发与打包参考](docs/DEVELOPMENT.md) 走 PR。分支不符时先保护现场，避免把两个版本混在一起。
-2. Next 任务先查[迁移清单](docs/NEXT-TODO.md)。功能迁移按[对照表](docs/MIGRATION.md)编号核对旧界面、API 和测试，交付时更新对应状态和验证记录。相邻任务不自动纳入范围。
+2. 按本次需求核对现行实现、接口和回归测试。相邻任务不自动纳入范围。文件、分支及兼容性清理须另获授权。
 3. 只修改任务必要的文件。保留用户改动，不批量格式化无关代码，不顺手升级依赖。新增生产依赖、改变架构或破坏兼容性前，说明影响并取得用户同意。
 
 ## 版本边界
 
-- [web](web/AGENTS.md) 是 Next 前端。`app/www` 是正式版前端和迁移参考。Next 包只包含新前端，不能依赖旧页面兜底。
-- 修改共享 JS 后端 `app/server` 前先读[后端约定](docs/SERVER-GUIDE.md)。优先复用已有接口，前端迁移不附带后端重写。
-- `dev/build-next.py` 在临时目录组装 Next。保持应用身份、端口、Cookie 和数据目录隔离。不要为测试包改正式版版本号或发布入口。
+- 正式版与 Next 共用 [Vue 前端](web/AGENTS.md)。修改 `web/src` 中的源码和共享资源，运行目录的 `app/www` 由构建生成。
+- 修改后端前先读[后端约定](docs/SERVER-GUIDE.md)。改动 `server/src` 后同步生成 `app/server`，禁止直接手改产物。优先复用已有接口，前端改动不附带后端重写。
+- 按[独立测试包说明](docs/DEVELOPMENT.md#2x-推荐构建独立-next-测试包与正式版共存)保持应用身份、端口、Cookie 和数据目录隔离。不要为测试包改正式版版本号或发布入口。
 
 ## 环境与数据
 
@@ -29,7 +29,7 @@
 | 仅文档 | 核对路径、命令、链接及任务状态，检查新增文件和差异 |
 | Next 界面 | 进入 `web` 执行 `npm test`，检查受影响的实际交互 |
 | Next 打包、入口、网关或会话隔离 | 进入 `web` 执行 `npm run build:next` |
-| 正式版前端 | `npm run lint` 和 `npm run test:ui` |
+| 正式版前端 | `npm run lint` 和 `npm run test:ui`（等同 `npm --prefix web test`） |
 | 共享后端 | 按后端约定验证，并覆盖受影响的前端 |
 | CI 分流 | `python dev/test_ci_scope.py`，核对工作流触发条件 |
 

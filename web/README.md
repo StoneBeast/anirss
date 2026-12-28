@@ -1,51 +1,39 @@
-# AniRSS Next 前端
+# AniRSS 前端开发
 
-Next 前端基于 Vue 3 与 TypeScript 构建，与正式版共用 [Node.js 后端](../app/server)；正式版 FPK 与 Docker 镜像目前仍使用 `app/www`。Next 采用独立打包，已支持追番、蜜柑搜索、下载记录管理、补番、媒体库整理及设置等核心功能。相关操作说明见[下载器连接验证](../docs/USAGE.md#下载器连接验证)与[配置备份与导入](../docs/USAGE.md#配置备份与导入)。
+正式版与 Next 共用本目录的 Vue 3、TypeScript、Pinia 和 Vue Router。入口为 [src/main.ts](src/main.ts)，公共样式、图标与 UI 工具位于 [src/shared](src/shared)。
 
-待完成验收项见[迁移清单](../docs/NEXT-TODO.md)，组件、接口与测试记录见[功能对照表](../docs/MIGRATION.md)。
+构建、打包和测试见[开发与打包参考](../docs/DEVELOPMENT.md)，界面维护与验收见[前端约定](AGENTS.md)。
 
 ## 本地开发
 
-本目录使用 Node 24。在独立克隆的仓库中，进入 `web` 目录后执行 `npm ci` 安装依赖；若 `node_modules` 已链接至外部环境，请在目标环境中按锁文件维护依赖，避免直接执行 `npm ci` 重建链接目录。
+在仓库根目录按[开发环境](../docs/DEVELOPMENT.md#环境)安装依赖并执行 `npm run build:runtime`，无需另外启动 `npm start`。进入 `web` 后，在两个终端分别执行 `npm run server` 和 `npm run dev`。修改后端并同步生成文件后，重新构建运行目录并重启后端。
 
-在两个终端分别运行 `npm run server` 和 `npm run dev`：
-
-- 后端默认仅监听 `127.0.0.1:8778`，数据存放在工作区 `tmp/next-data`。
-- 首次访问 `http://127.0.0.1:5173/` 即可初始化管理员账号；开发服务器会自动将 `/api/` 代理至本地后端。
-- 两个终端均可通过 `Ctrl+C` 停止。
-
-开发时请使用空数据或演示数据。后端仍会自动执行已启用的任务，切勿复制生产配置。若与其他本地实例并行调试，建议使用独立的浏览器配置文件，避免同主机下的会话 Cookie 相互覆盖。
+- 后端监听 `127.0.0.1:8778`，独立数据位于 `tmp/next-data`；Vite 在 `http://127.0.0.1:5173/` 将 `/api/` 代理至后端，首次打开可初始化账号。终端均可 Ctrl+C 停止。
+- 只使用空/演示数据。后端仍执行启用任务，不导入生产配置；并行实例使用独立浏览器配置，避免同主机 Cookie 互相覆盖。
 
 ## Next 测试包
 
-构建需要 Python 3.12、Node 24 和 Chrome。独立克隆首次构建时，先在仓库根目录运行 `npm ci` 安装后端打包依赖，再进入 `web` 运行 `npm ci` 安装前端依赖。两处均需先检查目录联接，外部依赖按上文方式维护。
+在 `web` 下执行 `npm run build:next`。包身份、Cookie、端口及数据隔离要求见[独立测试包](../docs/DEVELOPMENT.md#2x-推荐构建独立-next-测试包与正式版共存)。
 
-在 `web` 目录运行 `npm run build:next` 构建并自检测试包。FPK 和 Docker 构建目录都包含自带依赖的 `api.bundle.js` 和第三方许可清单。Next 包中的健康检查、状态轮询、日志、站点、番剧搜索、RSS 预览、媒体库预设增删改查、默认下载目录设置、下载记录、下载器状态查询、连接测试、配置保存和更新检查使用 Fastify，其他接口沿用原有分发。本地 `npm run server` 仍使用共享源码入口。
-
-- 未指定版本时，默认输出 `dist/anirss-next-2.0.1.fpk`（相对仓库根目录）；升级测试时需通过 `--version` 指定高于已安装包的版本号。
-- `--version` 仅控制 FPK 文件名与清单中的升级版本，应用内版本号与更新检查基准由 [build-next.py](../dev/build-next.py) 中的 `APP_VERSION` 决定（本轮迁移目标为 `2.0.0`）。正式版继续沿用独立的发布入口。
-- 构建脚本会在临时目录中完成组装，校验包结构后启动解包服务，并使用 Chrome 同时验证直连入口与 `/app/anirss-next/` 子路径；全部测试通过后才会替换最终输出文件。
-- 测试包采用独立运行身份 `anirss-next`、端口 `18183` 与独立数据目录，首次安装仅初始化新数据（不迁移旧版 QBRSS 数据）。由于测试包不会禁用下载调度引擎，请勿导入生产任务。
+- 默认输出 `dist/anirss-next-2.0.1.fpk`（仓库根目录）。`--version` 控制 FPK 文件名和清单升级版本；应用内版本由 [build-next.py](../dev/build-next.py) 的 `APP_VERSION` 决定。选高于已装 Next 且未占用的版本。
+- 临时组装并校验包结构后实际解包运行，Chrome 验证直连及 `/app/anirss-next/` 前缀，业务/性能通过后才替换最终输出。API Bundle 与第三方许可随包配送。
 
 ### 跨版本升级测试
-
-在 `web` 目录通过 `--upgrade-from` 指定本机可信的旧版 Next 测试包即可执行隔离升级测试（脚本会运行旧包中的后端代码；以下版本号仅作示例，请按实际包名与目标版本替换）：
 
 ```powershell
 mise exec -- npm run build:next -- --version 2.0.11 --upgrade-from ../dist/anirss-next-2.0.10.fpk
 ```
 
-新包清单版本必须高于旧包。脚本会使用临时数据目录与回环 RSS，先在旧版服务中创建管理员、目录预设及停用追番，待首次检查落盘后切换至新包启动并再次重启，依次核对会话延续、原密码登录、预设引用、过滤条件和已见记录。测试完成后自动清理临时目录。该流程不覆盖飞牛实机安装、卸载或跨主版本迁移。
+版本号只是示例，旧包必须可信且低于新版本，因为脚本会运行其后端代码。使用临时数据目录与回环 RSS，创建管理员、目录预设和停用追番，核对升级/重启后的会话、原密码、预设、过滤条件、已见记录，完成后清理；此流程不代替飞牛安装/卸载或跨主版本迁移。
 
 ## 验证
 
-执行 `npm test` 会依次运行 `vue-tsc` 类型检查、Vite 构建与 Playwright 浏览器测试。运行前需确保本机已安装 Chrome；测试过程使用临时数据目录、随机管理员密码，后端使用本机临时端口，Vite 预览也会自动选择可用端口。升级测试复用同一个临时地址，确保重启后仍可验证会话。
-
-| 入口 | 适用场景 |
+| 命令（`web` 下） | 用途 |
 | --- | --- |
-| `npm run typecheck` | 快速检查类型，不启动浏览器 |
-| `npm test` | 使用源码后端检查页面交互 |
-| `npm run build:next -- --version <新版本> --upgrade-from <旧包路径>` | 验证升级、重启，并对解包后的 Next 服务运行相同的页面测试 |
-| `node test-mikan-browser.mjs <用户@主机> <包路径> --login-only` | 仅在获授权的飞牛上验证隔离登录。省略最后一个参数会访问公网蜜柑站点 |
+| `npm run typecheck` | Vue/TS 检查 |
+| `npm test` | 真实稳定版 Vue/Fastify 组装与完整 Chrome 回归 |
+| `npm run test:built` | 仅在当前源码已成功组装 `dist/source-runtime` 后复用；单独改动后仍执行 `npm test` |
+| `npm run build:next -- --version <新版本> --upgrade-from <旧包路径>` | 真实 Next 解包、升级、重启与全页面验收 |
+| `node test-mikan-browser.mjs <用户@主机> <包路径> --login-only` | 仅在获授权飞牛上隔离登录，省略最后参数会访问公网蜜柑 |
 
-`test-fastify.mjs` 由解包测试自动加载，用于核对实际命中的路由。`test-server.mjs` 供页面和升级测试共用，两个辅助模块均无需独立运行。
+`test-fastify.mjs` 用于观察真实路由，`test-server.mjs` 提供隔离测试服务，二者无需独立执行。测试数据、报告及 CI 复用条件见[开发参考](../docs/DEVELOPMENT.md#测试)。
