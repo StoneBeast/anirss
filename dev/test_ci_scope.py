@@ -117,7 +117,7 @@ class WorkflowTests(unittest.TestCase):
             if key == "scope":
                 continue
             with self.subTest(job=key):
-                needs = "[scope, package]" if key == "docker" else "scope"
+                needs = "[scope, package]" if key in ("docker", "ui") else "scope"
                 self.assertIn(f"    needs: {needs}\n", job)
                 self.assertIn("    if: always()\n", job)
                 flags = [f"needs.scope.outputs.{name}" for name in
@@ -131,7 +131,9 @@ class WorkflowTests(unittest.TestCase):
                 ordinary = "success() && !cancelled() && needs.scope.result == 'success' && "
                 steps = re.split(r"(?m)^      - ", job.split("    steps:\n", 1)[1])[1:]
                 self.assertGreater(len(steps), 2)
-                guard = f"always() && (needs.scope.result != 'success' || {invalid})"
+                extra_guard = (" || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false')"
+                               f" || ({selected} && needs.package.result != 'success')") if key == "ui" else ""
+                guard = f"always() && (needs.scope.result != 'success' || {invalid}{extra_guard})"
                 self.assertIn(f"        if: {guard}\n", steps[0])
                 self.assertIn("        run: exit 1\n", steps[0])
                 self.assertNotIn("continue-on-error", steps[0])
@@ -140,10 +142,17 @@ class WorkflowTests(unittest.TestCase):
                 for step in steps[2:]:
                     if key == "ui" and "name: 保存 UI 耗时与失败截图" in step:
                         condition = ("always() && needs.scope.result == 'success' && "
-                                     f"{selected} && !({invalid})")
+                                     f"{selected} && !({invalid}) && needs.scope.outputs.package == 'false'")
+                        self.assertIn("uses: actions/upload-artifact@v4", step)
+                    elif key == "package" and "name: 保存正式 FPK 浏览器耗时与失败截图" in step:
+                        condition = "always() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'"
                         self.assertIn("uses: actions/upload-artifact@v4", step)
                     else:
                         condition = ordinary + selected
+                        if key == "ui" and not step.startswith("uses: actions/checkout@v4"):
+                            reuse = (step.startswith("uses: actions/download-artifact@v4") or
+                                     step.startswith("name: 核验同次正式 FPK 浏览器验收结果"))
+                            condition += " && needs.scope.outputs.package == " + ("'true'" if reuse else "'false'")
                         # The named Node20 check still runs the actual shared
                         # unit suite; only Node24 builds/runs the real runtime.
                         if key == "test" and (step.startswith("uses: actions/setup-python@v5") or
@@ -154,6 +163,24 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(re.findall(r"(?m)^        if: (.*)$", step), [condition])
         self.assertEqual(re.findall(r"(?m)^      ([a-z]+): \$\{\{ steps.paths.outputs.\1 \}\}$",
                                     jobs["scope"]), list(OUTPUTS))
+
+    def test_ui_reuses_only_same_run_stable_package_and_keeps_fallback(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+                               text.split("jobs:\n", 1)[1]))
+        ui, package = jobs["ui"], jobs["package"]
+        self.assertEqual(ui.count("uses: actions/download-artifact@v4"), 2)
+        self.assertIn("name: anirss-fpk\n          path: dist/tested-fpk", ui)
+        self.assertIn("name: ui-results\n          path: dist/ui-results", ui)
+        self.assertNotIn("run-id:", ui)  # artifact download defaults to the current run
+        self.assertIn('python3 dev/verify_ci_artifact.py --package-dir dist/tested-fpk --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"', ui)
+        self.assertIn("npm run test:ui 2>&1 | tee dist/ui-results/console.log", ui)
+        self.assertIn('npm --prefix web run build:stable -- --version "$VERSION"', package)
+        self.assertIn('export ANIRSS_UI_RESULTS="$PWD/dist/ui-results"', package)
+        self.assertIn('python3 dev/verify_ci_artifact.py --package-dir dist --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"', package)
+        self.assertIn("name: ui-results\n          path: dist/ui-results/", package)
+        self.assertIn("name: anirss-fpk", package)
+        self.assertIn("if-no-files-found: error", package)
 
 
 if __name__ == "__main__":

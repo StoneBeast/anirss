@@ -33,6 +33,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 dev/test_ci_scope.py
+      - run: python3 dev/test_ci_artifact.py
       - id: paths
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -234,14 +235,14 @@ jobs:
           node dev/deploy-test.js
 
   ui:
-    needs: scope
+    needs: [scope, package]
     if: always()
     name: 浏览器交互（headless Chrome）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: 检查范围选择成功
-        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false'))
+        if: always() && (needs.scope.result != 'success' || (needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false') || (needs.scope.outputs.package != 'true' && needs.scope.outputs.package != 'false') || ((needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.package.result != 'success'))
         run: exit 1
       - name: 无需执行本项检查
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.ui == 'false' && needs.scope.outputs.quick == 'false'
@@ -249,25 +250,44 @@ jobs:
       - uses: actions/checkout@v4
         if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
 
+      # Reuse only the exact stable FPK whose real Chrome suite ran in this
+      # workflow. Missing/failed package or report fails this check context.
+      - uses: actions/download-artifact@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'true'
+        with:
+          name: anirss-fpk
+          path: dist/tested-fpk
+      - uses: actions/download-artifact@v4
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'true'
+        with:
+          name: ui-results
+          path: dist/ui-results
+      - name: 核验同次正式 FPK 浏览器验收结果
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'true'
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          python3 dev/verify_ci_artifact.py --package-dir dist/tested-fpk --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"
+
+      # UI-only/quick routing without a stable FPK still executes the complete
+      # real source browser suite; no prior run or Next report may substitute.
       - uses: actions/setup-node@v4
-        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'false'
         with:
           node-version: '24'
 
       - uses: actions/setup-python@v5
-        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'false'
         with:
           python-version: '3.12'
       - name: 安装前后端构建依赖
-        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'false'
         run: |
           npm ci
           npm ci --prefix web
 
-      # The unified browser regression uses isolated fixtures and the actual
-      # assembled Vue/Fastify entry. Keep both old UI scope paths and artifacts.
       - name: 交互用例
-        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true')
+        if: success() && !cancelled() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && needs.scope.outputs.package == 'false'
         run: |
           set -o pipefail
           mkdir -p dist/ui-results
@@ -275,7 +295,7 @@ jobs:
           npm run test:ui 2>&1 | tee dist/ui-results/console.log
 
       - name: 保存 UI 耗时与失败截图
-        if: always() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && !((needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false'))
+        if: always() && needs.scope.result == 'success' && (needs.scope.outputs.ui == 'true' || needs.scope.outputs.quick == 'true') && !((needs.scope.outputs.ui != 'true' && needs.scope.outputs.ui != 'false') || (needs.scope.outputs.quick != 'true' && needs.scope.outputs.quick != 'false')) && needs.scope.outputs.package == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: ui-results
@@ -311,17 +331,28 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          if [[ "$VERSION" == 1.* ]]; then
-            python dev/build-fpk.py --expect-version "$VERSION"
-          else
-            npm ci
-            npm ci --prefix web
-            npm --prefix web run build:stable -- --version "$VERSION"
-          fi
+          mkdir -p dist/ui-results
+          export ANIRSS_UI_RESULTS="$PWD/dist/ui-results"
+          { npm ci && npm ci --prefix web && npm --prefix web run build:stable -- --version "$VERSION"; } 2>&1 | tee dist/ui-results/console.log
 
       - name: 生成校验和
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
         run: cd dist && sha256sum *.fpk > SHA256SUMS
+
+      - name: 核验正式 FPK 浏览器验收证据
+        if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          python3 dev/verify_ci_artifact.py --package-dir dist --results-dir dist/ui-results --commit "$GITHUB_SHA" --version "$VERSION"
+
+      - name: 保存正式 FPK 浏览器耗时与失败截图
+        if: always() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-results
+          path: dist/ui-results/
+          retention-days: 3
 
       - name: 上传构建产物
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.package == 'true'
