@@ -4,12 +4,27 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class RuntimeInputsTest(unittest.TestCase):
+    def test_optimized_python_probe(self):
+        probe = subprocess.check_output([
+            "node", "-e",
+            "require('./dev/python-command').pythonCommand({}, (_, args) => {"
+            "process.stdout.write(args[1]); return {status: 0}; });",
+        ], cwd=ROOT, text=True)
+        for minor, expected in [(11, 1), (12, 0), (13, 0)]:
+            with self.subTest(minor=minor):
+                script = f"import sys; sys.version_info = (3, {minor}, 0); {probe}"
+                result = subprocess.run([sys.executable, "-O", "-c", script], check=False)
+                self.assertEqual(result.returncode, expected)
 
 
 class ServerBuildTest(unittest.TestCase):

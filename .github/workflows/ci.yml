@@ -217,7 +217,9 @@ jobs:
       # Docker 运行层布局启动，逐文件核对并验证持久化。
       - name: 部署契约
         if: success() && !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.deploy == 'true'
-        run: node dev/deploy-test.js
+        run: |
+          python dev/test_server_build.py RuntimeInputsTest
+          node dev/deploy-test.js
 
   ui:
     needs: scope

@@ -5,7 +5,7 @@ const { spawnSync } = require('node:child_process');
 function pythonCommand(env = process.env, probe = spawnSync) {
   const candidates = env.ANIRSS_PYTHON ? [env.ANIRSS_PYTHON] : ['python3', 'python'];
   for (const candidate of candidates) {
-    const result = probe(candidate, ['-c', 'import sys; assert sys.version_info >= (3, 12)'], {
+    const result = probe(candidate, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'], {
       env, stdio: 'ignore', timeout: 5000, windowsHide: true,
     });
     if (result.status === 0) return candidate;
