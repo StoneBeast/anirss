@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { useSession } from './session'
 
 const session = useSession()

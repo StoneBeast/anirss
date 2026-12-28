@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { dark } from './appearance'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 </script>
 
 <template>

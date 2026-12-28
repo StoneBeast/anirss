@@ -13,11 +13,6 @@
 !wizard/**
 !app/server/*.js
 !app/ui/**
-!app/www/favicon.png
-!app/www/ui.mjs
-!app/www/style.css
-!app/www/style-classic.css
-!app/www/auth.css
 !server/tsconfig.json
 !server/src/**/*.ts
 !server/pilot/**/*.ts
@@ -36,6 +31,8 @@
 !web/src/**/*.ts
 !web/src/**/*.vue
 !web/src/**/*.css
+!web/src/shared/ui.mjs
+!web/src/shared/favicon.png
 # 即使位于已放行的源码或打包资源目录内，也不复制本机依赖与环境配置。
 **/node_modules
 **/.env

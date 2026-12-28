@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { fmtBytes, fmtSpeed, icon, relTime } from '../../app/www/ui.mjs'
+import { fmtBytes, fmtSpeed, icon, relTime } from './shared/ui.mjs'
 import { etaText, extraDisplay, hardlinkSummary } from './extras-helpers'
 import ExtraForm from './ExtraForm.vue'
 import HardlinkSettingsModal from './HardlinkSettingsModal.vue'

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { fmtDate, icon } from '../../app/www/ui.mjs'
+import { fmtDate, icon } from './shared/ui.mjs'
 import { useSession, type Snapshot } from './session'
 
 const props = defineProps<{ data: Snapshot }>()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { icon, relTime, untilTime } from '../../app/www/ui.mjs'
+import { icon, relTime, untilTime } from './shared/ui.mjs'
 import { useSession, type Snapshot } from './session'
 
 const props = defineProps<{ sub: Snapshot['subs'][number]; grid: boolean }>()

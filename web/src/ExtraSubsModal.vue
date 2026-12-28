@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useModalDialog } from './useModalDialog'
 import { computed, ref } from 'vue'
-import { fmtBytes, icon } from '../../app/www/ui.mjs'
+import { fmtBytes, icon } from './shared/ui.mjs'
 import { readFileBase64 } from './extras-helpers'
 import { useSession } from './session'
 

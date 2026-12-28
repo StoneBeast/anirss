@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useModalDialog } from './useModalDialog'
-import { icon, relTime, fmtDate, fmtBytes } from '../../app/www/ui.mjs'
+import { icon, relTime, fmtDate, fmtBytes } from './shared/ui.mjs'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useSession, type Snapshot } from './session'
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { useSession, type LibraryPath } from './session'
 
 const { preset, removing, used } = defineProps<{ preset?: LibraryPath; removing?: boolean; used?: number }>()

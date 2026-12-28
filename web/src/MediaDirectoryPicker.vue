@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useModalDialog } from './useModalDialog'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { useSession } from './session'
 
 const props = defineProps<{ label: string; start?: string }>()

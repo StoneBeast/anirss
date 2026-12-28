@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { substituteName } from './download-path'
 import { nextTick, watch, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { fmtDate, fmtBytes, icon } from '../../app/www/ui.mjs'
+import { fmtDate, fmtBytes, icon } from './shared/ui.mjs'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
 const emit = defineEmits<{ close: []; saved: [] }>()

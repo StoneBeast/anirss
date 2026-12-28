@@ -1,4 +1,4 @@
-declare module '*/app/www/ui.mjs' {
+declare module '*/shared/ui.mjs' {
   export function fmtDate(ts: number, short?: boolean): string
   export function fmtBytes(size: number): string
   export function fmtSpeed(size: number): string

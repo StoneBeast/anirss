@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useModalDialog } from './useModalDialog'
 import { onUnmounted, ref, watch } from 'vue'
-import { fmtBytes, icon } from '../../app/www/ui.mjs'
+import { fmtBytes, icon } from './shared/ui.mjs'
 import { useSession, type SearchResponse, type SearchShow, type SearchSubgroup, type Site, type SubPreset } from './session'
 
 const SEARCH_HISTORY_KEY = import.meta.env.MODE === 'stable' ? 'anirss:search-history' : 'anirss-next.search-history'

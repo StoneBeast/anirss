@@ -14,6 +14,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RuntimeInputsTest(unittest.TestCase):
+    def test_extracted_web_resources(self):
+        # The old UI stays a frozen regression reference until parity is
+        # independently reviewed. Resource extraction itself must not alter it.
+        shared = ROOT / "web/src/shared"
+        for name in ("ui.mjs", "style.css", "style-classic.css", "auth.css", "favicon.png"):
+            self.assertEqual((shared / name).read_bytes(), (ROOT / "app/www" / name).read_bytes(), name)
+        for source in [ROOT / "web/index.html", *(ROOT / "web/src").rglob("*.ts"), *(ROOT / "web/src").rglob("*.vue")]:
+            self.assertNotIn("app/www", source.read_text(encoding="utf8"), str(source))
+        rules = (ROOT / ".dockerignore").read_text(encoding="utf8")
+        self.assertNotIn("!app/www/", rules)
+        self.assertIn("!web/src/shared/ui.mjs\n", rules)
+        self.assertIn("!web/src/shared/favicon.png\n", rules)
+
     def test_optimized_python_probe(self):
         probe = subprocess.check_output([
             "node", "-e",

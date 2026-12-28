@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { fmtSpeed, icon, relTime, untilTime } from '../../app/www/ui.mjs'
+import { fmtSpeed, icon, relTime, untilTime } from './shared/ui.mjs'
 import { extraDisplay } from './extras-helpers'
 import { useSession, type Snapshot } from './session'
 import SubForm from './SubForm.vue'

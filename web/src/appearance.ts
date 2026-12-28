@@ -1,7 +1,7 @@
 import { ref, watchEffect } from 'vue'
-import manga from '../../app/www/style.css?inline'
-import classic from '../../app/www/style-classic.css?inline'
-import '../../app/www/auth.css'
+import manga from './shared/style.css?inline'
+import classic from './shared/style-classic.css?inline'
+import './shared/auth.css'
 
 const prefix = import.meta.env.MODE === 'stable' ? 'anirss-' : 'anirss-next.'
 function read(key: string) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { useSession, type LogEntry, type Snapshot } from './session'
 
 const emit = defineEmits<{ imported: [qb: boolean, proxy: boolean] }>()

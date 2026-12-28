@@ -57,7 +57,7 @@ module.exports = defineConfig(
 
   // 前端入口与功能模块使用浏览器原生 ES Modules。
   {
-    files: ['app/www/**/*.{js,mjs}'],
+    files: ['app/www/**/*.{js,mjs}', 'web/src/shared/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

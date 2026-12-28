@@ -4,8 +4,8 @@ import { useRoute } from 'vue-router'
 import { useSession } from './session'
 import { isClassic } from './appearance'
 import ThemeToggle from './ThemeToggle.vue'
-import { fmtSpeed, icon } from '../../app/www/ui.mjs'
-import logo from '../../app/www/favicon.png'
+import { fmtSpeed, icon } from './shared/ui.mjs'
+import logo from './shared/favicon.png'
 
 const session = useSession()
 const route = useRoute()

@@ -20,6 +20,8 @@ class ScopeTests(unittest.TestCase):
     def test_next(self):
         self.assertEqual(plan(["web/src/App.vue", "docs/test.md"]), {"next", "package", "deploy", "docker"})
         self.assertEqual(plan(["dev/build-next.py"]), {"next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["web/src/shared/style.css"]), {"lint", "next", "package", "deploy", "docker"})
+        self.assertEqual(plan(["web/src/shared/ui.mjs"]), {"lint", "next", "package", "deploy", "docker"})
 
     def test_backend(self):
         self.assertEqual(plan(["app/server/rss.js"]), {"lint", "test", "next", "quick"})

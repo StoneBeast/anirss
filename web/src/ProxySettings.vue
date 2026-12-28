@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { fmtBytes, icon } from '../../app/www/ui.mjs'
+import { fmtBytes, icon } from './shared/ui.mjs'
 import { proxyScopes, type ProxyScope, useSession, type Snapshot, type ProxyInput } from './session'
 
 const props = defineProps<{ data: Snapshot }>()

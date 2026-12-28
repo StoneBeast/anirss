@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import ThemeToggle from './ThemeToggle.vue'
-import logo from '../../app/www/favicon.png'
+import logo from './shared/favicon.png'
 import AppHeader from './AppHeader.vue'
 import RecoveryCodeModal from './RecoveryCodeModal.vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { useSession } from './session'
 
 const session = useSession()

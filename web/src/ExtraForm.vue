@@ -2,7 +2,7 @@
 import { useModalDialog } from './useModalDialog'
 import { onBeforeRouteLeave } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, toRefs, watch } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { newExtraDraft, readFileBase64 } from './extras-helpers'
 import { useSession, type ExtraPreviewEntry, type Snapshot } from './session'
 

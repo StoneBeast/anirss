@@ -14,7 +14,9 @@ def plan(paths, full=False):
         return set()
     jobs = set()
     for path in paths:
-        if path.startswith("web/") or path == "dev/build-next.py":
+        if path.startswith("web/src/shared/"):
+            jobs.update(("lint", "next", "package", "deploy", "docker"))
+        elif path.startswith("web/") or path == "dev/build-next.py":
             jobs.update(("next", "package", "deploy", "docker"))
         elif path in ("Dockerfile", ".dockerignore", "docker-compose.yml"):
             jobs.update(("docker", "deploy", "next", "package"))

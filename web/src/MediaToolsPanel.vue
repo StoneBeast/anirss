@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import { readFileBase64 } from './extras-helpers'
 import MediaDirectoryPicker from './MediaDirectoryPicker.vue'
 import { useSession, type LibraryPath, type MediaToolReport } from './session'

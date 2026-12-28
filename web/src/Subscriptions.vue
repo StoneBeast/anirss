@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useSession, type Snapshot, type SubPreset } from './session'
 
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import SubCard from './SubCard.vue'
 import SubForm from './SubForm.vue'
 import SubPreview from './SubPreview.vue'

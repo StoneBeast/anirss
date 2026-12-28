@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { icon } from '../../app/www/ui.mjs'
+import { icon } from './shared/ui.mjs'
 import PathForm from './PathForm.vue'
 import { useSession, type LibraryPath, type Snapshot } from './session'
 

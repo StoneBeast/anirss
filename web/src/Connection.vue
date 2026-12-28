@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
-import { fmtDate, icon } from '../../app/www/ui.mjs'
+import { fmtDate, icon } from './shared/ui.mjs'
 import { isClassic } from './appearance'
 import PathForm from './PathForm.vue'
 import ProxySettings from './ProxySettings.vue'
