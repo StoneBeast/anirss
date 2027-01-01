@@ -47,7 +47,7 @@ test('蜜柑 API：番组详情与订阅地址映射', () => {
   const home = 'https://mikanani.me/Home/Bangumi/42';
   const detail = parseMikanDetail({
     id: 42, title: '示例', coverUrl: '/poster.jpg', bangumiUrl: 'https://bgm.tv/subject/123',
-    subtitleGroups: [{ id: 7, name: '测试组', episodeCount: 24 }], officialHomePage: 'javascript:bad',
+    subtitleGroups: [{ id: 7, name: '测试组', episodeCount: 24 }], officialHomePage: 'System.Collections.Generic.List',
   }, home);
   assert.strictEqual(detail.cover, 'https://mikanani.me/poster.jpg');
   assert.strictEqual(detail.bgmId, '123');
@@ -1117,6 +1117,27 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.deepStrictEqual(plan.target, { protocol: 'http:', hostname: proxy.host, port: 8080, path: url.href });
     assert.deepStrictEqual(plan.headers, { Host: url.host });
     assert.strictEqual(plan.agent, undefined);
+  });
+
+  await testAsync('蜜柑 API：详情汇总全部字幕组并按集数去重', async () => {
+    const http = require('../app/server/http');
+    const { fetchSubMeta } = require('../app/server/meta');
+    const original = http.fetchBuffer;
+    try {
+      const subtitleGroups = Array.from({ length: 11 }, (_, i) => ({ id: i + 1, episodeCount: 2 }));
+      const items = subtitleGroups.flatMap(({ id }) => [0, 1].map(i => ({
+        id: id * 2 + i, title: '示例 [01] [1080P]', size: '1GB', bangumiId: 42, subtitleGroupId: id,
+      })));
+      http.fetchBuffer = async (url) => ({
+        buffer: Buffer.from(JSON.stringify(new URL(url).pathname.endsWith('/episodes')
+          ? { items, page: 1, hasMore: false } : { id: 42, title: '示例', subtitleGroups })),
+      });
+      const meta = await fetchSubMeta('https://mikanani.me/RSS/Bangumi?bangumiId=42');
+      assert.strictEqual(meta.subgroups[10].episodeCount, 1);
+      assert.strictEqual(meta.subgroups[10].sizeCount, 2);
+    } finally {
+      http.fetchBuffer = original;
+    }
   });
 
   await testAsync('蜜柑 API：字幕组资源分页、同集去重与合集统计', async () => {

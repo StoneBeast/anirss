@@ -43,7 +43,7 @@ import { parseTorrentInfo, magnetInfoHash } from './bencode';
 import proxyModule = require('./proxy');
 const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = proxyModule;
 import {
-  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, fetchMikanSearch, fetchGroupResources, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
+  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, completeResources, fetchMikanSearch, fetchGroupResources, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } from './meta';
 
@@ -67,6 +67,7 @@ type QbInput = Input & { password?: string };
 type DownloadTarget = Pick<DownloadRecord, 'torrentUrl' | 'savePath' | 'category' | 'tags'>;
 type EngineError = Error & { code?: string; status?: number; debug?: { hasCookie?: boolean } };
 type Group = ReturnType<typeof buildSearchGroup> & {
+  resourcesLoaded?: boolean;
   pendingHome?: Promise<HomeMeta | null>;
   build?: (home: HomeMeta) => ReturnType<typeof buildSearchGroup>;
 };
@@ -1842,6 +1843,7 @@ class Engine {
           const updated = g.build(home);
           Object.assign(g.result, updated.result);
           g.merged = updated.merged;
+          g.resourcesLoaded = completeResources.has(home);
         } else {
           job.timings.homeIncomplete = true;
           data.partial = true;
@@ -1850,7 +1852,7 @@ class Engine {
         delete g.build;
       }
       rssStarted ??= nowMs();
-      await this.enrichGroupRss(job, g);
+      if (!g.resourcesLoaded) await this.enrichGroupRss(job, g);
     }));
     work.catch(() => {});
     const deadline = hasSlowHome ? started + SEARCH_HOME_DEADLINE + SEARCH_SLOW_RSS_BUDGET : job.t0 + SEARCH_BUDGET;
@@ -2039,6 +2041,7 @@ class Engine {
       if (home === null) job.timings.homeIncomplete = true;
       const build = (meta: HomeMeta | null | undefined) => buildSearchGroup(g, meta, base);
       const group: Group = build(home);
+      group.resourcesLoaded = !!home && completeResources.has(home);
       if (home === undefined) {
         group.pendingHome = task;
         group.build = build;

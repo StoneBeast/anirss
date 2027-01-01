@@ -1629,6 +1629,7 @@ class Engine {
           const updated = g.build(home);
           Object.assign(g.result, updated.result);
           g.merged = updated.merged;
+          g.resourcesLoaded = meta_1.completeResources.has(home);
         } else {
           job.timings.homeIncomplete = true;
           data.partial = true;
@@ -1637,7 +1638,7 @@ class Engine {
         delete g.build;
       }
       rssStarted ??= nowMs();
-      await this.enrichGroupRss(job, g);
+      if (!g.resourcesLoaded) {await this.enrichGroupRss(job, g);}
     }));
     work.catch(() => { });
     const deadline = hasSlowHome ? started + SEARCH_HOME_DEADLINE + SEARCH_SLOW_RSS_BUDGET : job.t0 + SEARCH_BUDGET;
@@ -1816,6 +1817,7 @@ class Engine {
       if (home === null) {job.timings.homeIncomplete = true;}
       const build = (meta) => (0, search_groups_1.buildSearchGroup)(g, meta, base);
       const group = build(home);
+      group.resourcesLoaded = !!home && meta_1.completeResources.has(home);
       if (home === undefined) {
         group.pendingHome = task;
         group.build = build;

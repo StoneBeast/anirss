@@ -19,6 +19,9 @@ type HomeGroup = Subgroup & Omit<EpisodeStats, 'rows' | 'titles'> & {
   episodeCount: number;
 };
 
+// 仅用于当前进程中的搜索补全，不写入订阅元数据。
+export const completeResources = new WeakSet<HomeMeta>();
+
 export interface HomeMeta {
   homeUrl: string;
   bangumiId: string;
@@ -199,6 +202,36 @@ function parseSubgroups(html: string, homeUrl: string, bangumiId: string) {
 }
 /** 解析 Mikan 番组主页：封面、标题、bgm.tv 链接、放送信息、官网、字幕组 */
 /** 解析番组主页每个字幕组块下的集数表格，得到真实集数（不是搜索结果样本数） */
+function summarizeEpisodes(rows: { title: string; size: number }[]): EpisodeStats {
+  const episodes = new Set<number>();
+  const entries: SizeEntry[] = [];
+  let batch = false;
+  let specials = 0;
+  for (const row of rows) {
+    const info = classifySizeItem(row.title);
+    const guess = info.guess;
+    entries.push({ size: row.size, kind: info.kind, label: info.label });
+    if (info.kind === 'batch') {
+      batch = true;
+      if (guess && guess.kind === 'range') {
+        for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) episodes.add(n);
+      }
+    } else if (info.kind === 'single') {
+      if (guess && guess.episode) episodes.add(guess.episode);
+    } else if (info.kind === 'special') {
+      specials++;
+    }
+  }
+  return {
+    rows: rows.length,
+    titles: rows.filter((r) => r.title).length,
+    episodes: Array.from(episodes).sort((a, b) => a - b),
+    batch,
+    specials,
+    ...sizeStats(entries),
+  };
+}
+
 function parseSubgroupEpisodes(html: string) {
   const text = String(html || '');
   const re = /class=["']subgroup-text["'][^>]*id=["'](\d+)["']/g;
@@ -224,33 +257,7 @@ function parseSubgroupEpisodes(html: string) {
         size: sizeCell ? parseSizeText(sizeCell[1]) : 0,
       });
     }
-    const episodes = new Set<number>();
-    const entries: SizeEntry[] = [];
-    let batch = false;
-    let specials = 0;
-    for (const row of rows) {
-      const info = classifySizeItem(row.title);
-      const guess = info.guess;
-      entries.push({ size: row.size, kind: info.kind, label: info.label });
-      if (info.kind === 'batch') {
-        batch = true;
-        if (guess && guess.kind === 'range') {
-          for (let n = guess.from; n <= guess.to && n - guess.from < 500; n++) episodes.add(n);
-        }
-      } else if (info.kind === 'single') {
-        if (guess && guess.episode) episodes.add(guess.episode);
-      } else if (info.kind === 'special') {
-        specials++;
-      }
-    }
-    map.set(marks[i].id, {
-      rows: rows.length,
-      titles: rows.filter((r) => r.title).length,
-      episodes: Array.from(episodes).sort((a, b) => a - b),
-      batch,
-      specials,
-      ...sizeStats(entries),
-    });
+    map.set(marks[i].id, summarizeEpisodes(rows));
   }
   return map;
 }
@@ -425,8 +432,12 @@ async function fetchGroupResources(url: string, options: MikanOptions) {
   const id = rss.searchParams.get('bangumiId');
   const group = rss.searchParams.get('subgroupid');
   if (!supportsMikanApi(rss) || !id || !group || !/^\d+$/.test(id) || !/^\d+$/.test(group)) return null;
-  const api = new URL('/api/v1/bangumi/' + id + '/episodes', rss);
-  api.searchParams.set('subtitleGroupId', group);
+  return fetchResources(rss, id, options, group);
+}
+
+async function fetchResources(site: URL, id: string, options: MikanOptions, group?: string) {
+  const api = new URL('/api/v1/bangumi/' + id + '/episodes', site);
+  if (group) api.searchParams.set('subtitleGroupId', group);
   api.searchParams.set('pageSize', '100');
   const expires = Date.now() + (options.deadline || 5000);
   const items = [];
@@ -438,11 +449,11 @@ async function fetchGroupResources(url: string, options: MikanOptions) {
     const data = await mikanJson(api, { ...options, deadline });
     if (!Array.isArray(data?.items) || data.page !== page || typeof data.hasMore !== 'boolean') return null;
     for (const row of data.items) {
-      if (String(row.bangumiId) !== id || String(row.subtitleGroupId) !== group
+      if (String(row.bangumiId) !== id || (group && String(row.subtitleGroupId) !== group)
         || typeof row.title !== 'string' || !Number.isInteger(row.id)) return null;
       if (seen.has(row.id)) continue;
       seen.add(row.id);
-      items.push({ title: row.title, size: parseSizeText(row.size), description: '' });
+      items.push({ groupId: String(row.subtitleGroupId), title: String(row.title), size: parseSizeText(row.size), description: '' });
     }
     if (!data.hasMore) return { title: String(data.items[0]?.bangumiTitle || ''), items };
   }
@@ -461,7 +472,7 @@ function parseMikanDetail(data: Record<string, unknown>, homeUrl: string): HomeM
   return {
     homeUrl, bangumiId, title: data.title.trim(), cover: link(data.coverUrl),
     bgmId, bgmUrl: bgmId ? 'https://bgm.tv/subject/' + bgmId : '',
-    officialSite: link(data.officialHomePage), airWeekday: String(data.dayOfWeek || ''),
+    officialSite: /^https?:\/\//i.test(String(data.officialHomePage)) ? link(data.officialHomePage) : '', airWeekday: String(data.dayOfWeek || ''),
     startDate: String(data.startDate || '').split('T')[0], episodes: String(data.totalEpisode || ''),
     fetchedAt: Date.now(), sourceUrl: homeUrl,
     subgroups: data.subtitleGroups.map(group => {
@@ -483,7 +494,29 @@ async function fetchHomeMeta(homeUrl: string, options: MikanOptions = {}) {
   if (id && supportsMikanApi(home)) {
     try {
       const data = await mikanJson(new URL('/api/v1/bangumi/' + id, home), { ...options, deadline: expires - Date.now() });
-      return parseMikanDetail(data, homeUrl);
+      const meta = parseMikanDetail(data, homeUrl);
+      if (!meta.subgroups.length) return meta;
+      // 一次分页遍历覆盖所有字幕组，避免只统计搜索补全阶段的前十组。
+      const resources = await fetchResources(home, id, { ...options, deadline: Math.max(1, expires - Date.now()) });
+      if (!resources) throw new Error('蜜柑资源列表不完整');
+      const byGroup = new Map<string, typeof resources.items>();
+      for (const row of resources.items) {
+        const rows = byGroup.get(row.groupId) || [];
+        rows.push(row);
+        byGroup.set(row.groupId, rows);
+      }
+      for (const group of meta.subgroups) {
+        const rows = byGroup.get(group.id) || [];
+        if (!rows.length && group.episodeRows) throw new Error('蜜柑字幕组资源缺失');
+        const { rows: count, episodes, ...stats } = summarizeEpisodes(rows);
+        Object.assign(group, {
+          batch: stats.batch, specials: stats.specials, sizeMin: stats.sizeMin, sizeMax: stats.sizeMax,
+          sizeCount: stats.sizeCount, batchSize: stats.batchSize, batchLabel: stats.batchLabel, batchCount: stats.batchCount,
+          episodeRows: count, episodeCount: episodes.length || count, episodes: episodes.slice(0, 240),
+        });
+      }
+      completeResources.add(meta);
+      return meta;
     } catch (error) {
       if (Date.now() >= expires) throw error;
     }
