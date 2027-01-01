@@ -1466,16 +1466,14 @@ class Engine {
       const fetchHome = () => {
         const remaining = expires - nowMs();
         if (remaining <= 0) {throw httpError(504, '番剧详情页排队超时', 'TIMEOUT');}
-        return (0, http_1.fetchBuffer)(homeUrl, {
+        return (0, meta_1.fetchHomeMeta)(homeUrl, {
           timeout: remaining,
           deadline: remaining,
           maxBytes: 6 * 1024 * 1024,
-          headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
           proxy: proxyFor('metadata', this.data.proxy),
         });
       };
-      const res = await this.searchLimiterFor(homeUrl, true).run(() => this.searchFetch(homeUrl, fetchHome, 'high'));
-      const data = (0, meta_1.parseMikanHome)(res.buffer.toString('utf8'), res.url || homeUrl);
+      const data = await this.searchLimiterFor(homeUrl, true).run(() => this.searchFetch(homeUrl, fetchHome, 'high'));
       this.homeMetaCache.set(homeUrl, { at: nowMs(), data });
       if (this.homeMetaCache.size > 100) {this.homeMetaCache.delete(this.homeMetaCache.keys().next().value);}
       return data;

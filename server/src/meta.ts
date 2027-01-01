@@ -385,24 +385,76 @@ function parseEpisodePage(html: string, pageUrl: string) {
 }
 
 /** 抓取并解析追番对应的番组元数据；无法推导主页时返回 null */
-async function fetchSubMeta(subUrl: string, opts?: Pick<FetchOptions, 'timeout' | 'maxBytes' | 'proxy'>) {
-  const homeUrl = deriveHomeUrl(subUrl);
-  if (!homeUrl) return null;
-  const options = opts || {};
+type MikanOptions = Pick<FetchOptions, 'timeout' | 'deadline' | 'maxBytes' | 'proxy'>;
+
+function supportsMikanApi(url: URL) {
+  return ['mikanime.tv', 'mikanani.me', 'mikan.tv'].includes(url.hostname);
+}
+
+async function mikanJson(url: URL, options: MikanOptions) {
+  const res = await fetchBuffer(url.href, {
+    ...options, maxBytes: options.maxBytes || 5 * 1024 * 1024,
+    headers: { Accept: 'application/json' },
+  });
+  return JSON.parse(res.buffer.toString('utf8'));
+}
+
+function parseMikanDetail(data: Record<string, unknown>, homeUrl: string): HomeMeta {
+  const bangumiId = new URL(homeUrl).pathname.split('/').pop()!;
+  if (String(data.id) !== bangumiId || typeof data.title !== 'string' || !data.title.trim()
+    || !Array.isArray(data.subtitleGroups)) throw new Error('蜜柑番组详情格式错误');
+  const bgmId = /^https?:\/\/(?:bgm|bangumi)\.tv\/subject\/(\d+)/i.exec(String(data.bangumiUrl))?.[1] || '';
+  const link = (value: unknown) => {
+    const url = typeof value === 'string' && value ? absoluteUrl(homeUrl, value) : '';
+    return /^https?:\/\//i.test(url) ? url : '';
+  };
+  return {
+    homeUrl, bangumiId, title: data.title.trim(), cover: link(data.coverUrl),
+    bgmId, bgmUrl: bgmId ? 'https://bgm.tv/subject/' + bgmId : '',
+    officialSite: link(data.officialHomePage), airWeekday: String(data.dayOfWeek || ''),
+    startDate: String(data.startDate || '').split('T')[0], episodes: String(data.totalEpisode || ''),
+    fetchedAt: Date.now(), sourceUrl: homeUrl,
+    subgroups: data.subtitleGroups.map(group => {
+      const id = String(group.id);
+      if (!/^\d+$/.test(id)) throw new Error('蜜柑字幕组编号错误');
+      return {
+        id, name: String(group.name || '字幕组 ' + id), rssUrl: rssUrlFor(homeUrl, bangumiId, id),
+        episodeRows: Number(group.episodeCount) || 0, episodeCount: 0,
+        episodes: [], specials: 0, batch: false, ...sizeStats([]),
+      };
+    }),
+  };
+}
+
+async function fetchHomeMeta(homeUrl: string, options: MikanOptions = {}) {
+  const home = new URL(homeUrl);
+  const id = /^\/Home\/Bangumi\/(\d+)$/i.exec(home.pathname)?.[1];
+  const expires = Date.now() + (options.deadline || options.timeout || 20000);
+  if (id && supportsMikanApi(home)) {
+    try {
+      const data = await mikanJson(new URL('/api/v1/bangumi/' + id, home), { ...options, deadline: expires - Date.now() });
+      return parseMikanDetail(data, homeUrl);
+    } catch (error) {
+      if (Date.now() >= expires) throw error;
+    }
+  }
   const res = await fetchBuffer(homeUrl, {
-    timeout: options.timeout || 20000,
+    ...options, timeout: options.timeout || 20000, deadline: Math.max(1, expires - Date.now()),
     maxBytes: options.maxBytes || 5 * 1024 * 1024,
     headers: { 'Accept': 'text/html,application/xhtml+xml,*/*' },
-    proxy: options.proxy,
   });
   const meta = parseMikanHome(res.buffer.toString('utf8'), res.url || homeUrl);
   meta.sourceUrl = res.url || homeUrl;
-  meta.fetchedAt = Date.now();
   return meta;
+}
+
+async function fetchSubMeta(subUrl: string, opts?: MikanOptions) {
+  const homeUrl = deriveHomeUrl(subUrl);
+  return homeUrl ? fetchHomeMeta(homeUrl, opts) : null;
 }
 
 export {
   deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes,
   parseSizeText, classifySizeItem, sizeStats,
-  fetchSubMeta, cleanText, cleanFeedTitle, rssUrlFor, homeUrlFor,
+  fetchHomeMeta, parseMikanDetail, fetchSubMeta, cleanText, cleanFeedTitle, rssUrlFor, homeUrlFor,
 };

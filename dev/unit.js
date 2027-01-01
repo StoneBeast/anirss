@@ -8,7 +8,7 @@ const path = require('path');
 const { parseFeed, decodeEntities } = require('../app/server/rss');
 const { parseTorrentInfo, magnetInfoHash } = require('../app/server/bencode');
 const {
-  deriveHomeUrl, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes, cleanFeedTitle,
+  deriveHomeUrl, parseMikanDetail, parseMikanHome, parseMikanSearch, parseEpisodePage, parseSubgroups, parseSubgroupEpisodes, cleanFeedTitle,
   parseSizeText, classifySizeItem, sizeStats,
 } = require('../app/server/meta');
 const { normalizeProxy, isNoProxy, publicProxy, prepareProxyRequest, proxyError, proxyFor, isProxyEnabled } = require('../app/server/proxy');
@@ -42,6 +42,20 @@ async function testAsync(name, fn) {
     throw e;
   }
 }
+
+test('蜜柑 API：番组详情与订阅地址映射', () => {
+  const home = 'https://mikanani.me/Home/Bangumi/42';
+  const detail = parseMikanDetail({
+    id: 42, title: '示例', coverUrl: '/poster.jpg', bangumiUrl: 'https://bgm.tv/subject/123',
+    subtitleGroups: [{ id: 7, name: '测试组', episodeCount: 24 }], officialHomePage: 'javascript:bad',
+  }, home);
+  assert.strictEqual(detail.cover, 'https://mikanani.me/poster.jpg');
+  assert.strictEqual(detail.bgmId, '123');
+  assert.strictEqual(detail.officialSite, '');
+  assert.strictEqual(detail.subgroups[0].rssUrl, 'https://mikanani.me/RSS/Bangumi?bangumiId=42&subgroupid=7');
+  assert.strictEqual(detail.subgroups[0].episodeRows, 24);
+  assert.throws(() => parseMikanDetail({ id: 43, title: '错误', subtitleGroups: [] }, home));
+});
 
 test('状态缓存：条件命中不构建，压缩与原文复用快照，版本变化后刷新', () => {
   const { createStateCache } = require('../app/server/state-cache');
