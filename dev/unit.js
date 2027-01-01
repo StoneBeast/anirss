@@ -1125,7 +1125,7 @@ test('硬链接：正片/字幕识别与规划', () => {
     const original = http.fetchBuffer;
     try {
       const subtitleGroups = Array.from({ length: 11 }, (_, i) => ({ id: i + 1, episodeCount: 2 }));
-      const items = subtitleGroups.flatMap(({ id }) => [0, 1].map(i => ({
+      const items = subtitleGroups.flatMap(({ id }) => [0, 1].map((i) => ({
         id: id * 2 + i, title: '示例 [01] [1080P]', size: '1GB', bangumiId: 42, subtitleGroupId: id,
       })));
       http.fetchBuffer = async (url) => ({
@@ -1191,10 +1191,11 @@ test('硬链接：正片/字幕识别与规划', () => {
         assert.strictEqual(new URL(url).pathname, '/api/v1/search');
         assert.strictEqual(new URL(url).searchParams.get('q'), '示例 & A');
         const row = { hash: 'a'.repeat(40), bangumiId: 42, bangumiTitle: '示例', subtitleGroupId: 7, subtitleGroupName: '测试组' };
-        return { buffer: Buffer.from(JSON.stringify({ items: [row, row] })) };
+        return { buffer: Buffer.from(JSON.stringify({ items: [{ ...row, hash: 'b'.repeat(40), bangumiId: 0, subtitleGroupId: 0 }, row, row] })) };
       };
       const result = await engine.searchBangumi({ q: '示例 & A', phase: 'core' });
       assert.strictEqual(visits, 0);
+      assert.strictEqual(result.results.length, 1);
       assert.strictEqual(result.results[0].bangumiId, '42');
       assert.strictEqual(result.results[0].subgroups[0].name, '测试组');
       assert.strictEqual(result.results[0].matched, 1);

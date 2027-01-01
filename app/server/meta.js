@@ -377,7 +377,9 @@ async function fetchMikanSearch(url, options) {
   const items = [];
   for (const row of data.items) {
     const bangumiId = String(row.bangumiId);
-    const subgroupId = String(row.subtitleGroupId ?? '');
+    // 未归属资源使用 0 占位，不应创建 /Home/Bangumi/0。
+    if (!row.bangumiId || bangumiId === '0') {continue;}
+    const subgroupId = String(row.subtitleGroupId || '').replace(/^0$/, '');
     if (!/^\d+$/.test(bangumiId) || !/^\d*$/.test(subgroupId) || !/^[0-9a-f]{40}$/i.test(row.hash)) {return null;}
     items.push({
       title: String(row.title || ''), link: `${rss.origin}/Home/Episode/${row.hash}`,
