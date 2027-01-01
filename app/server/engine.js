@@ -1517,7 +1517,15 @@ class Engine {
     const started = nowMs();
     for (let attempt = 0; attempt < 2 && !feed; attempt++) {
       try {
-        feed = await this.searchFetch(url, () => (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: proxyFor('search', this.data.proxy) }), 'high');
+        feed = await this.searchFetch(url, async () => {
+          const proxy = proxyFor('search', this.data.proxy);
+          const expires = nowMs() + SEARCH_FEED_DEADLINE;
+          const result = await (0, meta_1.fetchMikanSearch)(url, { deadline: SEARCH_FEED_DEADLINE, proxy }).catch(() => null);
+          if (result) {return result;}
+          const deadline = expires - nowMs();
+          if (deadline <= 0) {throw httpError(504, '蜜柑搜索超时', 'TIMEOUT');}
+          return (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline, proxy });
+        }, 'high');
       } catch (error) {
         const e = error;
         lastError = e;
@@ -1662,7 +1670,7 @@ class Engine {
     g.merged.sort(search_groups_1.compareSubgroup);
     g.result.subgroups = g.merged.slice(0, 40);
   }
-  /** 第一阶段：站点搜索 RSS → 单集页（拿番组/字幕组）→ 番组主页（名称/封面/集数/大小） */
+  /** 优先使用资源搜索自带的番组和字幕组编号，旧站点从 RSS 和单集页补齐。 */
   async runSearchCore(job, base, q, limit) {
     const tFeed = nowMs();
     const searchUrl = `${String(base.url).replace(/\/+$/, '')}/RSS/Search?searchStr=${encodeURIComponent(q)}`;
@@ -1690,7 +1698,7 @@ class Engine {
                 || (/btih:([0-9a-f]{40})/i.exec(enclosure) || [])[1];
       if (!hash || seen.has(hash)) {continue;}
       seen.add(hash);
-      episodes.push({ hash, title: String(it.title || ''), torrentUrl: enclosure });
+      episodes.push({ hash, title: String(it.title || ''), torrentUrl: enclosure, info: it.info });
       if (episodes.length >= limit) {break;}
     }
     // 注意：RSS 为空不代表「没搜到」——老作品只在搜索页里，
@@ -1717,7 +1725,7 @@ class Engine {
         return;
       }
       try {
-        const info = await this.fetchEpisodeInfo(base.url, ep.hash);
+        const info = ep.info || await this.fetchEpisodeInfo(base.url, ep.hash);
         details.push({ ...ep, ...info });
         if (info.bangumiId) {ensureHome(info.bangumiId);}
       } catch {
@@ -1748,7 +1756,7 @@ class Engine {
       if (!g.title && d.title) {g.title = d.title;}
       if (!g.cover && d.cover) {g.cover = d.cover;}
       if (d.subgroupId) {
-        const s = g.subgroups.get(d.subgroupId) || { id: d.subgroupId, name: '', hitCount: 0, sampleTitle: d.title || '' };
+        const s = g.subgroups.get(d.subgroupId) || { id: d.subgroupId, name: d.subgroupName || '', hitCount: 0, sampleTitle: d.title || '' };
         s.hitCount++;
         g.subgroups.set(d.subgroupId, s);
       }

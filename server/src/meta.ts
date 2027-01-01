@@ -399,6 +399,27 @@ async function mikanJson(url: URL, options: MikanOptions) {
   return JSON.parse(res.buffer.toString('utf8'));
 }
 
+export async function fetchMikanSearch(url: string, options: MikanOptions) {
+  const rss = new URL(url);
+  if (!supportsMikanApi(rss)) return null;
+  const api = new URL('/api/v1/search', rss);
+  api.searchParams.set('q', rss.searchParams.get('searchStr') || '');
+  api.searchParams.set('pageSize', '100');
+  const data = await mikanJson(api, options);
+  if (!Array.isArray(data?.items)) return null;
+  const items = [];
+  for (const row of data.items) {
+    const bangumiId = String(row.bangumiId);
+    const subgroupId = String(row.subtitleGroupId ?? '');
+    if (!/^\d+$/.test(bangumiId) || !/^\d*$/.test(subgroupId) || !/^[0-9a-f]{40}$/i.test(row.hash)) return null;
+    items.push({
+      title: String(row.title || ''), link: rss.origin + '/Home/Episode/' + row.hash,
+      info: { bangumiId, subgroupId, title: String(row.bangumiTitle || ''), subgroupName: String(row.subtitleGroupName || '') },
+    });
+  }
+  return { title: '', items };
+}
+
 async function fetchGroupResources(url: string, options: MikanOptions) {
   const rss = new URL(url);
   const id = rss.searchParams.get('bangumiId');

@@ -43,7 +43,7 @@ import { parseTorrentInfo, magnetInfoHash } from './bencode';
 import proxyModule = require('./proxy');
 const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = proxyModule;
 import {
-  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, fetchGroupResources, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
+  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, fetchMikanSearch, fetchGroupResources, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } from './meta';
 
@@ -55,7 +55,8 @@ type QbStatus = (Awaited<ReturnType<QbClient['status']>> & { ok: true; at: numbe
 type SubgroupStats = Awaited<ReturnType<Engine['fetchSubgroupRssOnce']>>;
 type Base = StoreData['bases'][number];
 // 兼容旧搜索源单独提供的 enclosure 字段。
-type SearchFeed = { title: string; items: (FeedItem & { enclosure?: string })[] };
+type SearchInfo = { bangumiId: string; subgroupId: string; title: string; subgroupName: string };
+type SearchFeed = { title: string; items: { title: string; link: string; enclosure?: string; info?: SearchInfo }[] };
 type ImageData = { at: number; buffer: Buffer; contentType: string };
 type Cached<T> = { at: number; data: T };
 type CheckOptions = { reason?: string; includeExisting?: boolean; seedOnly?: boolean; download?: boolean };
@@ -1714,14 +1715,22 @@ class Engine {
   async fetchSearchFeed(url: string): Promise<SearchFeed> {
     const cached = this.searchFeedCache.get(url);
     if (cached && nowMs() - cached.at < 5 * 60000) return cached.data;
-    let feed = null;
+    let feed: SearchFeed | null = null;
     let lastError = null;
     const started = nowMs();
     for (let attempt = 0; attempt < 2 && !feed; attempt++) {
       try {
         feed = await this.searchFetch(
           url,
-          () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_FEED_DEADLINE, proxy: proxyFor('search', this.data.proxy) }),
+          async () => {
+            const proxy = proxyFor('search', this.data.proxy);
+            const expires = nowMs() + SEARCH_FEED_DEADLINE;
+            const result = await fetchMikanSearch(url, { deadline: SEARCH_FEED_DEADLINE, proxy }).catch(() => null);
+            if (result) return result;
+            const deadline = expires - nowMs();
+            if (deadline <= 0) throw httpError(504, '蜜柑搜索超时', 'TIMEOUT');
+            return fetchFeed(url, { timeout: 20000, deadline, proxy });
+          },
           'high',
         );
       } catch (error) {
@@ -1876,7 +1885,7 @@ class Engine {
     g.result.subgroups = g.merged.slice(0, 40);
   }
 
-  /** 第一阶段：站点搜索 RSS → 单集页（拿番组/字幕组）→ 番组主页（名称/封面/集数/大小） */
+  /** 优先使用资源搜索自带的番组和字幕组编号，旧站点从 RSS 和单集页补齐。 */
   async runSearchCore(job: SearchJob, base: Base, q: string, limit: number) {
     const tFeed = nowMs();
     const searchUrl = `${String(base.url).replace(/\/+$/, '')}/RSS/Search?searchStr=${encodeURIComponent(q)}`;
@@ -1905,7 +1914,7 @@ class Engine {
         || (/btih:([0-9a-f]{40})/i.exec(enclosure) || [])[1];
       if (!hash || seen.has(hash)) continue;
       seen.add(hash);
-      episodes.push({ hash, title: String(it.title || ''), torrentUrl: enclosure });
+      episodes.push({ hash, title: String(it.title || ''), torrentUrl: enclosure, info: it.info });
       if (episodes.length >= limit) break;
     }
     // 注意：RSS 为空不代表「没搜到」——老作品只在搜索页里，
@@ -1913,7 +1922,7 @@ class Engine {
     job.timings.episodeCount = episodes.length;
 
     // 单集页只需要番组 id：拿到就立刻并行拉主页，不再等所有单集页结束
-    const details: Partial<ReturnType<typeof parseEpisodePage>>[] = [];
+    const details: (Partial<ReturnType<typeof parseEpisodePage>> & { subgroupName?: string })[] = [];
     const homeTasks = new Map<string, Promise<HomeMeta | null>>();
     const ensureHome = (bangumiId: string) => {
       if (!homeTasks.has(bangumiId)) {
@@ -1934,7 +1943,7 @@ class Engine {
         return;
       }
       try {
-        const info = await this.fetchEpisodeInfo(base.url, ep.hash);
+        const info = ep.info || await this.fetchEpisodeInfo(base.url, ep.hash);
         details.push({ ...ep, ...info });
         if (info.bangumiId) ensureHome(info.bangumiId);
       } catch {
@@ -1966,7 +1975,7 @@ class Engine {
       if (!g.title && d.title) g.title = d.title;
       if (!g.cover && d.cover) g.cover = d.cover;
       if (d.subgroupId) {
-        const s = g.subgroups.get(d.subgroupId) || { id: d.subgroupId, name: '', hitCount: 0, sampleTitle: d.title || '' };
+        const s = g.subgroups.get(d.subgroupId) || { id: d.subgroupId, name: d.subgroupName || '', hitCount: 0, sampleTitle: d.title || '' };
         s.hitCount++;
         g.subgroups.set(d.subgroupId, s);
       }

@@ -1,6 +1,7 @@
 // Generated from server/src/ by npm run build:server. Do not edit.
 'use strict';
 Object.defineProperty(exports, '__esModule', { value: true });
+exports.fetchMikanSearch = fetchMikanSearch;
 exports.deriveHomeUrl = deriveHomeUrl;
 exports.parseMikanHome = parseMikanHome;
 exports.parseMikanSearch = parseMikanSearch;
@@ -358,6 +359,26 @@ async function mikanJson(url, options) {
     headers: { Accept: 'application/json' },
   });
   return JSON.parse(res.buffer.toString('utf8'));
+}
+async function fetchMikanSearch(url, options) {
+  const rss = new URL(url);
+  if (!supportsMikanApi(rss)) {return null;}
+  const api = new URL('/api/v1/search', rss);
+  api.searchParams.set('q', rss.searchParams.get('searchStr') || '');
+  api.searchParams.set('pageSize', '100');
+  const data = await mikanJson(api, options);
+  if (!Array.isArray(data?.items)) {return null;}
+  const items = [];
+  for (const row of data.items) {
+    const bangumiId = String(row.bangumiId);
+    const subgroupId = String(row.subtitleGroupId ?? '');
+    if (!/^\d+$/.test(bangumiId) || !/^\d*$/.test(subgroupId) || !/^[0-9a-f]{40}$/i.test(row.hash)) {return null;}
+    items.push({
+      title: String(row.title || ''), link: `${rss.origin}/Home/Episode/${row.hash}`,
+      info: { bangumiId, subgroupId, title: String(row.bangumiTitle || ''), subgroupName: String(row.subtitleGroupName || '') },
+    });
+  }
+  return { title: '', items };
 }
 async function fetchGroupResources(url, options) {
   const rss = new URL(url);

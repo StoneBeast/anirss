@@ -1136,7 +1136,7 @@ test('硬链接：正片/字幕识别与规划', () => {
         const page = Number(api.searchParams.get('page'));
         pages.push(page);
         const items = (page === 1 ? ['[01]', '[01]'] : ['[01-03 Fin]']).map((title, i) =>
-          ({ id: page * 10 + i, title: '示例 ' + title + ' [1080P]', size: '1GB', bangumiId: 42, subtitleGroupId: 7 }));
+          ({ id: page * 10 + i, title: `示例 ${title} [1080P]`, size: '1GB', bangumiId: 42, subtitleGroupId: 7 }));
         return { buffer: Buffer.from(JSON.stringify({ page, hasMore: page === 1, items })) };
       };
       const stats = await engine.fetchSubgroupRssOnce('https://mikanani.me/RSS/Bangumi?bangumiId=42&subgroupid=7');
@@ -1145,6 +1145,38 @@ test('硬链接：正片/字幕识别与规划', () => {
       assert.deepStrictEqual(stats.episodes, [1, 2, 3]);
       assert.strictEqual(stats.sizeCount, 2);
       assert.strictEqual(stats.batchCount, 1);
+    } finally {
+      http.fetchBuffer = original;
+    }
+  });
+
+  await testAsync('蜜柑 API：搜索直接按番组和字幕组归类，无需访问单集页', async () => {
+    const http = require('../app/server/http');
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    Object.defineProperty(engine, 'data', { value: {} });
+    engine.searchJobs = new Map();
+    engine.searchFeedCache = new Map();
+    engine.searchFetch = (_, run) => run();
+    engine.log = () => {};
+    engine.pickSearchBase = () => ({ id: 'demo', url: 'https://mikanani.me' });
+    engine.fetchSearchWorks = async () => [];
+    engine.fetchHomeMetaFor = async () => ({ subgroups: [] });
+    let visits = 0;
+    engine.fetchEpisodeInfo = async () => { visits++; };
+    const original = http.fetchBuffer;
+    try {
+      http.fetchBuffer = async (url) => {
+        assert.strictEqual(new URL(url).pathname, '/api/v1/search');
+        assert.strictEqual(new URL(url).searchParams.get('q'), '示例 & A');
+        const row = { hash: 'a'.repeat(40), bangumiId: 42, bangumiTitle: '示例', subtitleGroupId: 7, subtitleGroupName: '测试组' };
+        return { buffer: Buffer.from(JSON.stringify({ items: [row, row] })) };
+      };
+      const result = await engine.searchBangumi({ q: '示例 & A', phase: 'core' });
+      assert.strictEqual(visits, 0);
+      assert.strictEqual(result.results[0].bangumiId, '42');
+      assert.strictEqual(result.results[0].subgroups[0].name, '测试组');
+      assert.strictEqual(result.results[0].matched, 1);
     } finally {
       http.fetchBuffer = original;
     }
