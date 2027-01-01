@@ -1423,7 +1423,15 @@ class Engine {
     return this.dedupe(this.subgroupPending, url, () => this.fetchSubgroupRssOnce(url));
   }
   async fetchSubgroupRssOnce(url) {
-    const feed = await this.searchFetch(url, () => (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: proxyFor('search', this.data.proxy) }));
+    const feed = await this.searchFetch(url, async () => {
+      const expires = nowMs() + SEARCH_RSS_DEADLINE;
+      const proxy = proxyFor('search', this.data.proxy);
+      const resources = await (0, meta_1.fetchGroupResources)(url, { deadline: SEARCH_RSS_DEADLINE, proxy }).catch(() => null);
+      if (resources) {return resources;}
+      const deadline = expires - nowMs();
+      if (deadline <= 0) {throw httpError(504, '字幕组资源请求超时', 'TIMEOUT');}
+      return (0, rss_1.fetchFeed)(url, { timeout: 20000, deadline, proxy });
+    });
     const episodes = new Set();
     const sizeEntries = [];
     let specials = 0;

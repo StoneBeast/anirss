@@ -10,6 +10,7 @@ exports.parseSubgroupEpisodes = parseSubgroupEpisodes;
 exports.parseSizeText = parseSizeText;
 exports.classifySizeItem = classifySizeItem;
 exports.sizeStats = sizeStats;
+exports.fetchGroupResources = fetchGroupResources;
 exports.fetchHomeMeta = fetchHomeMeta;
 exports.parseMikanDetail = parseMikanDetail;
 exports.fetchSubMeta = fetchSubMeta;
@@ -357,6 +358,34 @@ async function mikanJson(url, options) {
     headers: { Accept: 'application/json' },
   });
   return JSON.parse(res.buffer.toString('utf8'));
+}
+async function fetchGroupResources(url, options) {
+  const rss = new URL(url);
+  const id = rss.searchParams.get('bangumiId');
+  const group = rss.searchParams.get('subgroupid');
+  if (!supportsMikanApi(rss) || !id || !group || !/^\d+$/.test(id) || !/^\d+$/.test(group)) {return null;}
+  const api = new URL(`/api/v1/bangumi/${id}/episodes`, rss);
+  api.searchParams.set('subtitleGroupId', group);
+  api.searchParams.set('pageSize', '100');
+  const expires = Date.now() + (options.deadline || 5000);
+  const items = [];
+  const seen = new Set();
+  for (let page = 1; page <= 10; page++) {
+    api.searchParams.set('page', String(page));
+    const deadline = expires - Date.now();
+    if (deadline <= 0) {throw new Error('蜜柑资源分页超时');}
+    const data = await mikanJson(api, { ...options, deadline });
+    if (!Array.isArray(data?.items) || data.page !== page || typeof data.hasMore !== 'boolean') {return null;}
+    for (const row of data.items) {
+      if (String(row.bangumiId) !== id || String(row.subtitleGroupId) !== group
+                || typeof row.title !== 'string' || !Number.isInteger(row.id)) {return null;}
+      if (seen.has(row.id)) {continue;}
+      seen.add(row.id);
+      items.push({ title: row.title, size: parseSizeText(row.size), description: '' });
+    }
+    if (!data.hasMore) {return { title: String(data.items[0]?.bangumiTitle || ''), items };}
+  }
+  return null;
 }
 function parseMikanDetail(data, homeUrl) {
   const bangumiId = new URL(homeUrl).pathname.split('/').pop();

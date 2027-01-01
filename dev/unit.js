@@ -1119,6 +1119,37 @@ test('硬链接：正片/字幕识别与规划', () => {
     assert.strictEqual(plan.agent, undefined);
   });
 
+  await testAsync('蜜柑 API：字幕组资源分页、同集去重与合集统计', async () => {
+    const http = require('../app/server/http');
+    const { Engine } = require('../app/server/engine');
+    const engine = Object.create(Engine.prototype);
+    engine.searchFetch = (_, run) => run();
+    Object.defineProperty(engine, 'data', { value: {} });
+    engine.subgroupCache = new Map();
+    const original = http.fetchBuffer;
+    const pages = [];
+    try {
+      http.fetchBuffer = async (url) => {
+        const api = new URL(url);
+        assert.strictEqual(api.pathname, '/api/v1/bangumi/42/episodes');
+        assert.strictEqual(api.searchParams.get('subtitleGroupId'), '7');
+        const page = Number(api.searchParams.get('page'));
+        pages.push(page);
+        const items = (page === 1 ? ['[01]', '[01]'] : ['[01-03 Fin]']).map((title, i) =>
+          ({ id: page * 10 + i, title: '示例 ' + title + ' [1080P]', size: '1GB', bangumiId: 42, subtitleGroupId: 7 }));
+        return { buffer: Buffer.from(JSON.stringify({ page, hasMore: page === 1, items })) };
+      };
+      const stats = await engine.fetchSubgroupRssOnce('https://mikanani.me/RSS/Bangumi?bangumiId=42&subgroupid=7');
+      assert.deepStrictEqual(pages, [1, 2]);
+      assert.strictEqual(stats.items, 3);
+      assert.deepStrictEqual(stats.episodes, [1, 2, 3]);
+      assert.strictEqual(stats.sizeCount, 2);
+      assert.strictEqual(stats.batchCount, 1);
+    } finally {
+      http.fetchBuffer = original;
+    }
+  });
+
   await testAsync('搜索：部分字幕组失败保留主页结果，同词重试可补全', async () => {
     const { Engine } = require('../app/server/engine');
     const engine = Object.create(Engine.prototype);

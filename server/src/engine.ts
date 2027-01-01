@@ -43,7 +43,7 @@ import { parseTorrentInfo, magnetInfoHash } from './bencode';
 import proxyModule = require('./proxy');
 const { proxyFor, setProxy, publicProxy: proxyPublic, normalizeProxy, proxyLabel } = proxyModule;
 import {
-  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
+  fetchSubMeta, deriveHomeUrl, cleanFeedTitle, fetchGroupResources, fetchHomeMeta, parseMikanSearch, parseEpisodePage, homeUrlFor, rssUrlFor,
   classifySizeItem, sizeStats, parseSizeText,
 } from './meta';
 
@@ -1622,7 +1622,15 @@ class Engine {
   }
 
   async fetchSubgroupRssOnce(url: string) {
-    const feed = await this.searchFetch(url, () => fetchFeed(url, { timeout: 20000, deadline: SEARCH_RSS_DEADLINE, proxy: proxyFor('search', this.data.proxy) }));
+    const feed = await this.searchFetch(url, async () => {
+      const expires = nowMs() + SEARCH_RSS_DEADLINE;
+      const proxy = proxyFor('search', this.data.proxy);
+      const resources = await fetchGroupResources(url, { deadline: SEARCH_RSS_DEADLINE, proxy }).catch(() => null);
+      if (resources) return resources;
+      const deadline = expires - nowMs();
+      if (deadline <= 0) throw httpError(504, '字幕组资源请求超时', 'TIMEOUT');
+      return fetchFeed(url, { timeout: 20000, deadline, proxy });
+    });
     const episodes = new Set<number>();
     const sizeEntries = [];
     let specials = 0;
